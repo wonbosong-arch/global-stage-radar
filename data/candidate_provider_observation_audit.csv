@@ -1426,7 +1426,6 @@ MSDL,NYS,NYS,False,100,2026-11-27,price_response_only_not_identity_verification,
 MSEX,NAS,NAS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 MSFT,NAS,NAS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 MSGE,NYS,NYS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
-MSGS,NYS,NYS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 MSI,NYS,NYS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 MSTR,NAS,NAS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 MT,NYS,NYS,False,100,2026-11-27,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
