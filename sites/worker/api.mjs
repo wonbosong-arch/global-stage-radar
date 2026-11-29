@@ -302,12 +302,16 @@ async function watchlist(request, env, user) {
 
 async function runtime(env) {
   const start = performance.now();
-  const external = await fetch("https://api.exchange.coinbase.com/time", { signal: AbortSignal.timeout(6000) })
-    .then(response => response.ok, () => false);
-  const db = await env.DB?.prepare("SELECT 1 AS ready").first().then(row => row.ready === 1, () => false);
-  const r2 = await env.BUCKET?.head("current.json").then(() => true, () => false);
-  return { worker: true, external_http: external, d1: Boolean(db), r2: Boolean(r2),
+  const [external, db, r2] = await Promise.all([
+    fetch("https://api.exchange.coinbase.com/time", { signal: AbortSignal.timeout(6000) })
+      .then(response => response.ok, () => false),
+    env.DB?.prepare("SELECT 1 AS ready").first().then(row => row.ready === 1, () => false),
+    env.BUCKET?.head("current.json").then(() => true, () => false),
+  ]);
+  const result = { worker: true, external_http: external, d1: Boolean(db), r2: Boolean(r2),
     writer_configured: Boolean(env.RADAR_INGEST_SECRET), elapsed_ms: Math.round(performance.now() - start) };
+  console.info("Sites runtime check", JSON.stringify(result));
+  return result;
 }
 
 async function handler(request, env) {

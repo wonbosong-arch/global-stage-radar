@@ -568,7 +568,13 @@ async function load() {
   const [snapshot, saved] = await Promise.allSettled([get("/api/catalog"), get("/api/favorites")]);
   if (snapshot.status === "rejected") {
     const retry = button("다시 확인", load);
-    main.replaceChildren(heading("Global Stage Radar"), notice(snapshot.reason.message), retry);
+    const diagnostic = el("p", null, { class: "muted" });
+    main.replaceChildren(heading("Global Stage Radar"), notice(snapshot.reason.message), diagnostic, retry);
+    get("/api/runtime").then(result => {
+      const status = available => available ? "정상" : "확인 실패";
+      diagnostic.textContent = "Sites 실행 " + status(result.worker) + " · 외부 API " + status(result.external_http) +
+        " · D1 " + status(result.d1) + " · R2 " + status(result.r2);
+    }).catch(() => { diagnostic.textContent = "Sites 실행 상태를 확인할 수 없습니다."; });
     return;
   }
   if (snapshot.value.snapshot_id !== catalog?.snapshot_id) cache.clear();
