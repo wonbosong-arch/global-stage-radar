@@ -33,6 +33,8 @@ PYTHONPATH=. python sites/snapshot.py --output /path/to/private/bundle --backup 
 PYTHONPATH=. python sites/parity.py /path/to/private/bundle
 node sites/build.mjs
 node sites/check.mjs /path/to/private/bundle
+# With Playwright and a local Chromium available, this runs only on loopback.
+RADAR_CHROMIUM=/path/to/chromium node sites/browser-check.mjs /path/to/private/bundle
 ```
 
 Restore data by regenerating from the preserved inputs at their Git revision

@@ -83,7 +83,11 @@ a {
   min-width:0;
 }
 .top input {
-  width:100%;
+  flex:1;
+  width:0;
+}
+.top form button {
+  white-space:nowrap;
 }
 .date {
   margin-left:auto;
