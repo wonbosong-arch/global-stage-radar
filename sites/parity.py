@@ -1,6 +1,6 @@
 """Compare wire records with the same-date Stage reports used by Streamlit."""
 from argparse import ArgumentParser
-from datetime import datetime
+from datetime import datetime, timezone
 from gzip import open as gzip_open
 import json
 from math import isclose
@@ -22,7 +22,7 @@ def compare(bundle):
     now = datetime.fromisoformat(catalog["as_of"])
     data = ROOT / "data"
     universe, prices = load_saved_inputs(data, now)
-    source, _, _ = operating_stage(universe, prices, now.date().isoformat())
+    source, _, _ = operating_stage(universe, prices, now.astimezone(timezone.utc).date().isoformat())
     cap = pd.to_numeric(source.market_cap_usd, errors="coerce")
     source = source[(source.asset_type != "stock") | cap.isna() | cap.ge(1e9)].set_index("symbol")
     operating = {row["symbol"]: row for row in catalog["rows"] if row["scope"] == "operating"}

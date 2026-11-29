@@ -1,7 +1,7 @@
 """Export read-only snapshots with the production Python calculations."""
 from argparse import ArgumentParser
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from gzip import compress
 from hashlib import sha256
 import json
@@ -107,7 +107,10 @@ def read_status(data):
 def build(data, now, revision, *, classification=None, china_root=None):
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
-    operating, weekly, _ = operating_stage(universe, prices, as_of)
+    # The deployed Streamlit process uses UTC for the operating as-of date.
+    # Its research area separately uses the Asia/Seoul date.
+    operating_day = now.astimezone(timezone.utc).date().isoformat()
+    operating, weekly, _ = operating_stage(universe, prices, operating_day)
     if operating.empty:
         raise ValueError("No operating Stage results")
     operating["asset_type_norm"] = operating.asset_type.str.lower()
