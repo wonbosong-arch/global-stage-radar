@@ -27,7 +27,8 @@ def upload(bundle, credentials):
     generation = manifest["id"]
     if not re.fullmatch(r"\d{10}-[0-9a-f]{40}", generation):
         raise ValueError("Invalid snapshot ID")
-    prefix = endpoint.rstrip("/") + "/api/ingest/" + generation + "/"
+    ingest = endpoint.rstrip("/") + "/api/ingest/"
+    prefix = ingest + generation + "/"
     headers = {
         "OAI-Sites-Authorization": "Bearer " + service_token,
         "Authorization": "Bearer " + ingest_secret,
@@ -50,6 +51,11 @@ def upload(bundle, credentials):
                                 timeout=(8, 30), allow_redirects=False)
         if not require_ok(response).get("stored"):
             raise ValueError("Snapshot file was not stored")
+
+    probe = requests.get(ingest + "probe", headers=headers, timeout=(8, 15), allow_redirects=False)
+    runtime = require_ok(probe)
+    if not all(runtime.get(key) is True for key in ("worker", "r2", "writer_configured")):
+        raise ValueError("The authenticated Sites snapshot writer is unavailable")
 
     with ThreadPoolExecutor(max_workers=6) as workers:
         list(workers.map(put, manifest["files"]))
