@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-11-27T22:17:39.848807+00:00",
-  "updated_at_kst": "2026-11-28T07:17:39.848807+09:00",
+  "updated_at_utc": "2026-11-29T22:18:11.536418+00:00",
+  "updated_at_kst": "2026-11-30T07:18:11.536418+09:00",
   "requested_symbols": 94,
   "requested_symbol_list": [
     "069500",
@@ -296,5 +296,5 @@
   "error_count": 0,
   "errors": [],
   "data_note": "Latest available daily bars from KIS; market holidays may leave the last bar date unchanged.",
-  "as_of_date_kst": "2026-11-28"
+  "as_of_date_kst": "2026-11-30"
 }
