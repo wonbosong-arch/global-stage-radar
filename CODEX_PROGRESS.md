@@ -1059,3 +1059,9 @@
 - Stored a separate original-input backup outside Git and exercised the snapshot upload protocol and read-only MCP locally. The Cloud network rejected the Sites hostname and did not apply the requested domain allowance. Hosted snapshot publication, desktop/mobile behavior, authenticated ChatGPT tool calls and unattended publishing remain pending.
 - The draft snapshot workflow uses completed existing collection runs and the same Python analysis. It is gated by a dedicated GitHub environment and repository setting. No production schedule, original snapshot, active instrument or existing service was modified.
 - The same-input check matched all 106 operating and 2,033 comparable US research Stage labels. A recovery readback matched hashes for all 51 tracked data files. Chromium exercised the parallel Worker on loopback at 1440px and 390px using saved market data, including all menus, chart modes and persisted favorite changes. The native Sites screenshot confirms the hosted owner view currently reports no published snapshot.
+
+### Owner import from the private Sites browser
+
+- The current integration baseline is `76a64ba`. Snapshot generation, Stage parity and backup preparation completed at that revision with 106 operating assets, 2,326 US research chart histories and 2,033 comparable US research Stage labels. The China and Hong Kong private S3 source is pending.
+- Added an owner-only first-publication form to the existing private app. It uploads validated snapshot shards from the browser using the existing hash checks and atomic R2 pointer. After a successful first publication the form closes and subsequent refreshes use the existing scheduled writer path.
+- Tested foreign origins, another account, an invalid package and upload after publication. Chromium imported the locally prepared package and rendered the resulting dashboard, charts and saved favorites at both tested viewport sizes.

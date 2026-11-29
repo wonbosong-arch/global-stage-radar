@@ -18,7 +18,11 @@ The Sites Worker serves a catalog and per-asset chart shards from private R2.
 The writer checks sizes and SHA-256 digests before atomically publishing a
 generation. D1 stores favorites. The Sites owner policy and verified owner
 identity protect reads. The unattended writer requires the Sites service token
-and the separate ingestion secret. MCP exposes snapshot status, asset search
+and the separate ingestion secret. Before the first publication the signed-in
+owner can import a prepared snapshot from the private Site. The Worker checks
+the same manifest and each file's digest, then atomically commits the snapshot.
+This form requires the verified owner and same-origin requests, and it closes
+after the first publication. MCP exposes snapshot status, asset search
 and price history with a read-only schema.
 
 ## Verification and recovery
@@ -33,8 +37,9 @@ PYTHONPATH=. python sites/snapshot.py --output /path/to/private/bundle --backup 
 PYTHONPATH=. python sites/parity.py /path/to/private/bundle
 node sites/build.mjs
 node sites/check.mjs /path/to/private/bundle
+python sites/pack_snapshot.py /path/to/private/bundle /path/to/private/market.radar
 # With Playwright and a local Chromium available, this runs only on loopback.
-RADAR_CHROMIUM=/path/to/chromium node sites/browser-check.mjs /path/to/private/bundle
+RADAR_CHROMIUM=/path/to/chromium node sites/browser-check.mjs /path/to/private/bundle /path/to/private/market.radar
 ```
 
 Restore data by regenerating from the preserved inputs at their Git revision

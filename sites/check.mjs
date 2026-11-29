@@ -38,7 +38,10 @@ const invoke = (path, options) => worker.fetch(new Request("https://private.inva
 const manifest = JSON.parse(await readFile(resolve(bundle, "manifest.json"), "utf8"));
 const prefix = "/api/ingest/" + manifest.id + "/";
 const writer = { Authorization: "Bearer test-only" };
-const publish = () => invoke(prefix + "publish", { method: "POST", headers: writer, body: JSON.stringify(manifest) });
+const ownerUpload = { ...headers, Origin: "https://private.invalid", "X-Radar-Initial-Upload": "1" };
+const publish = (auth = writer) => invoke(prefix + "publish", {
+  method: "POST", headers: auth, body: JSON.stringify(manifest),
+});
 const rpc = async (method, params) => {
   const response = await invoke("/mcp", { method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -51,14 +54,19 @@ const unauthenticatedTool = await invoke("/mcp", { method: "POST",
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "market_data_status" } }) });
 assert.equal((await unauthenticatedTool.json()).error.code, -32001);
 assert.equal((await invoke(prefix + "publish", { method: "POST", headers, body: "{}" })).status, 403);
-assert.equal((await publish()).status, 409);
-for (const file of manifest.files) {
+assert.equal((await publish({ ...ownerUpload, Origin: "https://foreign.invalid" })).status, 403);
+assert.equal((await publish({ ...ownerUpload, "oai-authenticated-user-email": "foreign@example.invalid" })).status, 403);
+assert.equal((await publish(ownerUpload)).status, 409);
+for (const [index, file] of manifest.files.entries()) {
   const bytes = await readFile(resolve(bundle, file.name));
-  const options = { method: "PUT", body: bytes, headers: { ...writer, "X-Radar-SHA256": file.sha256 } };
+  const options = { method: "PUT", body: bytes, headers: { ...(index === 0 ? writer : ownerUpload), "X-Radar-SHA256": file.sha256 } };
   assert.equal((await invoke(prefix + file.name, options)).status, 200);
 }
+assert.equal((await publish(ownerUpload)).status, 200);
 assert.equal((await publish()).status, 200);
-assert.equal((await publish()).status, 200);
+assert.equal((await invoke(prefix + manifest.files[0].name, {
+  method: "PUT", headers: ownerUpload, body: "already published",
+})).status, 409);
 const startedAt = performance.now();
 const response = await invoke("/api/catalog", { headers });
 assert.equal(response.headers.get("Cache-Control"), "private, no-store");

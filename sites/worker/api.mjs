@@ -157,13 +157,20 @@ async function history(env, pointerId, assetId) {
   return group[assetId];
 }
 
-async function ingest(request, env, url) {
-  if (!await isWriter(request, env)) throw new HttpError(403, "수집 배포 권한이 필요합니다.");
+async function ingest(request, env, url, owner) {
+  const writer = await isWriter(request, env);
+  const ownerBootstrap = !writer && owner && request.headers.get("origin") === url.origin
+    && request.headers.get("x-radar-initial-upload") === "1"
+    && ["PUT", "POST"].includes(request.method);
+  if (!writer && !ownerBootstrap) throw new HttpError(403, "스냅샷 게시 권한이 필요합니다.");
   if (request.method === "GET" && url.pathname === "/api/ingest/probe") return json(await runtime(env));
   const parts = url.pathname.split("/").slice(3);
   if (parts.length !== 2 || !idPattern.test(parts[0])) throw new HttpError(400, "스냅샷 경로를 확인하세요.");
   const [id, file] = parts;
   if (request.method === "PUT" && filePattern.test(file)) {
+    if (ownerBootstrap && await env.BUCKET.head("current.json")) {
+      throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
+    }
     const expected = request.headers.get("x-radar-sha256");
     const body = await boundedBody(request, 4 * 1024 * 1024);
     if (!shaPattern.test(expected ?? "") || await hash(body) !== expected) {
@@ -204,6 +211,7 @@ async function ingest(request, env, url) {
     if (previous) {
       const active = await previous.json();
       if (active.id === id) return json({ published: true, id });
+      if (ownerBootstrap) throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
       if (Date.parse(active.as_of) >= Date.parse(manifest.as_of)) throw new HttpError(409, "현재 스냅샷이 더 최신입니다.");
     }
     // Keep the committed manifest so a retained generation is reproducible.
@@ -316,12 +324,13 @@ async function runtime(env) {
 
 async function handler(request, env) {
   const url = new URL(request.url);
-  if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url);
   // The authenticated email header is supplied by the Sites gateway. The owner
   // namespace gives the same favorites across user-ID and email-only requests.
   const email = request.headers.get(verifiedEmail)?.trim().toLowerCase();
   const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
-  const user = ownerEmail ? (email === ownerEmail ? "owner" : null) : request.headers.get(identity);
+  const owner = Boolean(ownerEmail && email === ownerEmail);
+  const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
+  if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
   if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
   if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);

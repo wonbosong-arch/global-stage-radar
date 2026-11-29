@@ -9,17 +9,23 @@ import { pathToFileURL } from "node:url";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const bundle = resolve(process.argv[2]);
+const packagePath = process.argv[3];
 const { default: worker } = await import(pathToFileURL(resolve("sites/dist/server/index.js")));
 const manifestBytes = await readFile(resolve(bundle, "manifest.json"));
 const manifest = JSON.parse(manifestBytes.toString("utf8"));
 const db = new DatabaseSync(":memory:");
+const uploadedObjects = new Map();
+function storedObject({ body, digest, etag }) {
+  return { etag, size: body.byteLength, customMetadata: { sha256: digest },
+    body: new Blob([body]).stream(), json: () => JSON.parse(new TextDecoder().decode(body)) };
+}
 db.exec(await readFile("sites/drizzle/0000_favorites.sql", "utf8"));
 const env = {
   RADAR_OWNER_EMAIL: "owner@example.invalid",
   DB: {
     prepare(statement) {
       const query = db.prepare(statement);
-      return { bind: (...args) => ({
+      return { first: async () => query.get(), bind: (...args) => ({
         all: async () => ({ results: query.all(...args) }),
         run: async () => query.run(...args),
       }) };
@@ -27,10 +33,25 @@ const env = {
   },
   BUCKET: {
     async get(key) {
+      if (packagePath) return uploadedObjects.has(key) ? storedObject(uploadedObjects.get(key)) : null;
       const filename = key === "current.json" ? "manifest.json" : key.split("/").at(-1);
       if (!manifest.files.some(item => item.name === filename) && filename !== "manifest.json") return null;
       const bytes = filename === "manifest.json" ? manifestBytes : await readFile(resolve(bundle, filename));
       return { body: new Blob([bytes]).stream(), json: () => JSON.parse(bytes.toString("utf8")) };
+    },
+    async head(key) { return this.get(key); },
+    async put(key, body, options) {
+      const existing = uploadedObjects.get(key);
+      if ((existing && options.onlyIf.etagDoesNotMatch === "*")
+          || (options.onlyIf.etagMatches && existing?.etag !== options.onlyIf.etagMatches)) return null;
+      const stored = { body: typeof body === "string" ? new TextEncoder().encode(body) : body,
+        etag: key, digest: options.customMetadata?.sha256 };
+      uploadedObjects.set(key, stored);
+      return storedObject(stored);
+    },
+    async list({ prefix }) {
+      return { truncated: false, objects: [...uploadedObjects].filter(([key]) => key.startsWith(prefix))
+        .map(([key, value]) => ({ key, ...storedObject(value) })) };
     },
   },
 };
@@ -42,7 +63,7 @@ const server = createServer(async (incoming, outgoing) => {
     options.body = Readable.toWeb(incoming);
     options.duplex = "half";
   }
-  const result = await worker.fetch(new Request("http://localhost" + incoming.url, options), env);
+  const result = await worker.fetch(new Request(origin + incoming.url, options), env);
   outgoing.writeHead(result.status, Object.fromEntries(result.headers));
   if (result.body) Readable.fromWeb(result.body).pipe(outgoing);
   else outgoing.end();
@@ -60,7 +81,17 @@ try {
     page.on("pageerror", error => failures.push(error.message));
     const startup = performance.now();
     await page.goto(origin);
+    if (packagePath && width === 1440) {
+      const upload = page.getByLabel("시장 스냅샷 파일");
+      const publish = page.getByRole("button", { name: "스냅샷 게시" });
+      await upload.setInputFiles({ name: "invalid.radar", mimeType: "application/octet-stream", buffer: Buffer.from("invalid") });
+      await publish.click();
+      await page.getByText("게시 실패 · 스냅샷 파일 형식을 확인하세요.").waitFor();
+      await upload.setInputFiles(packagePath);
+      await publish.click();
+    }
     await page.getByRole("heading", { name: "주간 브리핑", exact: true }).waitFor();
+    assert.equal(await page.getByLabel("시장 스냅샷 파일").count(), 0);
     const briefingMs = Math.round(performance.now() - startup);
     const navigate = async label => {
       await page.getByRole("navigation").getByRole("button", { name: label, exact: true }).click();

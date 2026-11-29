@@ -38,7 +38,7 @@ async function get(path, options) {
   const result = await fetch(path, options);
   if (result.redirected) throw new Error("로그인 상태를 다시 확인하세요.");
   const body = await result.json();
-  if (!result.ok) throw new Error(body.error || "자료를 읽지 못했습니다.");
+  if (!result.ok) throw Object.assign(new Error(body.error || "자료를 읽지 못했습니다."), { status: result.status });
   return body;
 }
 
@@ -564,12 +564,104 @@ window.addEventListener("popstate", () => {
   render();
 });
 
+async function readSnapshotPackage(file) {
+  const invalid = () => new Error("스냅샷 파일 형식을 확인하세요.");
+  const header = await file.slice(0, 12).arrayBuffer();
+  if (header.byteLength !== 12 || new TextDecoder().decode(header.slice(0, 8)) !== "RADARv1\n") {
+    throw invalid();
+  }
+  const length = new DataView(header).getUint32(8);
+  if (length < 2 || length > 65536 || length + 12 > file.size) throw invalid();
+  const manifestText = await file.slice(12, 12 + length).text();
+  const manifest = JSON.parse(manifestText);
+  if (manifest?.version !== 1 || !/^[0-9]{10}-[a-f0-9]{40}$/.test(manifest.id)
+      || !Array.isArray(manifest.files) || manifest.files.length < 2 || manifest.files.length > 257) {
+    throw invalid();
+  }
+  const names = new Set();
+  let offset = 12 + length;
+  const parts = manifest.files.map(entry => {
+    if (!entry || !/^(catalog|bars-[a-f0-9]{2})\.json\.gz$/.test(entry.name)
+        || !/^[a-f0-9]{64}$/.test(entry.sha256) || names.has(entry.name)
+        || !Number.isInteger(entry.size) || entry.size < 1 || entry.size > 4 * 1024 * 1024) {
+      throw invalid();
+    }
+    names.add(entry.name);
+    const part = { ...entry, offset };
+    offset += entry.size;
+    return part;
+  });
+  if (offset !== file.size || !names.has("catalog.json.gz")) throw invalid();
+  return { manifest, manifestText, parts };
+}
+
+async function uploadInitialSnapshot(file, progress) {
+  const { manifest, manifestText, parts } = await readSnapshotPackage(file);
+  const prefix = "/api/ingest/" + manifest.id + "/";
+  const headers = { "X-Radar-Initial-Upload": "1" };
+  let next = 0, complete = 0, error = null;
+  async function uploadParts() {
+    while (!error && next < parts.length) {
+      const part = parts[next++];
+      try {
+        const saved = await get(prefix + part.name, {
+          method: "PUT", redirect: "error",
+          headers: { ...headers, "X-Radar-SHA256": part.sha256 },
+          body: file.slice(part.offset, part.offset + part.size),
+        });
+        if (saved.stored !== true) throw new Error("파일 저장을 확인할 수 없습니다.");
+        progress(++complete, parts.length);
+      } catch (failure) {
+        error ??= failure;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, uploadParts));
+  if (error) throw error;
+  const published = await get(prefix + "publish", {
+    method: "POST", redirect: "error", headers: { ...headers, "Content-Type": "application/json" },
+    body: manifestText,
+  });
+  if (published.published !== true || published.id !== manifest.id) {
+    throw new Error("게시된 스냅샷을 확인할 수 없습니다.");
+  }
+}
+
+function initialSnapshotForm() {
+  const section = el("section", null, { class: "card section" });
+  const file = el("input", null, { type: "file", accept: ".radar", "aria-label": "시장 스냅샷 파일" });
+  const status = el("p", null, { class: "muted", role: "status" });
+  const submit = button("스냅샷 게시", async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    file.disabled = submit.disabled = true;
+    status.textContent = "스냅샷 파일을 확인하는 중입니다.";
+    try {
+      await uploadInitialSnapshot(selected, (current, total) => {
+        status.textContent = "파일 게시 중 " + current + " / " + total;
+      });
+      await load();
+    } catch (error) {
+      status.textContent = "게시 실패 · " + error.message;
+    } finally {
+      file.disabled = submit.disabled = false;
+    }
+  });
+  submit.disabled = true;
+  file.addEventListener("change", () => { submit.disabled = file.files.length === 0; });
+  const controls = div("controls");
+  controls.append(file, submit);
+  section.append(el("h2", "시장 스냅샷 가져오기"), controls, status);
+  return section;
+}
+
 async function load() {
   const [snapshot, saved] = await Promise.allSettled([get("/api/catalog"), get("/api/favorites")]);
   if (snapshot.status === "rejected") {
     const retry = button("다시 확인", load);
     const diagnostic = el("p", null, { class: "muted" });
     main.replaceChildren(heading("Global Stage Radar"), notice(snapshot.reason.message), diagnostic, retry);
+    if (snapshot.reason.status === 503) main.append(initialSnapshotForm());
     get("/api/runtime").then(result => {
       const status = available => available ? "정상" : "확인 실패";
       diagnostic.textContent = "Sites 실행 " + status(result.worker) + " · 외부 API " + status(result.external_http) +
