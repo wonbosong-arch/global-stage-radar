@@ -1,0 +1,67 @@
+name: Publish private Sites analysis snapshot
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Daily closing-price snapshot
+      - Manual pending-candidate price review v5
+      - Daily crypto closing-price snapshot
+      - Japan sector ETF candidate price observation
+      - Private Mainland and Hong Kong ETF closing prices
+      - Yahoo secondary market-cap inventory batch
+      - Candidate stock discovery
+    types: [completed]
+    branches: [data-validation-mvp]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sites-analysis-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    if: >-
+      github.ref == 'refs/heads/data-validation-mvp' &&
+      vars.RADAR_SITES_SNAPSHOT_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event != 'pull_request'))
+    environment: radar-sites
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Read the latest existing China and Hong Kong snapshot
+        env:
+          CHINA_PRIVATE_OBJECT_TRANSFER: sync
+          CHINA_PRIVATE_S3_REGION: ${{ vars.CHINA_PRIVATE_S3_REGION || secrets.CHINA_PRIVATE_S3_REGION }}
+          CHINA_PRIVATE_S3_BUCKET: ${{ vars.CHINA_PRIVATE_S3_BUCKET || secrets.CHINA_PRIVATE_S3_BUCKET }}
+          CHINA_PRIVATE_S3_PREFIX: ${{ vars.CHINA_PRIVATE_S3_PREFIX || secrets.CHINA_PRIVATE_S3_PREFIX }}
+          CHINA_PRIVATE_S3_OWNER: ${{ vars.CHINA_PRIVATE_S3_OWNER || secrets.CHINA_PRIVATE_S3_OWNER }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: |
+          export PYTHONPATH=.
+          python -c 'import os; from pathlib import Path; from china_private_delivery import configured_transfer; configured_transfer(Path(os.environ["RUNNER_TEMP"]) / "china-private", "sync")'
+      - name: Generate saved-data Stage results
+        run: |
+          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot" --china-root "$RUNNER_TEMP/china-private"
+      - name: Publish to the owner-only Site
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python sites/upload.py "$RUNNER_TEMP/radar-sites-snapshot"

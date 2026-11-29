@@ -1,6 +1,7 @@
 import { page, script, styles } from "./assets.mjs";
 
 const identity = "oai-authenticated-user-id";
+const verifiedEmail = "oai-authenticated-user-email";
 const filePattern = /^(catalog|bars-[a-f\d]{2})\.json\.gz$/;
 const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
@@ -158,6 +159,7 @@ async function history(env, pointerId, assetId) {
 
 async function ingest(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "수집 배포 권한이 필요합니다.");
+  if (request.method === "GET" && url.pathname === "/api/ingest/probe") return json(await runtime(env));
   const parts = url.pathname.split("/").slice(3);
   if (parts.length !== 2 || !idPattern.test(parts[0])) throw new HttpError(400, "스냅샷 경로를 확인하세요.");
   const [id, file] = parts;
@@ -255,7 +257,7 @@ async function callTool(name, args, env) {
   throw new HttpError(404, "등록된 읽기 전용 도구가 아닙니다.");
 }
 
-async function mcp(request, env) {
+async function mcp(request, env, user) {
   const body = await parseJson(request, 16384);
   const { id, method, params } = body ?? {};
   const respond = result => json({ jsonrpc: "2.0", id: id ?? null, result });
@@ -269,6 +271,7 @@ async function mcp(request, env) {
   if (method === "notifications/initialized") return new Response(null, { status: 202, headers: noCache });
   if (method === "tools/list") return respond({ tools });
   if (method === "tools/call") {
+    if (!user) return error(-32001, "Authentication required");
     try {
       const result = await callTool(params?.name, params?.arguments ?? {}, env);
       return respond({ content: [{ type: "text", text: JSON.stringify(result) }] });
@@ -310,9 +313,13 @@ async function runtime(env) {
 async function handler(request, env) {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url);
-  const user = request.headers.get(identity);
+  // The authenticated email header is supplied by the Sites gateway. The owner
+  // namespace gives the same favorites across user-ID and email-only requests.
+  const email = request.headers.get(verifiedEmail)?.trim().toLowerCase();
+  const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
+  const user = ownerEmail ? (email === ownerEmail ? "owner" : null) : request.headers.get(identity);
+  if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
   if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");
-  if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env);
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);

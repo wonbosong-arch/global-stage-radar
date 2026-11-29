@@ -1,0 +1,53 @@
+# Global Stage Radar on Sites
+
+The GitHub integration branch is the source of code and policy. The checked-in
+Sites manifest describes bindings and capabilities. The private Sites checkout
+adds its own project ID. Its deployment archive contains the manifest, Worker
+and D1 migration. It contains no market files, user identifiers or credentials.
+
+## Data flow
+
+The existing Python collectors, schedules, shared KIS queue and S3 collection
+remain in service. The separate Sites publication workflow reads their saved
+outputs after a successful run and uses the same production Stage functions.
+A failed export or upload retains the last published generation. The workflow
+does not call KIS, change collector queues, or write to the collection bucket.
+The enabled GitHub environment and credentials must be in place before it runs.
+
+The Sites Worker serves a catalog and per-asset chart shards from private R2.
+The writer checks sizes and SHA-256 digests before atomically publishing a
+generation. D1 stores favorites. The Sites owner policy and verified owner
+identity protect reads. The unattended writer requires the Sites service token
+and the separate ingestion secret. MCP exposes snapshot status, asset search
+and price history with a read-only schema.
+
+## Verification and recovery
+
+Run the following from the public repository root with the existing Python
+dependencies. Keep generated bundles and original inputs in private directories
+outside every checkout. Supply the existing validated China/Hong Kong private
+snapshot directory with `--china-root` when available.
+
+```bash
+PYTHONPATH=. python sites/snapshot.py --output /path/to/private/bundle --backup /path/to/private/backup
+PYTHONPATH=. python sites/parity.py /path/to/private/bundle
+node sites/build.mjs
+node sites/check.mjs /path/to/private/bundle
+```
+
+Restore data by regenerating from the preserved inputs at their Git revision
+or publishing a newly verified bundle containing the retained snapshot. The
+original archive contains stored price histories and registries. The serving
+bundle is a projection and retains its manifest in R2. The existing S3
+delivery continues to own the original private China/Hong Kong generations.
+
+The GitHub `radar-sites` environment supplies the site URL variable, the two
+writer secrets, and the approved existing S3 read connection. The repository
+variable `RADAR_SITES_SNAPSHOT_ENABLED` gates unattended publication. Current
+collection workflows keep their own triggers and credentials.
+
+Before cutover, compare full live source coverage against the existing app,
+verify the protected browser flow at desktop and mobile widths, test the
+deployed MCP from ChatGPT, and observe a normal unattended update and a
+recovery. The parallel release does not designate a replacement production
+system.
