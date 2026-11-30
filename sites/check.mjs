@@ -40,6 +40,8 @@ const invoke = (path, options) => worker.fetch(new Request("https://private.inva
 const writer = { Authorization: "Bearer test-only" };
 const ownerUpload = { ...headers, Origin: "https://private.invalid", "X-Radar-Initial-Upload": "1" };
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const chinaId = "china-research/SHS:510300";
+const chinaChart = `bars-${digest(chinaId).slice(0, 2)}.json.gz`;
 const prefix = id => `/api/ingest/${id}/`;
 const publish = (manifest, auth = writer) => invoke(prefix(manifest.id) + "publish", {
   method: "POST", headers: auth, body: JSON.stringify(manifest),
@@ -68,13 +70,17 @@ async function loadSnapshot() {
   }
   const id = "operating/US:SPY";
   const catalog = {
-    source_commit: "a".repeat(40), as_of: "2026-01-23T00:00:00Z", coverage: { operating: 1 },
-    rows: [{ id, symbol: "SPY", scope: "operating", price_available: true }],
+    source_commit: "a".repeat(40), as_of: "2026-01-23T00:00:00Z",
+    coverage: { operating: 1, china_hk_research_histories: 1 },
+    sources: { china_hong_kong: true },
+    rows: [{ id, symbol: "SPY", scope: "operating", price_available: true },
+      { id: chinaId, symbol: "510300", scope: "china-research", price_available: true, stage2_new_entry: true }],
   };
   const weekly = ["2026-01-09", "2026-01-16", "2026-01-23"].map((date, index) =>
     [date, 100 + index, 101 + index, 99 + index, 100 + index, 1000, null, null]);
   const filename = `bars-${digest(id).slice(0, 2)}.json.gz`;
-  return snapshot(catalog, [[filename, gzipSync(JSON.stringify({ [id]: { weekly } }))]]);
+  return snapshot(catalog, [[filename, gzipSync(JSON.stringify({ [id]: { weekly } }))],
+    [chinaChart, gzipSync(JSON.stringify({ [chinaId]: { weekly } }))]]);
 }
 
 const { manifest, files } = await loadSnapshot();
@@ -124,8 +130,10 @@ assert.equal(forbidden.isError, true);
 
 if (!bundle) {
   const activeCatalog = JSON.parse(gunzipSync(files.get("catalog.json.gz")));
-  const newCatalog = { ...activeCatalog, source_commit: "b".repeat(40), as_of: "2026-01-24T00:00:00Z" };
-  const next = snapshot(newCatalog, files);
+  const newCatalog = { ...activeCatalog, source_commit: "b".repeat(40), as_of: "2026-01-24T00:00:00Z",
+    coverage: { operating: 1, china_hk_research_histories: 0 }, sources: { china_hong_kong: false },
+    rows: activeCatalog.rows.map(row => row.id === chinaId ? { ...row, price_available: false } : row) };
+  const next = snapshot(newCatalog, [...files].filter(([name]) => name !== chinaChart));
   const catalogFile = next.manifest.files.find(file => file.name === "catalog.json.gz");
   assert.equal((await publish(next.manifest, { Authorization: "Bearer invalid" })).status, 403);
   assert.equal((await put(next.manifest, catalogFile, "corrupt")).status, 422);
@@ -136,13 +144,33 @@ if (!bundle) {
   for (const file of next.manifest.files) {
     assert.equal((await put(next.manifest, file, next.files.get(file.name))).status, 200);
   }
+  // The current deployed pointer can predate the China snapshot reference.
+  await env.BUCKET.put("current.json", JSON.stringify(manifest));
   assert.equal((await publish(next.manifest)).status, 200);
   assert.equal((await publish(manifest)).status, 409);
   assert.equal(await activeId(), next.manifest.id);
-  assert.deepEqual(await (await invoke("/api/catalog", { headers })).json(), {
-    ...newCatalog, snapshot_id: next.manifest.id,
-  });
-  console.log("Synthetic refresh passed: rejected unauthorized and corrupt writes, retained the active catalog after incomplete upload, committed the retry, and rejected a stale publish.");
+  const updated = await (await invoke("/api/catalog", { headers })).json();
+  assert.equal(updated.snapshot_id, next.manifest.id);
+  assert.equal(updated.sources.china_hong_kong, false);
+  assert.equal(updated.sources.china_retained.id, manifest.id);
+  assert.equal(updated.coverage.china_hk_research_histories, 1);
+  const retained = updated.rows.filter(row => row.id === chinaId);
+  assert.equal(retained.length, 1);
+  assert.equal(retained[0].price_available, true);
+  assert.equal(retained[0].data_stale, true);
+  assert.equal(retained[0].stage2_new_entry, false);
+  const oldChina = await rpc("tools/call", { name: "market_price_history", arguments: { id: chinaId, limit: 3 } });
+  const oldHistory = JSON.parse(oldChina.content[0].text);
+  assert.equal(oldHistory.as_of, manifest.as_of);
+  assert.equal(oldHistory.refresh_status, "retained_history");
+  assert.equal(oldHistory.rows.length, 3);
+  const nextAgain = snapshot({ ...newCatalog, as_of: "2026-01-25T00:00:00Z" }, next.files);
+  for (const file of nextAgain.manifest.files) {
+    assert.equal((await put(nextAgain.manifest, file, nextAgain.files.get(file.name))).status, 200);
+  }
+  assert.equal((await publish(nextAgain.manifest)).status, 200);
+  assert.equal((await (await invoke("/api/catalog", { headers })).json()).sources.china_retained.id, manifest.id);
+  console.log("Synthetic refresh passed: blocked unauthorized and incomplete uploads, moved the overall snapshot, and retained China charts with their original date.");
 } else {
   console.log(JSON.stringify({ coverage: catalog.coverage, latestDaily: catalog.latest_daily, shardedFiles: manifest.files.length,
     catalogMilliseconds, mcpTools: toolList.tools.map(tool => tool.name) }));

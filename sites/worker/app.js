@@ -222,12 +222,13 @@ function runtimeStatus() {
   for (const [key, caption] of Object.entries(labels)) metrics.append(metric(caption, number(catalog.coverage[key])));
   node.append(metrics, el("p", "스냅샷 " + catalog.as_of + " · GitHub " + catalog.source_commit),
     el("p", catalog.sources.nasdaq ? "Nasdaq 승인 분류 파일 · " + catalog.sources.nasdaq : "Nasdaq 승인 분류 자료 연결 대기"),
-    el("p", catalog.sources.china_hong_kong ? "중국·홍콩 비공개 스냅샷 연결됨" : "중국·홍콩 비공개 스냅샷 연결 대기"));
+    el("p", catalog.sources.china_retained ? "중국·홍콩 저장 이력 유지 · 최신 갱신 미확인"
+      : catalog.sources.china_hong_kong ? "중국·홍콩 비공개 스냅샷 연결됨" : "중국·홍콩 현지 가격 연결 대기"));
   for (const note of catalog.sources.china_notes) node.append(el("p", note, { class: "muted" }));
   for (const [key, status] of Object.entries(catalog.status)) {
     const details = el("details", null, { class: "card details" });
     const labels = { daily_prices: "운영 가격", candidate_daily_prices: "연구 후보 가격",
-      crypto_daily_prices: "BTC · ETH", japan_candidate_prices: "일본", china_candidate_prices: "중국 연구",
+      crypto_daily_prices: "BTC · ETH", japan_candidate_prices: "일본", china_candidate_prices: "본토 연구 파일 · 기존 저장",
       sector_benchmark_candidate_prices: "업종 벤치마크", candidate_collection: "후보 발굴",
       yahoo_master_cap_batch: "시가총액 보완", large_cap_review_intake: "대형주 검토" };
     details.append(el("summary", (labels[key] || key) + " · 오류 " + number(status.error_count)),
@@ -348,7 +349,9 @@ function currentScale(state) { return state.scale || (state.period === "weekly" 
 
 function getHistory(row) {
   if (!cache.has(row.id)) {
-    const query = new URLSearchParams({ id: row.id, snapshot: catalog.snapshot_id });
+    const snapshotId = row.scope === "china-research" && catalog.sources.china_retained
+      ? catalog.sources.china_retained.id : catalog.snapshot_id;
+    const query = new URLSearchParams({ id: row.id, snapshot: snapshotId });
     cache.set(row.id, get("/api/history?" + query).catch(error => {
       cache.delete(row.id);
       throw error;

@@ -146,7 +146,27 @@ async function readGzip(env, key) {
 
 async function data(env) {
   const { pointer } = await current(env);
-  return { ...(await readGzip(env, inputKey(pointer.id, "catalog.json.gz"))), snapshot_id: pointer.id };
+  const catalog = await readGzip(env, inputKey(pointer.id, "catalog.json.gz"));
+  const china = pointer.china_snapshot;
+  if (china && china.id !== pointer.id) {
+    const saved = await readGzip(env, inputKey(china.id, "catalog.json.gz"));
+    const retained = new Map(chinaHistoryRows(saved).map(row => [row.id, {
+      ...row, data_stale: true, stage_label: "저장 이력 · 갱신 미확인", stage_ready: false, stage2_new_entry: false,
+      stage_comparable: false, previous_stage_label: null,
+    }]));
+    catalog.rows = [...catalog.rows.filter(row => !retained.has(row.id)), ...retained.values()];
+    catalog.coverage.china_hk_research_histories = retained.size;
+    catalog.sources = { ...catalog.sources, china_hong_kong: false, china_retained: china };
+  }
+  return { ...catalog, snapshot_id: pointer.id };
+}
+
+function chinaHistoryRows(catalog) {
+  return catalog.rows.filter(row => row.scope === "china-research" && row.price_available === true);
+}
+
+function snapshotReference({ id, as_of, source_commit }) {
+  return { id, as_of, source_commit };
 }
 
 async function history(env, pointerId, assetId) {
@@ -212,16 +232,24 @@ async function ingest(request, env, url, owner) {
       throw new HttpError(422, "분석 카탈로그 검증에 실패했습니다.");
     }
     const previous = await env.BUCKET.get("current.json");
+    let china = chinaHistoryRows(catalog).length ? snapshotReference(manifest) : null;
     if (previous) {
       const active = await previous.json();
       if (active.id === id) return json({ published: true, id });
       if (ownerBootstrap) throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
       if (Date.parse(active.as_of) >= Date.parse(manifest.as_of)) throw new HttpError(409, "현재 스냅샷이 더 최신입니다.");
+      if (!china) {
+        if (Object.hasOwn(active, "china_snapshot")) china = active.china_snapshot;
+        else {
+          const activeCatalog = await readGzip(env, inputKey(active.id, "catalog.json.gz"));
+          if (chinaHistoryRows(activeCatalog).length) china = snapshotReference(active);
+        }
+      }
     }
     // Keep the committed manifest so a retained generation is reproducible.
     const body = JSON.stringify(manifest);
     await env.BUCKET.put(inputKey(id, "manifest.json"), body, { onlyIf: { etagDoesNotMatch: "*" } });
-    const result = await env.BUCKET.put("current.json", body, {
+    const result = await env.BUCKET.put("current.json", JSON.stringify({ ...manifest, china_snapshot: china }), {
       onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" },
     });
     if (!result) throw new HttpError(409, "동시에 스냅샷이 바뀌었습니다. 다시 확인하세요.");
@@ -261,8 +289,12 @@ async function callTool(name, args, env) {
     const period = args.period ?? "weekly";
     if (!["weekly", "daily"].includes(period)) throw new HttpError(400, "차트 기간을 확인하세요.");
     const { pointer } = await current(env);
-    const prices = await history(env, pointer.id, args.id ?? "");
-    return { as_of: pointer.as_of, source_commit: pointer.source_commit, id: args.id, period,
+    const retained = typeof args.id === "string" && args.id.startsWith("china-research/")
+      && pointer.china_snapshot && pointer.china_snapshot.id !== pointer.id;
+    const source = retained ? pointer.china_snapshot : pointer;
+    const prices = await history(env, source.id, args.id ?? "");
+    return { as_of: source.as_of, source_commit: source.source_commit, id: args.id, period,
+      ...(retained ? { refresh_status: "retained_history" } : {}),
       columns: ["date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct"],
       rows: prices[period].slice(-n) };
   }
