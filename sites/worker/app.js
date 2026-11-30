@@ -51,7 +51,7 @@ async function registerSiteTools() {
     if (!event.persisted) lifecycle.abort();
   }, { once: true });
   async function rpc(method, params) {
-    const response = await get("/mcp", {
+    const response = await get("/api/site-tools", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });

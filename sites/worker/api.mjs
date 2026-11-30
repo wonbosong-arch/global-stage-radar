@@ -370,6 +370,7 @@ async function handler(request, env) {
   if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
   if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
+  if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, user);
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");

@@ -84,14 +84,15 @@ async function loadSnapshot() {
 }
 
 const { manifest, files } = await loadSnapshot();
-const rpc = async (method, params) => {
-  const response = await invoke("/mcp", { method: "POST", headers,
+const rpc = async (method, params, path = "/mcp") => {
+  const response = await invoke(path, { method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   return (await response.json()).result;
 };
 assert.equal((await invoke("/")).status, 401);
 assert.equal((await invoke("/api/catalog", { headers })).status, 503);
 assert.equal((await invoke("/api/ingest/current", { headers })).status, 403);
+assert.equal((await invoke("/api/site-tools", { method: "POST" })).status, 401);
 const activeId = async () => (await (await invoke("/api/ingest/current", { headers: writer })).json()).id;
 assert.equal(await activeId(), null);
 assert.equal((await invoke("/", { headers: { "oai-authenticated-user-id": "foreign-user" } })).status, 401);
@@ -118,11 +119,14 @@ assert.deepEqual(catalog.coverage, manifest.coverage);
 assert.equal((await invoke("/", { headers })).status, 200);
 const toolList = await rpc("tools/list");
 assert.ok(toolList.tools.every(tool => tool.annotations.readOnlyHint));
+assert.deepEqual(await rpc("tools/list", undefined, "/api/site-tools"), toolList);
 const found = await rpc("tools/call", { name: "search_market_assets", arguments: { query: "SPY", scope: "operating", limit: 10 } });
 const market = JSON.parse(found.content[0].text).rows.find(row => row.symbol === "SPY");
 assert.ok(market?.price_available);
 const result = await rpc("tools/call", { name: "market_price_history", arguments: { id: market.id, limit: 3 } });
 const history = JSON.parse(result.content[0].text);
+assert.deepEqual(await rpc("tools/call", { name: "market_price_history", arguments: { id: market.id, limit: 3 } },
+  "/api/site-tools"), result);
 assert.equal(history.rows.length, 3);
 assert.ok(history.rows[2][0] > history.rows[1][0]);
 const forbidden = await rpc("tools/call", { name: "publish", arguments: {} });

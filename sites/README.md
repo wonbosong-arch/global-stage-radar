@@ -45,7 +45,8 @@ This form requires the verified owner and same-origin requests, and it closes
 after the first publication. MCP exposes snapshot status, asset search
 and price history with a read-only schema. The signed-in page also makes those
 same three tools available to a supported ChatGPT browser while it is open.
-Browser tools call the same authenticated MCP endpoint.
+Both routes use the same read-only handlers. The browser route requires the
+same signed-in owner as the dashboard.
 
 ## Verification and recovery
 
