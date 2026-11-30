@@ -43,7 +43,9 @@ owner can import a prepared snapshot from the private Site. The Worker checks
 the same manifest and each file's digest, then atomically commits the snapshot.
 This form requires the verified owner and same-origin requests, and it closes
 after the first publication. MCP exposes snapshot status, asset search
-and price history with a read-only schema.
+and price history with a read-only schema. The signed-in page also makes those
+same three tools available to a supported ChatGPT browser while it is open.
+Browser tools call the same authenticated MCP endpoint.
 
 ## Verification and recovery
 

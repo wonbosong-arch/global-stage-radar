@@ -42,6 +42,32 @@ async function get(path, options) {
   return body;
 }
 
+async function registerSiteTools() {
+  const registry = document.modelContext;
+  if (typeof registry?.registerTool !== "function") return;
+  const readable = new Set(["market_data_status", "search_market_assets", "market_price_history"]);
+  const lifecycle = new AbortController();
+  window.addEventListener("pagehide", event => {
+    if (!event.persisted) lifecycle.abort();
+  }, { once: true });
+  async function rpc(method, params) {
+    const response = await get("/mcp", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if (response.error) throw new Error(response.error.message);
+    return response.result;
+  }
+  const { tools } = await rpc("tools/list");
+  for (const tool of tools) {
+    if (!readable.has(tool.name) || tool.annotations?.readOnlyHint !== true) continue;
+    await registry.registerTool({
+      ...tool,
+      execute: arguments_ => rpc("tools/call", { name: tool.name, arguments: arguments_ ?? {} }),
+    }, { signal: lifecycle.signal });
+  }
+}
+
 function locationState(replace = false) {
   const url = new URL(location.href);
   url.search = "";
@@ -680,3 +706,4 @@ async function load() {
   render();
 }
 load();
+registerSiteTools().catch(error => console.warn("Radar site tools unavailable:", error.message));
