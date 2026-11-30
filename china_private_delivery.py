@@ -1,4 +1,4 @@
-"""Disabled-by-default private S3 delivery; never creates infrastructure or ACLs."""
+"""Private, immutable snapshot delivery with a conditional active pointer."""
 import hashlib
 import json
 import os
@@ -135,7 +135,12 @@ def sync(root, store, *, as_of_date=None, missing_ok=False, allow_stale_legacy=F
 
 
 def configured_store(mode):
-    if mode not in ('publish', 'sync') or os.environ.get('CHINA_PRIVATE_OBJECT_TRANSFER') != mode:
+    transfer = os.environ.get('CHINA_PRIVATE_OBJECT_TRANSFER')
+    if mode == 'publish' and os.environ.get('RADAR_SITE_URL'):
+        from sites.china_store import SiteChinaStore
+
+        return SiteChinaStore(os.environ)
+    if mode not in ('publish', 'sync') or transfer != mode:
         raise PermissionError('Private object transfer disabled')
     # Deliberately optional: no new dependency or credential lookup on default paths.
     import boto3

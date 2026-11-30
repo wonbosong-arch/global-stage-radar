@@ -54,3 +54,13 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "readback did not match"):
                             upload(bundle, credentials)
                     self.assertEqual(get.call_args.args, (origin + "/api/ingest/current",))
+
+    def test_unavailable_private_source_does_not_stop_other_market_exports(self):
+        from datetime import datetime
+
+        from sites.snapshot import resolve_site_china_root
+
+        with patch("sites.snapshot.SiteChinaStore"), patch(
+            "sites.snapshot.sync", side_effect=RuntimeError("private")
+        ):
+            self.assertIsNone(resolve_site_china_root(Path("unused"), datetime(2026, 11, 30)))

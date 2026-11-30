@@ -152,6 +152,15 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(hk.at["03033", "market_benchmark"], "02800")
             self.assertGreater(hk.at["03033", "rs_market_26w_pct"], 0)
 
+            from sites.snapshot import china_rows_with_relative_strength, wire_rows
+
+            exported = {row["symbol"]: row for row in wire_rows(china_rows_with_relative_strength(rows, history))}
+            self.assertAlmostEqual(exported["159996"]["market_rs_26w_pct"], 0.0)
+            self.assertGreater(exported["03033"]["hk_wide_rs_26w_pct"], 0)
+            self.assertEqual(exported["03033"]["market_benchmark"], "02828")
+            self.assertTrue(exported["159996"]["stage_ready"])
+            self.assertFalse(exported["03456"]["stage_ready"])
+
     def test_fx_holiday_uses_previous_fixing_only_on_a_target_closure(self):
         self.assertEqual(fixing_date(pd.Timestamp("2026-05-01").date()).isoformat(), "2026-04-30")
         self.assertEqual(fixing_date(FRIDAY.date()), FRIDAY.date())

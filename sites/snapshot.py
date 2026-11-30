@@ -8,18 +8,23 @@ import json
 import os
 from pathlib import Path
 from subprocess import check_output
+from tempfile import TemporaryDirectory
 from tarfile import open as open_tar
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import requests
 
 from analysis_controls import analysis_metrics
-from china_market_explorer import load_explorer
+from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, sectors_for
+from china_private_delivery import sync
+from sites.china_store import SiteChinaStore
 from favorite_assets import asset_id
 from japan_sector_research import japan_research_sectors
 from market_data import completed_bar_cutoff_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
+from refresh_china_hong_kong_prices import saved_inputs
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
@@ -35,6 +40,7 @@ FIELDS = (
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
+    "stage_ready", "hk_wide_rs_26w_pct",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
 )
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
@@ -104,6 +110,20 @@ def read_status(data):
     return statuses
 
 
+def china_rows_with_relative_strength(rows, histories):
+    result = rows.copy()
+    result["market_rs_26w_pct"] = float("nan")
+    result["hk_wide_rs_26w_pct"] = float("nan")
+    for scope in (MAINLAND, HK_CHINA, HK_LARGE):
+        sectors = sectors_for(rows, histories, scope)
+        if not sectors.empty:
+            field = "hk_wide_rs_26w_pct" if scope == HK_LARGE else "market_rs_26w_pct"
+            result.loc[sectors.index, field] = pd.to_numeric(sectors["rs_market_26w_pct"])
+    wide = result["market"].eq(HK_LARGE)
+    result.loc[wide, "market_rs_26w_pct"] = result.loc[wide, "hk_wide_rs_26w_pct"]
+    return result
+
+
 def build(data, now, revision, *, classification=None, china_root=None):
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
@@ -154,7 +174,11 @@ def build(data, now, revision, *, classification=None, china_root=None):
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
 
     china, china_history, china_notes = load_explorer(china_root, now)
+    china = china_rows_with_relative_strength(china, china_history)
     china = china.loc[~china.symbol.isin(operating.symbol)].copy()
+    if china_root:
+        china["data_stale"] = china["symbol"].isin(china_history) & china["stage_label"].str.contains("오래된")
+
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
 
@@ -170,6 +194,7 @@ def build(data, now, revision, *, classification=None, china_root=None):
         "us_research_stage_comparable": len(candidate),
         "japan_research_histories": int(japan.price_available.sum()),
         "china_hk_research_histories": int(china.price_available.sum()),
+        "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
     }
     summaries["operating_stage_ready"] = len(operating) - int(
         operating.stage_label.str.contains("���� ����|������ ����", na=True).sum()
@@ -236,17 +261,33 @@ def backup_inputs(output, data, china_root, classification):
             raise ValueError("Backup verification failed")
 
 
+def resolve_site_china_root(cache, now):
+    try:
+        snapshot = sync(cache, SiteChinaStore(os.environ), missing_ok=True, as_of_date=now.date(),
+                        allow_stale_legacy=True)
+        if snapshot is not None:
+            saved_inputs(snapshot, now.date())
+        return snapshot
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, requests.RequestException, AttributeError) as error:
+        # Existing markets still publish. The Worker retains the previous
+        # local-market charts and withholds Stage signals on this fallback.
+        print(f"::warning::Private China/Hong Kong input unavailable ({type(error).__name__})")
+        return None
+
+
 def main():
     parser = ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--backup", type=Path)
-    parser.add_argument("--china-root", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--china-root", type=Path)
+    source.add_argument("--china-from-site", action="store_true")
     parser.add_argument("--require-china-hk", action="store_true")
     parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
     parser.add_argument("--allow-missing-classification", action="store_true")
     args = parser.parse_args()
-    if args.require_china_hk and args.china_root is None:
-        parser.error("--require-china-hk requires --china-root")
+    if args.require_china_hk and not (args.china_root or args.china_from_site):
+        parser.error("--require-china-hk requires a private China/Hong Kong source")
     now = datetime.fromisoformat(args.as_of) if args.as_of else datetime.now(ZoneInfo("Asia/Seoul"))
     if now.utcoffset() is None:
         parser.error("--as-of requires a timezone offset")
@@ -264,13 +305,15 @@ def main():
         classification = (None, None)
     revision = check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     os.umask(0o077)
-    catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
-                             china_root=args.china_root)
-    if args.require_china_hk:
-        require_china_hk_histories(catalog)
-    write_bundle(output, catalog, buckets)
-    if backup is not None:
-        backup_inputs(backup, ROOT / "data", args.china_root, classification)
+    with TemporaryDirectory(prefix="radar-china-inputs-") as cache:
+        china_root = resolve_site_china_root(Path(cache), now) if args.china_from_site else args.china_root
+        catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
+                                 china_root=china_root)
+        if args.require_china_hk:
+            require_china_hk_histories(catalog)
+        write_bundle(output, catalog, buckets)
+        if backup is not None:
+            backup_inputs(backup, ROOT / "data", china_root, classification)
     print(json.dumps(catalog["coverage"]))
 
 

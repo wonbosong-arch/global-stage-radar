@@ -12,6 +12,7 @@ on:
       - Manual pending-candidate price review v5
       - Daily crypto closing-price snapshot
       - Japan sector ETF candidate price observation
+      - Private Mainland and Hong Kong ETF closing prices
       - Yahoo secondary market-cap inventory batch
       - Candidate stock discovery
     types: [completed]
@@ -30,7 +31,9 @@ jobs:
       github.ref == 'refs/heads/data-validation-mvp' &&
       vars.RADAR_SITES_SNAPSHOT_ENABLED != 'false' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
+       ((github.event.workflow_run.conclusion == 'success' ||
+         (github.event.workflow_run.name == 'Private Mainland and Hong Kong ETF closing prices' &&
+          github.event.workflow_run.conclusion == 'failure')) &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.event != 'pull_request'))
     environment: radar-sites
@@ -47,8 +50,12 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - name: Generate saved-data Stage results
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: |
-          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot"
+          PYTHONPATH=. python sites/snapshot.py --china-from-site --output "$RUNNER_TEMP/radar-sites-snapshot"
       - name: Publish to the owner-only Site
         env:
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}

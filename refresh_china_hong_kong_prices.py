@@ -1,4 +1,4 @@
-"""Collect Mainland and Hong Kong closes into the existing private S3 snapshot."""
+"""Collect Mainland and Hong Kong closes into private snapshot storage."""
 from datetime import datetime, timedelta
 import json
 import os
