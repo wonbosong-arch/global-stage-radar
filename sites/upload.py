@@ -63,6 +63,9 @@ def upload(bundle, credentials):
                              timeout=(8, 30), allow_redirects=False)
     if require_ok(response) != {"published": True, "id": generation}:
         raise ValueError("Sites did not confirm the active snapshot")
+    response = requests.get(ingest + "current", headers=headers, timeout=(8, 15), allow_redirects=False)
+    if require_ok(response) != {"id": generation}:
+        raise ValueError("Sites readback did not match the published snapshot")
     return generation
 
 

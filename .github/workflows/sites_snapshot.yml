@@ -58,7 +58,7 @@ jobs:
           python -c 'import os; from pathlib import Path; from china_private_delivery import configured_transfer; configured_transfer(Path(os.environ["RUNNER_TEMP"]) / "china-private", "sync")'
       - name: Generate saved-data Stage results
         run: |
-          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot" --china-root "$RUNNER_TEMP/china-private"
+          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot" --china-root "$RUNNER_TEMP/china-private" --require-china-hk
       - name: Publish to the owner-only Site
         env:
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}

@@ -172,7 +172,7 @@ def build(data, now, revision, *, classification=None, china_root=None):
         "china_hk_research_histories": int(china.price_available.sum()),
     }
     summaries["operating_stage_ready"] = len(operating) - int(
-        operating.stage_label.str.contains("판정 보류|데이터 부족", na=True).sum()
+        operating.stage_label.str.contains("���� ����|������ ����", na=True).sum()
     )
     catalog = {
         "source_commit": revision,
@@ -207,6 +207,15 @@ def write_bundle(output, catalog, buckets):
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
+def require_china_hk_histories(catalog):
+    exchanges = {
+        row["exchange"] for row in catalog["rows"]
+        if row["scope"] == "china-research" and row["price_available"]
+    }
+    if not exchanges.intersection({"SHS", "SZS"}) or "HKS" not in exchanges:
+        raise ValueError("Private Mainland and Hong Kong chart histories are both required")
+
+
 def backup_inputs(output, data, china_root, classification):
     """Retain complete inputs independently of the web-serving data projection."""
     output.mkdir(mode=0o700)
@@ -232,9 +241,12 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--backup", type=Path)
     parser.add_argument("--china-root", type=Path)
+    parser.add_argument("--require-china-hk", action="store_true")
     parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
     parser.add_argument("--allow-missing-classification", action="store_true")
     args = parser.parse_args()
+    if args.require_china_hk and args.china_root is None:
+        parser.error("--require-china-hk requires --china-root")
     now = datetime.fromisoformat(args.as_of) if args.as_of else datetime.now(ZoneInfo("Asia/Seoul"))
     if now.utcoffset() is None:
         parser.error("--as-of requires a timezone offset")
@@ -254,6 +266,8 @@ def main():
     os.umask(0o077)
     catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
                              china_root=args.china_root)
+    if args.require_china_hk:
+        require_china_hk_histories(catalog)
     write_bundle(output, catalog, buckets)
     if backup is not None:
         backup_inputs(backup, ROOT / "data", args.china_root, classification)

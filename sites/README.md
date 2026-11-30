@@ -13,6 +13,10 @@ outputs after a successful run and uses the same production Stage functions.
 A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
 The enabled GitHub environment and credentials must be in place before it runs.
+The automated export requires validated chart histories from both Mainland China
+and Hong Kong. A legacy or incomplete China/Hong Kong input without histories
+from both markets stops the run before upload. A successful upload reads the
+protected active snapshot ID back from the Site.
 
 Pull request CI runs `node sites/build.mjs` followed by `node sites/check.mjs`
 with a synthetic snapshot and an in-memory R2 binding. It verifies a new

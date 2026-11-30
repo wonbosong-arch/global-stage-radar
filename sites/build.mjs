@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile, copyFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const root = new URL("./", import.meta.url);
 const files = ["index.html", "app.js", "app.css"];
@@ -19,5 +20,5 @@ await Promise.all([
   copyFile(new URL("drizzle/0000_favorites.sql", root), new URL("drizzle/0000_favorites.sql", target)),
   copyFile(new URL("drizzle/meta/_journal.json", root), new URL("drizzle/meta/_journal.json", target)),
 ]);
-execFileSync(process.execPath, ["--check", workerPath.pathname], { stdio: "inherit" });
-execFileSync(process.execPath, ["--check", new URL("worker/app.js", root).pathname], { stdio: "inherit" });
+execFileSync(process.execPath, ["--check", fileURLToPath(workerPath)], { stdio: "inherit" });
+execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/app.js", root))], { stdio: "inherit" });
