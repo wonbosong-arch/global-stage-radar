@@ -1,0 +1,57 @@
+name: Publish private Sites analysis snapshot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/sites_snapshot.yml
+  workflow_run:
+    workflows:
+      - Daily closing-price snapshot
+      - Manual pending-candidate price review v5
+      - Daily crypto closing-price snapshot
+      - Japan sector ETF candidate price observation
+      - Yahoo secondary market-cap inventory batch
+      - Candidate stock discovery
+    types: [completed]
+    branches: [data-validation-mvp]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sites-analysis-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    if: >-
+      github.ref == 'refs/heads/data-validation-mvp' &&
+      vars.RADAR_SITES_SNAPSHOT_ENABLED != 'false' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event != 'pull_request'))
+    environment: radar-sites
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Generate saved-data Stage results
+        run: |
+          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot"
+      - name: Publish to the owner-only Site
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python sites/upload.py "$RUNNER_TEMP/radar-sites-snapshot"

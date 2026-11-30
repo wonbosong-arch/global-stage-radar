@@ -1,0 +1,396 @@
+import { page, script, styles } from "./assets.mjs";
+
+const identity = "oai-authenticated-user-id";
+const verifiedEmail = "oai-authenticated-user-email";
+const filePattern = /^(catalog|bars-[a-f\d]{2})\.json\.gz$/;
+const shaPattern = /^[a-f\d]{64}$/;
+const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
+const assetPattern = /^(operating|us-research|japan-research|china-research)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
+const scopes = ["operating", "us-research", "japan-research", "china-research"];
+const noCache = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+
+const tools = [
+  {
+    name: "market_data_status",
+    description: "Read the current Global Stage Radar saved snapshot date, source coverage and collection status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "search_market_assets",
+    description: "Find instruments and read saved Stage, closes and returns. Operating and research scope are explicit.",
+    inputSchema: { type: "object", properties: {
+      query: { type: "string", maxLength: 80 }, scope: { enum: scopes },
+      market: { type: "string", maxLength: 80 }, stage: { type: "string", maxLength: 80 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+    }, additionalProperties: false },
+  },
+  {
+    name: "market_price_history",
+    description: "Read chronological OHLCV and 30-week SMA for an exact asset ID returned by search, from saved market data.",
+    inputSchema: { type: "object", properties: {
+      id: { type: "string", maxLength: 100 }, period: { enum: ["daily", "weekly"] },
+      limit: { type: "integer", minimum: 1, maximum: 250 },
+    }, required: ["id"], additionalProperties: false },
+  },
+].map(tool => ({ ...tool, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function json(value, status = 200) {
+  return Response.json(value, { status, headers: noCache });
+}
+
+function staticResponse(body, type, pageRequest = false) {
+  const headers = { ...noCache, "Content-Type": type };
+  if (pageRequest) {
+    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
+  }
+  return new Response(body, { headers });
+}
+
+function limit(value, fallback, max) {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 1 || value > max) throw new HttpError(400, "조회 범위를 확인하세요.");
+  return value;
+}
+
+async function boundedBody(request, size) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new HttpError(400, "요청 본문이 필요합니다.");
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > size) {
+        await reader.cancel();
+        throw new HttpError(413, "요청 크기 제한을 초과했습니다.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
+async function parseJson(request, max = 65536) {
+  const body = await boundedBody(request, max);
+  try {
+    return JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    throw new HttpError(400, "JSON 형식을 확인하세요.");
+  }
+}
+
+async function hash(value) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function isWriter(request, env) {
+  const offered = request.headers.get("authorization");
+  if (!env.RADAR_INGEST_SECRET || !offered || offered.length > 512) return false;
+  const expected = await hash("Bearer " + env.RADAR_INGEST_SECRET);
+  const actual = await hash(offered);
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
+  return mismatch === 0;
+}
+
+function verifyManifest(value) {
+  if (!value || value.version !== 1 || !idPattern.test(value.id)
+      || !/^[a-f\d]{40}$/.test(value.source_commit)
+      || value.id !== Math.floor(Date.parse(value.as_of) / 1000) + "-" + value.source_commit
+      || !Array.isArray(value.files) || value.files.length < 2 || value.files.length > 257) {
+    throw new HttpError(400, "스냅샷 명세를 확인하세요.");
+  }
+  const names = new Set(value.files.map(item => item?.name));
+  if (names.size !== value.files.length || !names.has("catalog.json.gz") || value.files.some(item =>
+    !filePattern.test(item.name) || !shaPattern.test(item.sha256)
+      || !Number.isInteger(item.size) || item.size < 1 || item.size > 4 * 1024 * 1024)) {
+    throw new HttpError(400, "스냅샷 파일 명세를 확인하세요.");
+  }
+  return value;
+}
+
+function inputKey(id, file) {
+  return "snapshots/" + id + "/" + file;
+}
+
+async function current(env) {
+  const object = await env.BUCKET.get("current.json");
+  if (!object) throw new HttpError(503, "아직 게시된 시장 스냅샷이 없습니다.");
+  return { pointer: await object.json(), etag: object.etag };
+}
+
+async function readGzip(env, key) {
+  const object = await env.BUCKET.get(key);
+  if (!object) throw new HttpError(404, "저장된 자료를 찾을 수 없습니다.");
+  return new Response(object.body.pipeThrough(new DecompressionStream("gzip"))).json();
+}
+
+async function data(env) {
+  const { pointer } = await current(env);
+  const catalog = await readGzip(env, inputKey(pointer.id, "catalog.json.gz"));
+  const china = pointer.china_snapshot;
+  if (china && china.id !== pointer.id) {
+    const saved = await readGzip(env, inputKey(china.id, "catalog.json.gz"));
+    const retained = new Map(chinaHistoryRows(saved).map(row => [row.id, {
+      ...row, data_stale: true, stage_label: "저장 이력 · 갱신 미확인", stage_ready: false, stage2_new_entry: false,
+      stage_comparable: false, previous_stage_label: null,
+    }]));
+    catalog.rows = [...catalog.rows.filter(row => !retained.has(row.id)), ...retained.values()];
+    catalog.coverage.china_hk_research_histories = retained.size;
+    catalog.sources = { ...catalog.sources, china_hong_kong: false, china_retained: china };
+  }
+  return { ...catalog, snapshot_id: pointer.id };
+}
+
+function chinaHistoryRows(catalog) {
+  return catalog.rows.filter(row => row.scope === "china-research" && row.price_available === true);
+}
+
+function snapshotReference({ id, as_of, source_commit }) {
+  return { id, as_of, source_commit };
+}
+
+async function history(env, pointerId, assetId) {
+  if (!assetPattern.test(assetId) || !idPattern.test(pointerId)) throw new HttpError(400, "자산 식별자를 확인하세요.");
+  const bucket = (await hash(assetId)).slice(0, 2);
+  const group = await readGzip(env, inputKey(pointerId, "bars-" + bucket + ".json.gz"));
+  if (!Object.hasOwn(group, assetId)) throw new HttpError(404, "이 자산의 저장된 차트가 없습니다.");
+  return group[assetId];
+}
+
+async function ingest(request, env, url, owner) {
+  const writer = await isWriter(request, env);
+  const ownerBootstrap = !writer && owner && request.headers.get("origin") === url.origin
+    && request.headers.get("x-radar-initial-upload") === "1"
+    && ["PUT", "POST"].includes(request.method);
+  if (!writer && !ownerBootstrap) throw new HttpError(403, "스냅샷 게시 권한이 필요합니다.");
+  if (request.method === "GET" && url.pathname === "/api/ingest/probe") return json(await runtime(env));
+  if (request.method === "GET" && url.pathname === "/api/ingest/current") {
+    const object = await env.BUCKET.get("current.json");
+    return json({ id: object ? (await object.json()).id : null });
+  }
+  const parts = url.pathname.split("/").slice(3);
+  if (parts.length !== 2 || !idPattern.test(parts[0])) throw new HttpError(400, "스냅샷 경로를 확인하세요.");
+  const [id, file] = parts;
+  if (request.method === "PUT" && filePattern.test(file)) {
+    if (ownerBootstrap && await env.BUCKET.head("current.json")) {
+      throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
+    }
+    const expected = request.headers.get("x-radar-sha256");
+    const body = await boundedBody(request, 4 * 1024 * 1024);
+    if (!shaPattern.test(expected ?? "") || await hash(body) !== expected) {
+      throw new HttpError(422, "스냅샷 파일 검증에 실패했습니다.");
+    }
+    const key = inputKey(id, file);
+    const put = await env.BUCKET.put(key, body, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: { sha256: expected } });
+    if (!put && (await env.BUCKET.head(key))?.customMetadata?.sha256 !== expected) {
+      throw new HttpError(409, "기존 스냅샷 파일의 해시가 다릅니다.");
+    }
+    return json({ stored: true });
+  }
+  if (request.method === "POST" && file === "publish") {
+    const manifest = verifyManifest(await parseJson(request));
+    if (manifest.id !== id) throw new HttpError(400, "스냅샷 ID가 일치하지 않습니다.");
+    // List the generation rather than making a subrequest for every shard.
+    const files = new Map();
+    let cursor;
+    do {
+      const page = await env.BUCKET.list({
+        prefix: inputKey(id, ""), cursor, include: ["customMetadata"], limit: 100,
+      });
+      for (const object of page.objects) files.set(object.key, object);
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    for (const entry of manifest.files) {
+      const stored = files.get(inputKey(id, entry.name));
+      if (stored?.size !== entry.size || stored?.customMetadata?.sha256 !== entry.sha256) {
+        throw new HttpError(409, "업로드가 끝나지 않은 스냅샷입니다.");
+      }
+    }
+    const catalog = await readGzip(env, inputKey(id, "catalog.json.gz"));
+    if (catalog.source_commit !== manifest.source_commit || catalog.as_of !== manifest.as_of
+        || !Array.isArray(catalog.rows) || !catalog.rows.length) {
+      throw new HttpError(422, "분석 카탈로그 검증에 실패했습니다.");
+    }
+    const previous = await env.BUCKET.get("current.json");
+    let china = chinaHistoryRows(catalog).length ? snapshotReference(manifest) : null;
+    if (previous) {
+      const active = await previous.json();
+      if (active.id === id) return json({ published: true, id });
+      if (ownerBootstrap) throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
+      if (Date.parse(active.as_of) >= Date.parse(manifest.as_of)) throw new HttpError(409, "현재 스냅샷이 더 최신입니다.");
+      if (!china) {
+        if (Object.hasOwn(active, "china_snapshot")) china = active.china_snapshot;
+        else {
+          const activeCatalog = await readGzip(env, inputKey(active.id, "catalog.json.gz"));
+          if (chinaHistoryRows(activeCatalog).length) china = snapshotReference(active);
+        }
+      }
+    }
+    // Keep the committed manifest so a retained generation is reproducible.
+    const body = JSON.stringify(manifest);
+    await env.BUCKET.put(inputKey(id, "manifest.json"), body, { onlyIf: { etagDoesNotMatch: "*" } });
+    const result = await env.BUCKET.put("current.json", JSON.stringify({ ...manifest, china_snapshot: china }), {
+      onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" },
+    });
+    if (!result) throw new HttpError(409, "동시에 스냅샷이 바뀌었습니다. 다시 확인하세요.");
+    return json({ published: true, id });
+  }
+  throw new HttpError(405, "허용되지 않은 작업입니다.");
+}
+
+function queryText(value) {
+  if (value === undefined) return "";
+  if (typeof value !== "string" || value.length > 80) throw new HttpError(400, "검색어를 확인하세요.");
+  return value.trim().toLowerCase();
+}
+
+async function callTool(name, args, env) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new HttpError(400, "도구 입력을 확인하세요.");
+  if (name === "market_data_status") {
+    const { rows, ...status } = await data(env);
+    return status;
+  }
+  if (name === "search_market_assets") {
+    const query = queryText(args.query);
+    const market = queryText(args.market);
+    const stage = queryText(args.stage);
+    const count = limit(args.limit, 25, 100);
+    if (args.scope && !scopes.includes(args.scope)) throw new HttpError(400, "분석 범위를 확인하세요.");
+    const catalog = await data(env);
+    const rows = catalog.rows.filter(row => (!args.scope || row.scope === args.scope)
+      && (!market || row.market?.toLowerCase() === market)
+      && (!stage || row.stage_label?.toLowerCase() === stage)
+      && (!query || [row.symbol, row.name, row.display_name, row.sector, row.sub_industry, row.native_industry]
+        .some(value => typeof value === "string" && value.toLowerCase().includes(query))));
+    return { as_of: catalog.as_of, source_commit: catalog.source_commit, total: rows.length, rows: rows.slice(0, count) };
+  }
+  if (name === "market_price_history") {
+    const n = limit(args.limit, 40, 250);
+    const period = args.period ?? "weekly";
+    if (!["weekly", "daily"].includes(period)) throw new HttpError(400, "차트 기간을 확인하세요.");
+    const { pointer } = await current(env);
+    const retained = typeof args.id === "string" && args.id.startsWith("china-research/")
+      && pointer.china_snapshot && pointer.china_snapshot.id !== pointer.id;
+    const source = retained ? pointer.china_snapshot : pointer;
+    const prices = await history(env, source.id, args.id ?? "");
+    return { as_of: source.as_of, source_commit: source.source_commit, id: args.id, period,
+      ...(retained ? { refresh_status: "retained_history" } : {}),
+      columns: ["date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct"],
+      rows: prices[period].slice(-n) };
+  }
+  throw new HttpError(404, "등록된 읽기 전용 도구가 아닙니다.");
+}
+
+async function mcp(request, env, user) {
+  const body = await parseJson(request, 16384);
+  const { id, method, params } = body ?? {};
+  const respond = result => json({ jsonrpc: "2.0", id: id ?? null, result });
+  const error = (code, message) => json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+  if (body?.jsonrpc !== "2.0" || typeof method !== "string") return error(-32600, "Invalid Request");
+  if (method === "server/discover") return respond({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+  if (method === "initialize") return respond({
+    protocolVersion: "2026-07-28", serverInfo: { name: "global-stage-radar", version: "1.0.0" },
+    capabilities: { tools: {} },
+  });
+  if (method === "notifications/initialized") return new Response(null, { status: 202, headers: noCache });
+  if (method === "tools/list") return respond({ tools });
+  if (method === "tools/call") {
+    if (!user) return error(-32001, "Authentication required");
+    try {
+      const result = await callTool(params?.name, params?.arguments ?? {}, env);
+      return respond({ content: [{ type: "text", text: JSON.stringify(result) }] });
+    } catch (err) {
+      const message = err instanceof HttpError ? err.message : "시장 스냅샷을 읽지 못했습니다.";
+      return respond({ isError: true, content: [{ type: "text", text: message }] });
+    }
+  }
+  return error(-32601, "Method not found");
+}
+
+async function watchlist(request, env, user) {
+  // D1 reads and writes use the Sites-provided identity and permit only an individual asset change.
+  if (request.method === "GET") {
+    const result = await env.DB.prepare("SELECT asset_id FROM favorites WHERE user_id = ? ORDER BY added_at, asset_id").bind(user).all();
+    return json(result.results.map(row => row.asset_id));
+  }
+  if (request.method !== "PUT" && request.method !== "DELETE") throw new HttpError(405, "허용되지 않은 작업입니다.");
+  const { id } = await parseJson(request, 1024);
+  if (!assetPattern.test(id)) throw new HttpError(400, "자산 식별자를 확인하세요.");
+  if (request.method === "PUT") {
+    await env.DB.prepare("INSERT OR IGNORE INTO favorites(user_id, asset_id) VALUES (?, ?)").bind(user, id).run();
+  } else {
+    await env.DB.prepare("DELETE FROM favorites WHERE user_id = ? AND asset_id = ?").bind(user, id).run();
+  }
+  return json({ saved: request.method === "PUT" });
+}
+
+async function runtime(env) {
+  const start = performance.now();
+  const [external, db, r2] = await Promise.all([
+    fetch("https://api.exchange.coinbase.com/time", { signal: AbortSignal.timeout(6000) })
+      .then(response => response.ok, () => false),
+    env.DB?.prepare("SELECT 1 AS ready").first().then(row => row.ready === 1, () => false),
+    env.BUCKET?.head("current.json").then(() => true, () => false),
+  ]);
+  const result = { worker: true, external_http: external, d1: Boolean(db), r2: Boolean(r2),
+    writer_configured: Boolean(env.RADAR_INGEST_SECRET), elapsed_ms: Math.round(performance.now() - start) };
+  console.info("Sites runtime check", JSON.stringify(result));
+  return result;
+}
+
+async function handler(request, env) {
+  const url = new URL(request.url);
+  // The authenticated email header is supplied by the Sites gateway. The owner
+  // namespace gives the same favorites across user-ID and email-only requests.
+  const email = request.headers.get(verifiedEmail)?.trim().toLowerCase();
+  const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
+  const owner = Boolean(ownerEmail && email === ownerEmail);
+  const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
+  if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
+  if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
+  if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");
+  if (url.pathname === "/api/favorites") return watchlist(request, env, user);
+  if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, user);
+  if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
+  if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
+  if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");
+  if (url.pathname === "/app.css") return staticResponse(styles, "text/css; charset=utf-8");
+  if (url.pathname === "/api/catalog") return json(await data(env));
+  if (url.pathname === "/api/runtime") return json(await runtime(env));
+  if (url.pathname === "/api/history") {
+    return json(await history(env, url.searchParams.get("snapshot") ?? "", url.searchParams.get("id") ?? ""));
+  }
+  throw new HttpError(404, "페이지를 찾을 수 없습니다.");
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await handler(request, env);
+    } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      console.error("Radar request failed", new URL(request.url).pathname.split("/").slice(0, 3).join("/"), error.name);
+      return json({ error: "저장된 데이터를 읽지 못했습니다." }, 500);
+    }
+  },
+};

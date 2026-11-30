@@ -1,0 +1,278 @@
+"""Export read-only snapshots with the production Python calculations."""
+from argparse import ArgumentParser
+from collections import defaultdict
+from datetime import datetime, timezone
+from gzip import compress
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from subprocess import check_output
+from tarfile import open as open_tar
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from analysis_controls import analysis_metrics
+from china_market_explorer import load_explorer
+from favorite_assets import asset_id
+from japan_sector_research import japan_research_sectors
+from market_data import completed_bar_cutoff_date
+from market_etf_menu import market_menu_rows, market_asset_name
+from operating_stage_snapshot import load_saved_inputs, operating_stage
+from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
+from us_research_dashboard import approved_classification, comparison_rows
+from us_research_snapshot import input_versions, load_or_build
+from weekly_briefing import stage_summary, weekly_snapshot
+
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = (
+    "id", "symbol", "name", "display_name", "exchange", "market", "sector", "industry",
+    "industry_group", "subindustry", "industry_detail", "sub_industry", "native_sector", "native_industry", "scope", "asset_type_norm",
+    "market_menu_group", "investment_region", "currency", "market_cap_usd", "market_benchmark",
+    "sector_benchmark", "proposed_sector_benchmark", "suggested_sector_benchmark", "mapping_provenance", "research_mapping_source",
+    "stage_label", "previous_stage_label", "stage2_new_entry", "ret26_pct", "ret1y_pct", "rs_market_pct",
+    "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
+    "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
+    "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
+    "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
+)
+BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
+
+
+def wire_rows(frame):
+    return json.loads(frame.reindex(columns=FIELDS).to_json(
+        orient="records", date_format="iso", force_ascii=False, double_precision=15,
+    ))
+
+
+def bars(frame):
+    if frame is None:
+        return []
+    output = frame.reindex(columns=BAR_FIELDS).copy()
+    output["date"] = pd.to_datetime(output["date"]).dt.strftime("%Y-%m-%d")
+    return json.loads(output.to_json(orient="values", double_precision=15))
+
+
+def identifier(scope, row):
+    return scope + "/" + asset_id(row)
+
+
+def add_histories(buckets, scope, frame, histories):
+    rows = frame.copy()
+    rows["scope"] = scope
+    rows["id"] = [identifier(scope, row) for row in rows.to_dict("records")]
+    rows["history_rows"] = 0
+    rows["price_available"] = False
+    rows["first_daily_date"] = pd.Series(pd.NaT, index=rows.index, dtype="datetime64[ns]")
+    for index, row in rows.iterrows():
+        history = histories.get(row.symbol)
+        if history is None or history[0].empty:
+            continue
+        daily, weekly = history[:2]
+        key = row.id
+        bucket = sha256(key.encode()).hexdigest()[:2]
+        buckets[bucket][key] = {"daily": bars(daily), "weekly": bars(weekly)}
+        rows.at[index, "price_available"] = True
+        rows.at[index, "history_rows"] = len(daily)
+        rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
+    return rows
+
+
+def read_status(data):
+    names = (
+        "daily_prices", "candidate_daily_prices", "crypto_daily_prices", "japan_candidate_prices",
+        "china_candidate_prices", "sector_benchmark_candidate_prices", "candidate_collection",
+        "yahoo_master_cap_batch", "large_cap_review_intake",
+    )
+    statuses = {}
+    for name in names:
+        path = data / (name + "_status.json")
+        if not path.exists():
+            continue
+        status = json.loads(path.read_text(encoding="utf-8"))
+        errors = status.get("errors", [])
+        statuses[name] = {
+            key: status[key] for key in (
+                "updated_at_kst", "updated_at_utc", "generated_at_utc", "requested_symbols",
+                "successful_symbols", "symbols_preserved_from_previous_snapshot", "latest_date",
+                "source", "rows", "symbol_count", "deferred_symbols", "error_count",
+            ) if key in status
+        }
+        if "error_count" not in statuses[name] and isinstance(errors, (list, dict)):
+            statuses[name]["error_count"] = len(errors)
+    return statuses
+
+
+def build(data, now, revision, *, classification=None, china_root=None):
+    as_of = now.date().isoformat()
+    universe, prices = load_saved_inputs(data, now)
+    # The deployed Streamlit process uses UTC for the operating as-of date.
+    # Its research area separately uses the Asia/Seoul date.
+    operating_day = now.astimezone(timezone.utc).date().isoformat()
+    operating, weekly, _ = operating_stage(universe, prices, operating_day)
+    if operating.empty:
+        raise ValueError("No operating Stage results")
+    operating["asset_type_norm"] = operating.asset_type.str.lower()
+    operating["ret1y_pct"] = operating.symbol.map(stock_one_year_returns(prices))
+    cap = pd.to_numeric(operating.market_cap_usd, errors="coerce")
+    operating = operating[~operating.asset_type_norm.eq("stock") | cap.isna() | cap.ge(1e9)].copy()
+    market_rows = market_menu_rows(operating)
+    operating["market_menu_group"] = operating.symbol.map(market_rows.set_index("symbol").market_menu_group)
+    operating["display_name"] = [market_asset_name(row) or row["name"]
+                                 for row in operating.to_dict("records")]
+    overview, last_week = weekly_snapshot(operating, weekly)
+    # The briefing helper prepares comparisons on the completed operating week.
+    # Keep remaining operating assets available to the other menus.
+    for column in ("return1w", "strength_change", "previous_ret26", "stage_comparable", "week_comparable"):
+        operating[column] = operating.symbol.map(overview.drop_duplicates("symbol").set_index("symbol")[column])
+    buckets = defaultdict(dict)
+    operating_histories = {
+        symbol: (daily, weekly.get(symbol)) for symbol, daily in prices.groupby("symbol", sort=False)
+    }
+    operating = add_histories(buckets, "operating", analysis_metrics(operating), operating_histories)
+
+    raw, receipt = classification if classification is not None else (None, None)
+    report, history = load_or_build(
+        data, input_versions(data), raw, receipt, as_of, completed_bar_cutoff_date("NAS", now), now,
+    )
+    research_snapshot = ResearchStockSnapshot(report, history)
+    stocks, _ = research_snapshot.stock_rows(operating)
+    research = stocks[~stocks.symbol.isin(operating.symbol)].copy()
+    research["asset_type_norm"] = "stock"
+    candidate = comparison_rows(report).set_index("symbol")
+    research_histories = {
+        symbol: (daily, research_chart_weekly(daily, as_of)[0])
+        for symbol, daily in history.groupby("symbol", sort=False)
+    }
+    research = add_histories(buckets, "us-research", research, research_histories)
+    research["scope"] = "us-research"
+
+    japan_data = pd.read_csv(data / "japan_candidate_prices.csv", dtype={"symbol": str})
+    japan, japan_history = japan_research_sectors(japan_data, now.date(), completed_bar_cutoff_date("TSE", now))
+    japan = japan.loc[~japan.symbol.isin(operating.symbol)]
+    japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
+
+    china, china_history, china_notes = load_explorer(china_root, now)
+    china = china.loc[~china.symbol.isin(operating.symbol)].copy()
+    china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
+    china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
+
+    research_rows = wire_rows(research)
+    stage2_symbols = set(candidate.index)
+    for row in research_rows:
+        row["stage2_research_comparable"] = row["symbol"] in stage2_symbols
+    summaries = {
+        "operating_assets": len(operating),
+        "us_operating_stocks": int((operating.asset_type_norm.eq("stock") & operating.exchange.isin(["NAS", "NYS", "AMS"])).sum()),
+        "us_research_rows": len(research),
+        "us_research_histories": int(research.price_available.sum()),
+        "us_research_stage_comparable": len(candidate),
+        "japan_research_histories": int(japan.price_available.sum()),
+        "china_hk_research_histories": int(china.price_available.sum()),
+    }
+    summaries["operating_stage_ready"] = len(operating) - int(
+        operating.stage_label.str.contains("���� ����|������ ����", na=True).sum()
+    )
+    catalog = {
+        "source_commit": revision,
+        "as_of": now.isoformat(),
+        "latest_daily": prices.date.max().date().isoformat(),
+        "latest_week": last_week.date().isoformat() if pd.notna(last_week) else None,
+        "coverage": summaries,
+        "weekly_stage": stage_summary(overview[overview.asset_type_norm.eq("stock")]),
+        "status": read_status(data),
+        "sources": {
+            "nasdaq": str(receipt["downloaded_on_utc"]) if receipt else None,
+            "china_hong_kong": bool(china_root and china.price_available.any()),
+            "china_notes": china_notes,
+        },
+        "rows": [*wire_rows(operating), *research_rows, *wire_rows(japan), *wire_rows(china)],
+    }
+    return catalog, buckets
+
+
+def write_bundle(output, catalog, buckets):
+    def payload(name, value):
+        body = compress(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(), mtime=0)
+        (output / name).write_bytes(body)
+        return {"name": name, "size": len(body), "sha256": sha256(body).hexdigest()}
+
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    files = [payload("catalog.json.gz", catalog)]
+    files.extend(payload(f"bars-{key}.json.gz", value) for key, value in sorted(buckets.items()))
+    epoch = int(datetime.fromisoformat(catalog["as_of"]).timestamp())
+    manifest = {"version": 1, "id": f"{epoch}-{catalog['source_commit']}", "as_of": catalog["as_of"],
+                "source_commit": catalog["source_commit"], "coverage": catalog["coverage"], "files": files}
+    (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+
+def require_china_hk_histories(catalog):
+    exchanges = {
+        row["exchange"] for row in catalog["rows"]
+        if row["scope"] == "china-research" and row["price_available"]
+    }
+    if not exchanges.intersection({"SHS", "SZS"}) or "HKS" not in exchanges:
+        raise ValueError("Private Mainland and Hong Kong chart histories are both required")
+
+
+def backup_inputs(output, data, china_root, classification):
+    """Retain complete inputs independently of the web-serving data projection."""
+    output.mkdir(mode=0o700)
+    raw, receipt = classification
+    if raw is not None:
+        (output / "approved-nasdaq.csv").write_bytes(raw)
+        (output / "approved-nasdaq-receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+    with open_tar(output / "inputs.tar.gz", "w:gz") as archive:
+        archive.add(data, arcname="data")
+        if china_root is not None:
+            # The delivery implementation validates the active private snapshot and
+            # the caller supplies its canonical directory outside any checkout.
+            from china_private_pipeline import current_snapshot
+            private = current_snapshot(china_root)
+            archive.add(private, arcname="china-hong-kong")
+    with open_tar(output / "inputs.tar.gz", "r:gz") as archive:
+        if "data/daily_prices.csv" not in archive.getnames():
+            raise ValueError("Backup verification failed")
+
+
+def main():
+    parser = ArgumentParser()
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--backup", type=Path)
+    parser.add_argument("--china-root", type=Path)
+    parser.add_argument("--require-china-hk", action="store_true")
+    parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
+    parser.add_argument("--allow-missing-classification", action="store_true")
+    args = parser.parse_args()
+    if args.require_china_hk and args.china_root is None:
+        parser.error("--require-china-hk requires --china-root")
+    now = datetime.fromisoformat(args.as_of) if args.as_of else datetime.now(ZoneInfo("Asia/Seoul"))
+    if now.utcoffset() is None:
+        parser.error("--as-of requires a timezone offset")
+    now = now.astimezone(ZoneInfo("Asia/Seoul"))
+    output = args.output.resolve()
+    backup = args.backup.resolve() if args.backup else None
+    for path in (output, backup):
+        if path is not None and path.is_relative_to(ROOT):
+            parser.error("Data and backup directories must be outside the public repository")
+    try:
+        classification = approved_classification()
+    except (OSError, ValueError):
+        if not args.allow_missing_classification:
+            raise
+        classification = (None, None)
+    revision = check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    os.umask(0o077)
+    catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
+                             china_root=args.china_root)
+    if args.require_china_hk:
+        require_china_hk_histories(catalog)
+    write_bundle(output, catalog, buckets)
+    if backup is not None:
+        backup_inputs(backup, ROOT / "data", args.china_root, classification)
+    print(json.dumps(catalog["coverage"]))
+
+
+if __name__ == "__main__":
+    main()
