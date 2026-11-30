@@ -14,6 +14,13 @@ A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
 The enabled GitHub environment and credentials must be in place before it runs.
 
+Pull request CI runs `node sites/build.mjs` followed by `node sites/check.mjs`
+with a synthetic snapshot and an in-memory R2 binding. It verifies a new
+generation, retention of the active catalog after a rejected upload, and
+rejection of stale publications. Hosted validation additionally requires a
+GitHub runner with the configured environment and a private test target whose
+active data can safely be replaced by the synthetic fixture.
+
 The Sites Worker serves a catalog and per-asset chart shards from private R2.
 The writer checks sizes and SHA-256 digests before atomically publishing a
 generation. D1 stores favorites. The Sites owner policy and verified owner

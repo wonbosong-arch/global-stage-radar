@@ -1,0 +1,27 @@
+name: Verify Sites snapshot refresh
+
+on:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - 'sites/**'
+      - '.github/workflows/sites_snapshot*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test publication and retention with synthetic data
+        run: |
+          node sites/build.mjs
+          node sites/check.mjs
