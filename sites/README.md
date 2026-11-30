@@ -17,9 +17,13 @@ The enabled GitHub environment and credentials must be in place before it runs.
 Pull request CI runs `node sites/build.mjs` followed by `node sites/check.mjs`
 with a synthetic snapshot and an in-memory R2 binding. It verifies a new
 generation, retention of the active catalog after a rejected upload, and
-rejection of stale publications. Hosted validation additionally requires a
-GitHub runner with the configured environment and a private test target whose
-active data can safely be replaced by the synthetic fixture.
+rejection of stale publications. `sites_snapshot_hosted_check.yml` runs the
+same uploader against the owner-private refresh verification Site. Set the
+`RADAR_SITES_SMOKE_ENABLED` repository variable to `true` only after the
+`radar-sites-smoke` environment allows `sites/parallel-migration` and has the
+test Site's `RADAR_SITE_URL` variable and its two writer secrets. The test
+publishes two synthetic snapshots and checks the protected active snapshot ID
+before and after a rejected write. A push to the migration branch triggers it.
 
 The Sites Worker serves a catalog and per-asset chart shards from private R2.
 The writer checks sizes and SHA-256 digests before atomically publishing a

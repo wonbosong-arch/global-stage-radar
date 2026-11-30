@@ -1,0 +1,36 @@
+name: Verify refresh on the private test Site
+
+on:
+  push:
+    branches: [sites/parallel-migration]
+    paths:
+      - 'sites/**'
+      - '.github/workflows/sites_snapshot_hosted_check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar-sites-smoke
+  cancel-in-progress: false
+
+jobs:
+  publish-and-read-back:
+    if: github.repository == 'wonbosong-arch/global-stage-radar' && vars.RADAR_SITES_SMOKE_ENABLED == 'true'
+    environment: radar-sites-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - name: Verify authentication, publication, and failure retention
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python sites/check_hosted.py

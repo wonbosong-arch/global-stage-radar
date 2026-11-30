@@ -85,6 +85,9 @@ const rpc = async (method, params) => {
 };
 assert.equal((await invoke("/")).status, 401);
 assert.equal((await invoke("/api/catalog", { headers })).status, 503);
+assert.equal((await invoke("/api/ingest/current", { headers })).status, 403);
+const activeId = async () => (await (await invoke("/api/ingest/current", { headers: writer })).json()).id;
+assert.equal(await activeId(), null);
 assert.equal((await invoke("/", { headers: { "oai-authenticated-user-id": "foreign-user" } })).status, 401);
 const unauthenticatedTool = await invoke("/mcp", { method: "POST",
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "market_data_status" } }) });
@@ -98,6 +101,7 @@ for (const [index, file] of manifest.files.entries()) {
 }
 assert.equal((await publish(manifest, ownerUpload)).status, 200);
 assert.equal((await publish(manifest)).status, 200);
+assert.equal(await activeId(), manifest.id);
 assert.equal((await put(manifest, manifest.files[0], "already published", ownerUpload)).status, 409);
 const startedAt = performance.now();
 const response = await invoke("/api/catalog", { headers });
@@ -127,12 +131,14 @@ if (!bundle) {
   assert.equal((await put(next.manifest, catalogFile, "corrupt")).status, 422);
   assert.equal((await put(next.manifest, catalogFile, next.files.get(catalogFile.name))).status, 200);
   assert.equal((await publish(next.manifest)).status, 409);
+  assert.equal(await activeId(), manifest.id);
   assert.deepEqual(await (await invoke("/api/catalog", { headers })).json(), catalog);
   for (const file of next.manifest.files) {
     assert.equal((await put(next.manifest, file, next.files.get(file.name))).status, 200);
   }
   assert.equal((await publish(next.manifest)).status, 200);
   assert.equal((await publish(manifest)).status, 409);
+  assert.equal(await activeId(), next.manifest.id);
   assert.deepEqual(await (await invoke("/api/catalog", { headers })).json(), {
     ...newCatalog, snapshot_id: next.manifest.id,
   });

@@ -164,6 +164,10 @@ async function ingest(request, env, url, owner) {
     && ["PUT", "POST"].includes(request.method);
   if (!writer && !ownerBootstrap) throw new HttpError(403, "스냅샷 게시 권한이 필요합니다.");
   if (request.method === "GET" && url.pathname === "/api/ingest/probe") return json(await runtime(env));
+  if (request.method === "GET" && url.pathname === "/api/ingest/current") {
+    const object = await env.BUCKET.get("current.json");
+    return json({ id: object ? (await object.json()).id : null });
+  }
   const parts = url.pathname.split("/").slice(3);
   if (parts.length !== 2 || !idPattern.test(parts[0])) throw new HttpError(400, "스냅샷 경로를 확인하세요.");
   const [id, file] = parts;
