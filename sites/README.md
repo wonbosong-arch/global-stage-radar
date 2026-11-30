@@ -8,9 +8,16 @@ and D1 migration. It contains no market files, user identifiers or credentials.
 ## Data flow
 
 The existing Python collectors and their schedules remain independent of Sites
-publication. After a successful collection for the supported markets, the Sites
-workflow reads the integration branch's saved inputs and uses the production
-Stage functions. A change to the publication workflow on the integration branch
+publication. The Sites workflow reads the integration branch's saved inputs
+and uses the production Stage functions. It also accepts an incomplete scheduled
+close when the collection and saved-data commit steps succeeded and the only
+failed step reported missing closes. Other job failures block automatic
+publication. An unfinished price checkpoint, mismatched research CSV digest,
+or invalid saved prices blocks the export, including on manual runs. Preserved
+charts keep their original dates. A close older than the latest completed market
+session is flagged as stale and cannot show a new Stage 2 entry. Re-run the
+failed collection or dispatch it with the original schedule slot. Research
+retries with verified progress skip completed symbols and the benchmark batch. A change to the publication workflow on the integration branch
 also triggers a first publication.
 A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
