@@ -7,6 +7,7 @@ const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan
 const hkLarge = "홍콩 상장 대형주";
 const stage2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
 const us = "United States";
+const mappedUs = "mapped-us";
 const marketNames = { [us]: "미국", "South Korea": "한국", Japan: "일본" };
 const marketCaption = market => marketNames[market] || market;
 const listModes = { list: "목록", heat: "히트맵", grid: "3×3" };
@@ -16,7 +17,7 @@ let catalog, favorites = new Set(), favoritesError = "", generation = 0;
 const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [key, {
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
-  chosen: null, scroll: [0, 0], route: null,
+  chosen: null, scroll: [0, 0], route: null, assetType: "",
 }]));
 views.stocks.market = us;
 try {
@@ -38,6 +39,7 @@ function readLocation(params) {
   if (params.has("market")) state.market = params.get("market");
   else if (state.chosen) state.market = "";
   state.route = active === "stocks" ? params.get("benchmark") : null;
+  if (params.has("sector")) state.sector = params.get("sector");
 }
 readLocation(initial);
 const comparison = [initial.get("first"), initial.get("second")];
@@ -100,6 +102,7 @@ function locationState(replace = false) {
   if (views[active].chosen) url.searchParams.set("id", views[active].chosen);
   if (["markets", "sectors", "stocks", "stage2"].includes(active)) url.searchParams.set("market", views[active].market);
   if (views[active].route) url.searchParams.set("benchmark", views[active].route);
+  if (views[active].sector) url.searchParams.set("sector", views[active].sector);
   if (active === "compare") {
     if (comparison[0]) url.searchParams.set("first", comparison[0]);
     if (comparison[1]) url.searchParams.set("second", comparison[1]);
@@ -372,8 +375,8 @@ function overview() {
   const comparable = operating.filter(row => row.stage_comparable && !row.data_stale);
   const entries = comparable.filter(row => isStage2(row) && row.previous_stage_label !== stage2[0]);
   const exits = comparable.filter(row => !isStage2(row) && row.previous_stage_label === stage2[0]);
-  const entrySummary = comparable.length ? "+" + entries.length + " / −" + exits.length : "—";
-  node.append(heading("주간 브리핑", "완료 주봉 " + date(catalog.latest_week) + " · 저장 가격 " + date(catalog.latest_daily)));
+  const entrySummary = operating.length && comparable.length === operating.length ? "+" + entries.length + " / −" + exits.length : "—";
+  node.append(heading("주간 브리핑", "완료 주봉 " + date(operating.map(row => row.last_date).filter(Boolean).sort().at(-1)) + " · 저장 가격 " + date(catalog.latest_daily)));
   const summary = div("metrics section");
   for (const [label, value, view] of [["Stage 2 시장", markets.filter(isStage2).length, "markets"],
     ["Stage 2 업종", sectors.filter(isStage2).length, "sectors"], ["Stage 2 종목", stocks.filter(isStage2).length, "stocks"],
@@ -383,10 +386,24 @@ function overview() {
     summary.append(card);
   }
   const rankings = div("briefing-grid");
-  const rank = rows => sorted(rows.filter(row => date(row.last_date) === date(catalog.latest_week))).slice(0, 5);
+  const referenceWeek = operating.map(row => row.last_date).filter(Boolean).sort().at(-1);
+  function rank(rows) {
+    const aligned = sorted(rows.filter(row => row.last_date === referenceWeek && numeric(row.ret26_pct)));
+    const comparable = aligned.length === rows.length && aligned.every(row => row.week_comparable && numeric(row.previous_ret26));
+    return aligned.slice(0, 5).map(row => {
+      const rank = 1 + aligned.filter(item => item.ret26_pct > row.ret26_pct).length;
+      const change = comparable ? 1 + aligned.filter(item => item.previous_ret26 > row.previous_ret26).length - rank : null;
+      return { ...row, rank, change };
+    });
+  }
+  function rankingDetail(row) {
+    const movement = row.change === null ? "비교 불가" : row.change === 0 ? "유지"
+      : (row.change > 0 ? "↑" : "↓") + Math.abs(row.change);
+    return row.rank + "위 · " + movement + " · " + stageLabel(row);
+  }
   const returns = row => pct(row.ret26_pct);
-  rankings.append(briefingList("강한 시장", rank(markets), returns, stageLabel),
-    briefingList("강한 업종", rank(sectors.filter(row => !briefingState.market || row.market === briefingState.market)), returns, stageLabel,
+  rankings.append(briefingList("강한 시장", rank(markets), returns, rankingDetail),
+    briefingList("강한 업종", rank(sectors.filter(row => !briefingState.market || row.market === briefingState.market)), returns, rankingDetail,
       select("업종 국가", briefingState.market, [["", "전체"], ...options(sectors, "market").map(([value]) => [value, marketCaption(value)])],
         value => { briefingState.market = value; render(); })),
     briefingList("Stage 2 진입·이탈", briefingState.exits ? exits : entries,
@@ -439,7 +456,7 @@ function runtimeStatus() {
 
 function sourceRows() {
   if (active === "stage2") return catalog.rows.filter(row =>
-    (row.scope === "operating" && row.asset_type_norm === "stock" || row.stage2_research_comparable)
+    (row.scope === "operating" || row.stage2_research_comparable)
     && stage2.includes(row.stage_label));
   if (active === "favorites") return catalog.rows.filter(row => favorites.has(row.id));
   if (active === "search") return catalog.rows;
@@ -454,6 +471,7 @@ function options(rows, field) {
 
 
 function inMarket(row, market) {
+  if (market === mappedUs) return row.market === us && (row.scope === "operating" || row.stage2_research_comparable);
   return row.market === market || (active === "sectors" && market === hkLarge &&
     row.scope === "china-research" && row.exchange === "HKS");
 }
@@ -475,6 +493,7 @@ function listPage() {
     && (!state.route || row.sector_benchmark === state.route || row.proposed_sector_benchmark === state.route
       || row.suggested_sector_benchmark === state.route)
     && (!state.scope || row.scope === state.scope) && (!state.stage || row.stage_label === state.stage)
+    && (!state.assetType || row.asset_type_norm === state.assetType)
     && (!state.fresh || row.stage2_new_entry && !row.data_stale) && (!state.favorite || favorites.has(row.id))
     && (!query || [row.symbol, row.name, row.display_name, row.sector, row.sub_industry, row.industry, row.native_industry]
       .some(value => typeof value === "string" && value.toLocaleLowerCase().includes(query)))), state.order, state.ascending);
@@ -489,7 +508,7 @@ function listPage() {
       state.listPage = 0;
       state.scroll[1] = 0;
     }
-    if (key === "market") locationState(true);
+    if (key === "market" || key === "sector") locationState(true);
     saveViewPreferences();
     render();
   };
@@ -528,6 +547,9 @@ function listPage() {
   search.append(textSearch);
   const market = options(rows, "market").map(([key]) => [key,
     active === "stocks" && key === us ? "미국 · 전체 가격 차트" : marketCaption(key)]);
+  if (active === "stocks" && rows.some(row => row.market === us && row.stage2_research_comparable)) {
+    market.push([mappedUs, "미국 · 매핑 완료"]);
+  }
   if (active === "sectors" && rows.some(row => row.scope === "china-research" && row.exchange === "HKS")
       && !market.some(([key]) => key === hkLarge)) market.push([hkLarge, hkLarge]);
   const allowedGroups = isFavorites ? [["markets", "국가·원자재"], ["sectors", "업종"], ["stocks", "종목"]]
@@ -546,7 +568,14 @@ function listPage() {
   }
   if (active === "stage2" || active === "search") filter.append(select("분석 범위", state.scope,
     [["", "전체"], ...options(rows, "scope").map(([key]) => [key, scopes[key]])], value => update("scope", value)));
-  filter.append(select("Stage", state.stage, [["", "전체"], ...options(rows, "stage_label")], value => update("stage", value)));
+  if (active === "stage2") {
+    const assetTypes = { stock: "종목", sector_etf: "업종", market_etf: "국가/시장 ETF",
+      commodity_etf: "원자재 ETF", commodity: "원자재", crypto_asset: "가상자산" };
+    filter.append(select("후보 유형", state.stage, [["", "Stage 2 + 2A"], [stage2[0], "Stage 2만"], [stage2[1], "Stage 2A만"]],
+      value => update("stage", value)),
+    select("자산 영역", state.assetType, [["", "전체"], ...options(rows, "asset_type_norm").map(([key]) => [key, assetTypes[key] || key])],
+      value => update("assetType", value)));
+  } else filter.append(select("Stage", state.stage, [["", "전체"], ...options(rows, "stage_label")], value => update("stage", value)));
   if (!isFavorites) filter.append(check("신규 Stage 2 진입만", state.fresh, value => update("fresh", value)),
     check("관심 목록만", state.favorite, value => update("favorite", value)));
   node.append(filter);

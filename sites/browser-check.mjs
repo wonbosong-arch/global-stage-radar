@@ -237,13 +237,13 @@ try {
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
-    await page.locator(".chart-title button").click();
-    await page.locator(".chart-title button[aria-pressed=true]").waitFor();
+    await page.locator(".chart-title .favorite-star").click();
+    await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
     await navigate("관심 목록");
     await page.locator("tbody tr").first().waitFor();
     await page.reload();
     await page.locator("tbody tr").first().waitFor();
-    await page.locator(".chart-title button").click();
+    await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
     assert.deepEqual(failures, []);
     console.log(JSON.stringify({ width, briefingMs, menus: 8, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
