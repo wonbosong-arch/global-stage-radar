@@ -1,3 +1,10 @@
+## 2026-12-01 — China and Hong Kong ETF Sites connection (PR #331)
+
+- Integrated `d78eb6aed2db91fe3ab124d8fd667f6b95b16aa8`, including #327 collection scheduling and #332's publication and stale Stage 2 guards, into the existing PR. The China/Hong Kong workflow uses the existing Sites writer and its separate R2 prefix. Tracked prices and collection schedules have no changes in the PR diff.
+- The collector reports a retryable incomplete close after storing valid data and verifying tracked prices. Storage, identity or validation failures are rejected by the publication gate. The exporter retains prior private charts if its source is unavailable and flags stale local closes according to each exchange calendar.
+- Synthetic replay covers Mainland sector and Hong Kong price histories, both Hong Kong benchmark views, Stage readiness, the `03456` history hold, retries on the original slot and preservation of prior prices. Required GitHub checks must pass on the final PR head before marking it ready and merging.
+- After merge, check the post-merge workflow, deploy the exact merged Sites Worker to the existing owner-only site, then verify one authorized real collection. Check the current private generation, chart dates and histories, Stage, same-currency relative strength, country-to-sector navigation and the ChatGPT lookup. Record verified US and total analysis coverage against the same saved-data baseline. The PR records the remote checkpoint and live verification status.
+
 ## 2026-11-17 — Isolate US research identity collisions
 
 - Fresh integration base 32aacd73595b708e985a8dfedd4f7e580245dba1; independent fix/us-candidate-identity-isolation-20261117. Inspected open PRs, clean integration CI and dirty unrelated China worktree; those changes and main remain untouched.

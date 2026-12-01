@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import exchange_calendars as xcals
 import numpy as np
@@ -13,7 +14,7 @@ from china_market_explorer import HK_LARGE, MAINLAND, load_explorer, sectors_for
 from mainland_stock_connect import RESEARCH_ETFS
 from china_market_fx import COLUMNS, fixing_date
 from china_private_delivery import EXPLORER_FILES, publish, sync
-from refresh_china_hong_kong_prices import CALENDARS, collect, saved_inputs, save_generation, target_sessions
+from refresh_china_hong_kong_prices import CALENDARS, collect, main, saved_inputs, save_generation, target_sessions
 from tests.test_china_private_delivery import Store
 
 
@@ -48,9 +49,37 @@ def quotes(start, end, currencies):
 
 
 class CollectionTests(unittest.TestCase):
+    def test_scheduled_partial_is_reported_only_after_a_verified_save(self):
+        with patch.dict("os.environ", {"SCHEDULED_AT": "2026-11-27T09:30:52Z", "GITHUB_SHA": "test"}), \
+             patch("refresh_china_hong_kong_prices.SiteChinaStore"), \
+             patch("refresh_china_hong_kong_prices.collect") as collection, \
+             patch("refresh_china_hong_kong_prices.write_step_outputs") as outputs:
+            collection.return_value = {"missing_prices": ["03033"], "retryable_fx": [], "saved": True}
+            self.assertEqual(main(), 0)
+            outputs.assert_called_once_with(incomplete="true")
+            outputs.reset_mock()
+            collection.return_value["saved"] = False
+            self.assertEqual(main(), 1)
+            outputs.assert_not_called()
+            collection.side_effect = RuntimeError("write failed")
+            self.assertEqual(main(), 1)
+            outputs.assert_not_called()
+
+    def test_invalid_kis_identity_does_not_publish_partial_prices(self):
+        class WrongIdentity(Client):
+            def daily_bars(self, symbol, exchange, end_date, max_pages):
+                frame = super().daily_bars(symbol, exchange, end_date, max_pages)
+                return frame if symbol == "510300" else frame.assign(symbol="000000")
+
+        store = Store()
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "identity"):
+            collect(Path(directory), store, EVENING, {"SHS": FRIDAY}, "test", client_factory=WrongIdentity,
+                    verify=lambda _: {"510300"})
+        self.assertNotIn("current.json", store.objects)
+
     def test_approved_slots_independent_market_holidays_and_existing_restrictions(self):
         self.assertEqual(target_sessions(EVENING, "2026-11-27T09:30:52Z"), {"SHS": FRIDAY, "HKS": FRIDAY})
-        self.assertEqual(target_sessions(MORNING, "2026-11-27T22:00:16Z", catch_up=True),
+        self.assertEqual(target_sessions(MORNING, "2026-11-27T09:30:52Z"),
                          {"SHS": FRIDAY, "HKS": FRIDAY})
         self.assertEqual(target_sessions(EVENING, "2026-10-01T09:30:00Z"), {})
         self.assertEqual(target_sessions(EVENING, "2026-10-02T09:30:00Z"), {"HKS": pd.Timestamp("2026-10-02")})
@@ -58,9 +87,9 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             target_sessions(MORNING, "2026-11-27T22:00:16Z")
         with self.assertRaises(ValueError):
-            target_sessions(MORNING, "2026-11-22T22:00:00Z", catch_up=True)
+            target_sessions(MORNING, "2026-11-22T09:30:00Z")
         with self.assertRaises(ValueError):
-            parse_scheduled_slot("2026-11-27T09:30:52Z", 30)
+            parse_scheduled_slot("2026-11-27T09:30:52Z")
 
     def test_publishes_partial_close_and_retries_only_missing_via_private_delivery(self):
         from hong_kong_etf_research import CANDIDATES
