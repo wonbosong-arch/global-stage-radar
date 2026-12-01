@@ -181,9 +181,23 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(hk.at["03033", "market_benchmark"], "02800")
             self.assertGreater(hk.at["03033", "rs_market_26w_pct"], 0)
 
-            from sites.snapshot import china_rows_with_relative_strength, wire_rows
+            from collections import defaultdict
 
-            exported = {row["symbol"]: row for row in wire_rows(china_rows_with_relative_strength(rows, history))}
+            from sites.snapshot import add_histories, china_snapshot_rows, wire_rows
+
+            bucket = defaultdict(dict)
+            snapshot_rows = china_snapshot_rows(rows, history, {"512800", "512010"})
+            exported = {row["symbol"]: row for row in wire_rows(
+                add_histories(bucket, "china-research", snapshot_rows, history)
+            )}
+            self.assertEqual(sum(row["price_available"] and row["symbol"] in local_sectors.index
+                                 for row in exported.values()), 54)
+            for overlapped in ("512800", "512010"):
+                self.assertTrue(exported[overlapped]["price_available"])
+                self.assertEqual(exported[overlapped]["scope"], "china-research")
+                self.assertIsNotNone(exported[overlapped]["market_rs_26w_pct"])
+            without_source = china_snapshot_rows(rows, {}, {"512800", "512010"})
+            self.assertTrue(set(without_source.symbol).isdisjoint({"512800", "512010"}))
             self.assertAlmostEqual(exported["159996"]["market_rs_26w_pct"], 0.0)
             self.assertGreater(exported["03033"]["hk_wide_rs_26w_pct"], 0)
             self.assertEqual(exported["03033"]["market_benchmark"], "02828")

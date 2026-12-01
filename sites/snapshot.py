@@ -165,7 +165,7 @@ def read_status(data):
     return statuses
 
 
-def china_rows_with_relative_strength(rows, histories):
+def china_snapshot_rows(rows, histories, operating_symbols):
     result = rows.copy()
     result["market_rs_26w_pct"] = float("nan")
     result["hk_wide_rs_26w_pct"] = float("nan")
@@ -176,7 +176,10 @@ def china_rows_with_relative_strength(rows, histories):
             result.loc[sectors.index, field] = pd.to_numeric(sectors["rs_market_26w_pct"])
     wide = result["market"].eq(HK_LARGE)
     result.loc[wide, "market_rs_26w_pct"] = result.loc[wide, "hk_wide_rs_26w_pct"]
-    return result
+    # A tracked Mainland chart and a private KIS history can share a symbol.
+    # Keep the scoped private chart for the local-market sector drilldown.
+    private_chart = result.symbol.isin(histories)
+    return result.loc[private_chart | ~result.symbol.isin(operating_symbols)].copy()
 
 
 def build(data, now, revision, *, classification=None, china_root=None):
@@ -230,8 +233,7 @@ def build(data, now, revision, *, classification=None, china_root=None):
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
 
     china, china_history, china_notes = load_explorer(china_root, now)
-    china = china_rows_with_relative_strength(china, china_history)
-    china = china.loc[~china.symbol.isin(operating.symbol)].copy()
+    china = china_snapshot_rows(china, china_history, operating.symbol)
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
     china = mark_stale_closes(china, now)
