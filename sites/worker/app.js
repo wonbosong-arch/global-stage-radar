@@ -376,7 +376,8 @@ function overview() {
   const entries = comparable.filter(row => isStage2(row) && row.previous_stage_label !== stage2[0]);
   const exits = comparable.filter(row => !isStage2(row) && row.previous_stage_label === stage2[0]);
   const entrySummary = operating.length && comparable.length === operating.length ? "+" + entries.length + " / −" + exits.length : "—";
-  node.append(heading("주간 브리핑", "완료 주봉 " + date(operating.map(row => row.last_date).filter(Boolean).sort().at(-1)) + " · 저장 가격 " + date(catalog.latest_daily)));
+  const referenceWeek = operating.map(row => row.last_date).filter(Boolean).sort().at(-1);
+  node.append(heading("주간 브리핑", "완료 주봉 " + date(referenceWeek) + " · 저장 가격 " + date(catalog.latest_daily)));
   const summary = div("metrics section");
   for (const [label, value, view] of [["Stage 2 시장", markets.filter(isStage2).length, "markets"],
     ["Stage 2 업종", sectors.filter(isStage2).length, "sectors"], ["Stage 2 종목", stocks.filter(isStage2).length, "stocks"],
@@ -386,7 +387,6 @@ function overview() {
     summary.append(card);
   }
   const rankings = div("briefing-grid");
-  const referenceWeek = operating.map(row => row.last_date).filter(Boolean).sort().at(-1);
   function rank(rows) {
     const aligned = sorted(rows.filter(row => row.last_date === referenceWeek && numeric(row.ret26_pct)));
     const comparable = aligned.length === rows.length && aligned.every(row => row.week_comparable && numeric(row.previous_ret26));
@@ -581,7 +581,7 @@ function listPage() {
   node.append(filter);
 
   const modes = div("controls segmented");
-  for (const mode of (isMarket ? ["list", "heat", "grid"] : ["list", "grid"])) {
+  for (const mode of (isMarket ? ["heat", "list", "grid"] : ["list", "grid"])) {
     modes.append(button(listModes[mode], () => update("display", mode, false), { "aria-pressed": String(mode === state.display) }));
   }
   if (active === "sectors" && state.countryRoute) modes.append(button("← 국가 목록", () => openView("markets")));
@@ -781,14 +781,29 @@ function chartCard(row, state, compact = false, shared = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    plot(canvas, readout, bars, currentScale(state), result.axis);
+    plot(canvas, readout, bars, currentScale(state), state.period, result.axis);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
   });
   return node;
 }
 
-function plot(canvas, output, rows, scale, axis) {
+function movingAverage(values, size) {
+  let total = 0;
+  let count = 0;
+  return values.map((value, index) => {
+    if (numeric(value)) { total += value; count++; }
+    const removed = values[index - size];
+    if (numeric(removed)) { total -= removed; count--; }
+    return count === size ? total / size : null;
+  });
+}
+
+function plot(canvas, output, rows, scale, period, axis) {
+  const weekly = period === "weekly";
+  const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
+  const priceAverage = weekly ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), 50);
+  const indexFor = new Map(rows.map((bar, index) => [bar, index]));
   const timestamps = rows.map(row => Date.parse(row[0]));
   axis ??= chartAxis([timestamps[0], timestamps.at(-1)], [timestamps.at(-150) ?? timestamps[0], timestamps.at(-1)]);
   let drag = null;
@@ -814,7 +829,7 @@ function plot(canvas, output, rows, scale, axis) {
       output.textContent = "선택한 날짜 범위의 가격이 없습니다.";
       return;
     }
-    const values = data.flatMap(bar => [bar[2], bar[3], bar[6]]).filter(value => numeric(value) && value > 0);
+    const values = data.flatMap(bar => [bar[2], bar[3], priceAverage[indexFor.get(bar)]]).filter(value => numeric(value) && value > 0);
     if (!values.length) return;
     const transform = scale === "log" ? Math.log : value => value;
     const min = transform(Math.min(...values)), max = transform(Math.max(...values));
@@ -822,7 +837,9 @@ function plot(canvas, output, rows, scale, axis) {
 
     const span = range[1] - range[0] || 86400000;
     const x = bar => left + 3 + (day(bar) - range[0]) / span * (right - left - 6);
-    const maxVolume = Math.max(...data.map(bar => bar[5] ?? 0), 1);
+    const volumeBase = height - 22;
+    const maxVolume = Math.max(...data.flatMap(bar => [bar[5] ?? 0, volumeAverage[indexFor.get(bar)] ?? 0]), 1);
+    const volumeY = value => volumeBase - value / maxVolume * (volumeBase - bottom - 18);
     const candle = Math.max(1, Math.min(9, (right - left) / data.length * .65));
     context.font = "11px system-ui";
     for (let i = 0; i <= 4; i++) {
@@ -834,31 +851,47 @@ function plot(canvas, output, rows, scale, axis) {
     }
     for (const bar of data) {
       const at = x(bar), open = y(bar[1]), close = y(bar[4]);
-      context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? "#16875a" : "#d0434a";
+      context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? "#1aa894" : "#fb3f48";
       context.beginPath();
       context.moveTo(at, y(bar[2]));
       context.lineTo(at, y(bar[3]));
       context.stroke();
       context.fillRect(at - candle / 2, Math.min(open, close), candle, Math.max(1, Math.abs(close - open)));
-      const volume = (bar[5] || 0) / maxVolume * (height - bottom - 24);
-      context.globalAlpha = .4;
-      context.fillRect(at - candle / 2, height - 19 - volume, candle, volume);
+      const volume = bar[5] || 0;
+      context.globalAlpha = .78;
+      context.fillRect(at - candle / 2, volumeY(volume), candle, volumeBase - volumeY(volume));
       context.globalAlpha = 1;
     }
-    context.strokeStyle = "#9b6516";
-    context.lineWidth = 1.5;
-    context.beginPath();
-    let began = false;
-    for (const bar of data) {
-      if (!numeric(bar[6]) || bar[6] <= 0) continue;
-      context[began ? "lineTo" : "moveTo"](x(bar), y(bar[6]));
-      began = true;
+    function drawAverage(values, color, toY) {
+      context.strokeStyle = color;
+      context.lineWidth = 1.5;
+      context.beginPath();
+      let begun = false;
+      for (const bar of data) {
+        const value = values[indexFor.get(bar)];
+        if (!numeric(value) || value <= 0) continue;
+        context[begun ? "lineTo" : "moveTo"](x(bar), toY(value));
+        begun = true;
+      }
+      context.stroke();
     }
-    context.stroke();
+    drawAverage(priceAverage, "#63b0fa", y);
+    drawAverage(volumeAverage, "#d97706", volumeY);
     context.fillStyle = "#485b76";
-    context.fillText(new Date(range[0]).toISOString().slice(0, 10), left, height - 4);
-    context.textAlign = "right";
-    context.fillText(new Date(range[1]).toISOString().slice(0, 10), right, height - 4);
+    const compactVolume = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+    for (let step = 0; step <= 3; step++) {
+      const value = maxVolume * step / 3;
+      context.fillText(compactVolume.format(value), 2, volumeY(value) + 3, left - 5);
+    }
+    const tickCount = width < 470 ? 2 : 5;
+    const dateLabel = new Intl.DateTimeFormat("ko", { timeZone: "UTC", month: "short", year: "2-digit" });
+    context.textAlign = "center";
+    for (let tick = 0; tick < tickCount; tick++) {
+      const fraction = tick / (tickCount - 1);
+      const position = left + fraction * (right - left);
+      context.fillText(dateLabel.format(new Date(range[0] + span * fraction)),
+        Math.max(34, Math.min(width - 34, position)), height - 5);
+    }
     context.textAlign = "left";
     let bar = data.at(-1);
     if (axis.cursor !== null) {
@@ -872,8 +905,13 @@ function plot(canvas, output, rows, scale, axis) {
       context.stroke();
       context.setLineDash([]);
     }
+    const index = indexFor.get(bar);
+    const previous = rows[index - 1]?.[4];
+    const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
-      " · 종 " + number(bar[4]) + " · 거래량 " + number(bar[5]) + " · 30주선 " + number(bar[6]);
+      " · 종 " + number(bar[4]) + " (" + pct(change) + ") · 거래량 " + number(bar[5]) +
+      " · " + (weekly ? "30주선" : "50일선") + " " + number(priceAverage[index]) +
+      " · " + (weekly ? "10주" : "50일") + " 거래량 평균 " + number(volumeAverage[index]);
   }
   const ratio = event => {
     const rect = canvas.getBoundingClientRect();

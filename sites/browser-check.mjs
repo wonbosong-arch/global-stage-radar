@@ -232,7 +232,7 @@ try {
       const after = await bottom.evaluate(canvas => canvas.toDataURL());
       assert.notEqual(after, before);
     }
-    await page.locator(".readout").first().getByText(/거래량/).waitFor();
+    await page.locator(".readout").first().getByText(/50일선.*50일 거래량 평균/).waitFor();
     await navigate("데이터 상태");
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
