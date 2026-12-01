@@ -180,12 +180,15 @@ async function history(env, pointerId, assetId) {
 
 const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
 
-async function ingestChinaSource(request, env, url) {
+const japanSourcePath = "/api/ingest/japan-source/japan_candidate_prices.csv";
+
+async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
   const match = chinaSourcePath.exec(url.pathname);
-  if (!match) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
-  const file = match[1];
-  const key = "china-source/" + file;
+  const japan = url.pathname === japanSourcePath;
+  if (!match && !japan) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
+  const file = japan ? "japan_candidate_prices.csv" : match[1];
+  const key = (japan ? "japan-source/" : "china-source/") + file;
   if (request.method === "GET") {
     const object = await env.BUCKET.get(key);
     if (!object) return json({ missing: true }, 404);
@@ -196,7 +199,7 @@ async function ingestChinaSource(request, env, url) {
   if (request.method !== "PUT") throw new HttpError(405, "지원하지 않는 저장 작업입니다.");
   const previous = request.headers.get("if-match");
   const create = request.headers.get("if-none-match") === "*";
-  if (create === Boolean(previous) || (previous && (file !== "current.json" || !/^"[a-z0-9]+"$/i.test(previous)))) {
+  if (create === Boolean(previous) || (previous && ((!japan && file !== "current.json") || !/^"[a-z0-9]+"$/i.test(previous)))) {
     throw new HttpError(400, "비공개 저장 조건을 확인하세요.");
   }
   const expected = request.headers.get("x-radar-sha256");
@@ -400,7 +403,9 @@ async function handler(request, env) {
   const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
   const owner = Boolean(ownerEmail && email === ownerEmail);
   const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
-  if (url.pathname.startsWith("/api/ingest/china-source/")) return ingestChinaSource(request, env, url);
+  if (url.pathname === japanSourcePath || url.pathname.startsWith("/api/ingest/china-source/")) {
+    return ingestSource(request, env, url);
+  }
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
   if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
   if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");

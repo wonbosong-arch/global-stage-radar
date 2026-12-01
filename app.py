@@ -1394,18 +1394,18 @@ def cached_research_etf_prices(symbol, cutoff):
 
 
 @st.cache_data(ttl=3600, max_entries=16, show_spinner=False)
-def cached_japan_research_quote(symbol, cutoff):
+def cached_japan_research_quote(symbol, cutoff, max_pages=4):
     """Read a verified TSE theme via the existing research quote client."""
-    from japan_sector_research import JAPAN_LIVE_RESEARCH_ETFS
+    from japan_sector_research import JAPAN_LIVE_RESEARCH_ETFS, JAPAN_PRIVATE_RESEARCH_ETFS
 
-    if symbol not in JAPAN_LIVE_RESEARCH_ETFS:
+    if symbol not in (*JAPAN_LIVE_RESEARCH_ETFS, *JAPAN_PRIVATE_RESEARCH_ETFS):
         raise ValueError("Unsupported Japan research ETF")
     try:
         client, request_lock = research_etf_kis_client()
         with request_lock:
             return client.daily_bars(
                 symbol, exchange="TSE", end_date=cutoff.replace("-", ""),
-                max_pages=4, pause_seconds=2.0,
+                max_pages=max_pages, pause_seconds=2.0,
             )
     except (KISError, ValueError, OSError, requests.RequestException):
         return pd.DataFrame()
@@ -2570,9 +2570,10 @@ def render_asset_area(area_key, title, subset):
             ))
         if market_choice in {"전체", "Japan"}:
             from japan_sector_research import (
-                JAPAN_LIVE_RESEARCH_ETFS, JAPAN_RESEARCH_SNAPSHOT, japan_research_sectors,
+                JAPAN_LIVE_RESEARCH_ETFS, JAPAN_PRIVATE_RESEARCH_ETFS, JAPAN_RESEARCH_SNAPSHOT,
+                append_japan_prices, japan_price_pages, japan_research_sectors, overlay_private_japan_prices,
             )
-            from market_data import completed_bar_cutoff_date
+            from market_data import completed_bar_cutoff_date, scheduled_session_date
 
             cutoff = completed_bar_cutoff_date("TSE", now_kst=now_kst)
             try:
@@ -2581,8 +2582,7 @@ def render_asset_area(area_key, title, subset):
                     raise ValueError("Missing symbol column")
             except (OSError, ValueError):
                 japan_prices = pd.DataFrame(columns=["symbol"])
-            # Quotes for the two new themes are scoped to the Japan view. Keep
-            # the scheduled collector and both price snapshots independent.
+            # On-demand quotes remain scoped to the Japan view.
             if market_choice == "Japan":
                 if get_secret("KIS_APP_KEY") and get_secret("KIS_APP_SECRET"):
                     saved_symbols = set(japan_prices.symbol)
@@ -2591,9 +2591,24 @@ def render_asset_area(area_key, title, subset):
                         for symbol in JAPAN_LIVE_RESEARCH_ETFS if symbol not in saved_symbols
                     ]
                     japan_prices = pd.concat([japan_prices, *quote_frames], ignore_index=True)
+                    if mode == KIS_MODE:
+                        target = scheduled_session_date("TSE", now_kst)
+                        for symbol in JAPAN_PRIVATE_RESEARCH_ETFS:
+                            saved = japan_prices.loc[japan_prices.symbol.eq(symbol)]
+                            latest = saved.date.max() if not saved.empty else ""
+                            if latest >= target:
+                                continue
+                            fresh = cached_japan_research_quote(symbol, target, japan_price_pages(latest, target))
+                            try:
+                                series = append_japan_prices(saved, fresh, symbol, now_kst.date(), target)
+                            except ValueError:
+                                continue
+                            if not series.empty:
+                                japan_prices = overlay_private_japan_prices(japan_prices, series)
             japan_rows, japan_history = japan_research_sectors(japan_prices, now_kst.date(), cutoff)
             if market_choice == "전체":
-                live_only = japan_rows.symbol.isin(JAPAN_LIVE_RESEARCH_ETFS) & ~japan_rows.price_available
+                live_symbols = (*JAPAN_LIVE_RESEARCH_ETFS, *JAPAN_PRIVATE_RESEARCH_ETFS)
+                live_only = japan_rows.symbol.isin(live_symbols) & ~japan_rows.price_available
                 japan_rows = japan_rows.loc[~live_only]
             japan_rows = japan_rows.loc[~japan_rows.symbol.isin(subset.symbol)]
             subset = analysis_metrics(pd.concat([subset, japan_rows], ignore_index=True))

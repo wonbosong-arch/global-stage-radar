@@ -169,7 +169,8 @@ function makeTable(rows, chosen, click = selectAsset) {
   const container = div("table-wrap");
   const table = el("table");
   const head = el("tr");
-  const showRelative = active === "sectors" && rows.some(row => row.scope === "china-research");
+  const showRelative = active === "sectors" && rows.some(row =>
+    row.scope === "china-research" || row.scope === "japan-research");
   const columns = ["관심", "자산 · 심볼", "26주 수익률", "1년 수익률"];
   if (showRelative) columns.push("시장 대비 26주");
   columns.push("Stage", "최근 종가일");

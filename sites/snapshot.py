@@ -21,12 +21,15 @@ from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, m
 from china_private_delivery import sync
 from favorite_assets import asset_id
 from hong_kong_etf_research import completed_session
-from japan_sector_research import japan_research_sectors
+from japan_sector_research import (
+    JAPAN_PRIVATE_INPUT, japan_research_sectors, overlay_private_japan_prices,
+    read_private_japan_prices,
+)
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
 from refresh_china_hong_kong_prices import saved_inputs
-from sites.china_store import SiteChinaStore
+from sites.china_store import SiteChinaStore, SiteInputStore
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
@@ -182,7 +185,7 @@ def china_snapshot_rows(rows, histories, operating_symbols):
     return result.loc[private_chart | ~result.symbol.isin(operating_symbols)].copy()
 
 
-def build(data, now, revision, *, classification=None, china_root=None):
+def build(data, now, revision, *, classification=None, china_root=None, japan_private=None):
     statuses = read_status(data)
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
@@ -228,8 +231,11 @@ def build(data, now, revision, *, classification=None, china_root=None):
     research["scope"] = "us-research"
 
     japan_data = pd.read_csv(data / "japan_candidate_prices.csv", dtype={"symbol": str})
+    if japan_private is not None:
+        japan_data = overlay_private_japan_prices(japan_data, japan_private)
     japan, japan_history = japan_research_sectors(japan_data, now.date(), completed_bar_cutoff_date("TSE", now))
-    japan = japan.loc[~japan.symbol.isin(operating.symbol)]
+    japan = japan.loc[~japan.symbol.isin(operating.symbol)].copy()
+    japan["market_rs_26w_pct"] = japan.get("rs_market_26w_pct")
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
 
     china, china_history, china_notes = load_explorer(china_root, now)
@@ -341,6 +347,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--china-root", type=Path)
     source.add_argument("--china-from-site", action="store_true")
+    parser.add_argument("--japan-from-site", action="store_true")
     parser.add_argument("--require-china-hk", action="store_true")
     parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
     parser.add_argument("--allow-missing-classification", action="store_true")
@@ -366,8 +373,12 @@ def main():
     os.umask(0o077)
     with TemporaryDirectory(prefix="radar-china-inputs-") as cache:
         china_root = resolve_site_china_root(Path(cache), now) if args.china_from_site else args.china_root
+        japan_private = None
+        if args.japan_from_site:
+            payload, _ = SiteInputStore(os.environ, "japan").get(JAPAN_PRIVATE_INPUT, missing_ok=True)
+            japan_private = read_private_japan_prices(payload, now.date(), completed_bar_cutoff_date("TSE", now))
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
-                                 china_root=china_root)
+                                 china_root=china_root, japan_private=japan_private)
         if args.require_china_hk:
             require_china_hk_histories(catalog)
         write_bundle(output, catalog, buckets)

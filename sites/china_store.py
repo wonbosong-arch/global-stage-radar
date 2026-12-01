@@ -7,10 +7,10 @@ from china_private_delivery import MAX_BYTES
 from sites.upload import writer_config
 
 
-class SiteChinaStore:
-    def __init__(self, credentials):
+class SiteInputStore:
+    def __init__(self, credentials, source):
         origin, self.headers = writer_config(credentials)
-        self.prefix = origin + "/api/ingest/china-source/"
+        self.prefix = origin + "/api/ingest/" + source + "-source/"
 
     def get(self, key, *, missing_ok=False):
         with requests.get(self.prefix + key, headers=self.headers, stream=True,
@@ -43,3 +43,8 @@ class SiteChinaStore:
                                 })
         if response.status_code != 200 or response.json() != {"stored": True}:
             raise RuntimeError("Private Sites input write failed")
+
+
+class SiteChinaStore(SiteInputStore):
+    def __init__(self, credentials):
+        super().__init__(credentials, "china")

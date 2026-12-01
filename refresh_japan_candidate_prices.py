@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import datetime, timezone
 
 import exchange_calendars as xcals
@@ -16,9 +17,15 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from automation.check_scheduled_daily_prices import write_step_outputs
+from candidate_refresh_state import classify_failure
 from data_providers import KISUSProvider
-from market_data import completed_bar_cutoff_date
-from kis_provider import KISOverseasPrices
+from japan_sector_research import (
+    JAPAN_PRIVATE_INPUT, JAPAN_PRIVATE_RESEARCH_ETFS, append_japan_prices, japan_price_pages,
+    overlay_private_japan_prices, read_private_japan_prices,
+)
+from market_data import completed_bar_cutoff_date, scheduled_session_date
+from kis_provider import KISError, KISOverseasPrices
+from sites.china_store import SiteInputStore
 
 ROOT = Path(__file__).resolve().parent
 PRICES_PATH = ROOT / "data" / "japan_candidate_prices.csv"
@@ -29,7 +36,6 @@ CANDIDATES = {
     "2638": "Japan robotics and AI theme ETF",
     "2639": "Japan biotechnology and medtech theme ETF",
     "2645": "Japan leisure and entertainment theme ETF",
-    "2646": "Japan metal business theme ETF",
     "2854": "Japan technology leaders theme ETF",
 }
 # TOPIX benchmark is included in the isolated snapshot so candidate relative
@@ -37,6 +43,65 @@ CANDIDATES = {
 BENCHMARKS = {"1306": "Japan TOPIX market benchmark"}
 HISTORY_PAGES = 3
 COLUMNS = ["date", "symbol", "open", "high", "low", "close", "volume"]
+
+
+def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISOverseasPrices):
+    payload, previous = store.get(JAPAN_PRIVATE_INPUT, missing_ok=True)
+    private = read_private_japan_prices(payload, now.date(), cutoff)
+    seed = existing.loc[existing.symbol.isin(JAPAN_PRIVATE_RESEARCH_ETFS)]
+    saved = overlay_private_japan_prices(seed, private)
+    changed = set(saved.symbol) != set(private.symbol)
+    pending = []
+    frames = []
+    client = None
+    for symbol in JAPAN_PRIVATE_RESEARCH_ETFS:
+        history = saved.loc[saved.symbol.eq(symbol)]
+        latest = history.date.max() if not history.empty else ""
+        if latest < target:
+            if client is None:
+                client = client_factory()
+            try:
+                fresh = client.daily_bars(symbol, exchange="TSE", end_date=target.replace("-", ""),
+                                          max_pages=japan_price_pages(latest, target))
+            except KISError as error:
+                if classify_failure(error) in {"authentication_failed", "validation_error"}:
+                    raise
+                fresh = pd.DataFrame()
+            history = append_japan_prices(history, fresh, symbol, now.date(), target)
+            if history.empty or history.date.max() < target:
+                pending.append(symbol)
+            changed |= not history.empty and history.date.max() > latest
+        frames.append(history)
+    if changed:
+        combined = pd.concat(frames, ignore_index=True).loc[:, COLUMNS]
+        output = combined.to_csv(index=False).encode()
+        read_private_japan_prices(output, now.date(), cutoff)
+        store.put(JAPAN_PRIVATE_INPUT, output, previous=previous)
+    return pending
+
+
+def main_private():
+    now = datetime.now(ZoneInfo("Asia/Seoul"))
+    cutoff = completed_bar_cutoff_date("TSE", now)
+    scheduled = os.environ.get("SCHEDULED_SLOT", "")
+    target = (datetime.fromisoformat(scheduled).date().isoformat()
+              if scheduled else scheduled_session_date("TSE", now))
+    if not xcals.get_calendar("XTKS").is_session(target):
+        return 0
+    if target > cutoff:
+        raise ValueError("Japan private collection requires a completed session")
+    existing = pd.read_csv(PRICES_PATH, dtype={"symbol": str})
+    try:
+        pending = refresh_private(SiteInputStore(os.environ, "japan"), now, cutoff, target, existing)
+    except Exception as error:
+        # A provider exception may carry an upstream response. Only report its type.
+        print(f"::error::Japan private close failed ({type(error).__name__})")
+        return 1
+    if pending:
+        print("::warning::Missing completed Japan ETF prices: " + ", ".join(pending))
+    else:
+        print(f"Japan private research prices saved through {target}: 2640, 2646")
+    return 0
 
 
 def merge_prices(
@@ -153,4 +218,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main_private() if sys.argv[1:] == ["--private"] else main())

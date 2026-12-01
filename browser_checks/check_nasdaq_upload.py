@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -91,8 +92,9 @@ def exercise(page, base, folder):
     def select_download_date():
         expect(panel.get_by_text("다운로드일을 선택하면 자동으로 검증합니다.", exact=True)).to_be_visible()
         panel.get_by_role("button", name="Choose date").click()
-        day = str(datetime.now(timezone.utc).day)
-        page.get_by_role("grid").get_by_text(day, exact=True).click()
+        today = datetime.now(timezone.utc)
+        label = re.compile(rf"\b{today:%B} {today.day}, {today.year}\b")
+        page.get_by_role("grid").get_by_role("button", name=label).click()
 
     file.set_input_files({"name": "bad.csv", "mimeType": "text/csv", "buffer": b"bad input"})
     select_download_date()
