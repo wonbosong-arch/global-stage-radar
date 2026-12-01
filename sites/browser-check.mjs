@@ -165,6 +165,10 @@ try {
     await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);
+    const gridLogs = page.locator(".grid-card").getByRole("button", { name: "로그", exact: true });
+    await gridLogs.first().click();
+    assert.equal(await gridLogs.first().getAttribute("aria-pressed"), "false");
+    assert.equal(await gridLogs.nth(1).getAttribute("aria-pressed"), "true");
     if (fixture) {
       const next = page.getByRole("button", { name: "다음", exact: true });
       const pagerTop = await next.evaluate(element => element.getBoundingClientRect().top);

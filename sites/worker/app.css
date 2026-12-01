@@ -428,7 +428,7 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
     padding:1rem;
   }
   .split {
-    grid-template-columns:minmax(13rem,1.2fr) minmax(0,2fr);
+    grid-template-columns:1fr;
   }
   .grid {
     grid-template-columns:repeat(2,minmax(0,1fr));

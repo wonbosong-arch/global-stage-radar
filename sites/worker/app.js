@@ -17,7 +17,7 @@ let catalog, favorites = new Set(), favoritesError = "", generation = 0;
 const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [key, {
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
-  chosen: null, scroll: [0, 0], route: null, assetType: "",
+  chosen: null, scroll: [0, 0], route: null, assetType: "", chartScales: {},
 }]));
 views.stocks.market = us;
 try {
@@ -26,6 +26,10 @@ try {
     const value = saved?.[key];
     if (value?.period === "daily") state.period = "daily";
     if (["log", "linear"].includes(value?.scale)) state.scale = value.scale;
+    if (value?.chartScales && typeof value.chartScales === "object") {
+      state.chartScales = Object.fromEntries(Object.entries(value.chartScales)
+        .filter(([, scale]) => ["log", "linear"].includes(scale)));
+    }
     if (["list", "grid"].includes(value?.display) || (key === "markets" && value?.display === "heat")) state.display = value.display;
   }
 } catch {
@@ -675,13 +679,13 @@ function marketGroup(row) {
 function saveViewPreferences() {
   try {
     localStorage.setItem("radar-sites-view-preferences", JSON.stringify(Object.fromEntries(Object.entries(views)
-      .map(([key, { display, period, scale }]) => [key, { display, period, scale }]))));
+      .map(([key, { display, period, scale, chartScales }]) => [key, { display, period, scale, chartScales }]))));
   } catch {
     // The current view continues to work when browser storage is unavailable.
   }
 }
 
-function controls(state) {
+function controls(state, assetId = null) {
   const node = div("controls chart-controls");
   const periods = div("segmented");
   const update = () => { rememberTable(); saveViewPreferences(); render(); };
@@ -690,17 +694,22 @@ function controls(state) {
       if (state.period === period) return;
       state.period = period;
       state.scale = "";
+      state.chartScales = {};
       update();
     }, { title: description, "aria-label": description, "aria-pressed": String(state.period === period) }));
   }
   node.append(periods, button("로그", () => {
-    state.scale = currentScale(state) === "log" ? "linear" : "log";
+    const scale = currentScale(state, assetId) === "log" ? "linear" : "log";
+    if (assetId) state.chartScales[assetId] = scale;
+    else state.scale = scale;
     update();
-  }, { "aria-pressed": String(currentScale(state) === "log") }));
+  }, { "aria-pressed": String(currentScale(state, assetId) === "log") }));
   return node;
 }
 
-function currentScale(state) { return state.scale || (state.period === "weekly" ? "log" : "linear"); }
+function currentScale(state, assetId = null) {
+  return (assetId ? state.chartScales[assetId] : state.scale) || (state.period === "weekly" ? "log" : "linear");
+}
 
 function getHistory(row) {
   if (!cache.has(row.id)) {
@@ -747,7 +756,7 @@ function chartCard(row, state, compact = false, shared = null) {
   }
   node.append(head);
   if (!shared) {
-    const tools = controls(state);
+    const tools = controls(state, row.id);
     if (!compact) tools.append(button("비교에 추가", () => {
       comparison[comparison[0] && comparison[0] !== row.id ? 1 : 0] = row.id;
       openView("compare");
@@ -781,7 +790,7 @@ function chartCard(row, state, compact = false, shared = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    plot(canvas, readout, bars, currentScale(state), state.period, result.axis);
+    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
   });
