@@ -31,6 +31,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: radar-sites
     steps:
       - name: Check out target branch
         uses: actions/checkout@v4
@@ -47,7 +48,6 @@ jobs:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
         run: python automation/check_scheduled_daily_prices.py --japan
       - name: Install dependencies
-        if: steps.scheduled_collection.outputs.skip != 'true'
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Fetch Japan ETF observations and benchmark
         id: refresh_prices
@@ -89,6 +89,16 @@ jobs:
           done
           echo "Could not publish Japan candidate observation after 5 retries." >&2
           exit 1
+
+      - name: Store approved Japan ETF histories privately
+        env:
+          SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_japan_candidate_prices.py --private
 
       - name: Request coverage report after publishing snapshots
         if: steps.publish.outputs.changed == 'true'
