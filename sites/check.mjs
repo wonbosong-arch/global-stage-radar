@@ -114,6 +114,15 @@ assert.equal((await writeSource(sourcePath, "second", { "If-Match": version })).
 assert.equal((await writeSource(sourcePath, "outdated", { "If-Match": version })).status, 409);
 assert.equal((await writeSource(sourceFile, "replacement", { "If-Match": version })).status, 400);
 assert.equal((await invoke("/api/ingest/china-source/global-prices.csv", { headers: writer })).status, 400);
+const japanSource = "/api/ingest/japan-source/japan_candidate_prices.csv";
+assert.equal((await invoke(japanSource, { headers })).status, 403);
+assert.equal((await invoke(japanSource, { headers: writer })).status, 404);
+assert.equal((await writeSource(japanSource, "synthetic", { "If-None-Match": "*" })).status, 200);
+const japanInput = await invoke(japanSource, { headers: writer });
+assert.equal(await japanInput.text(), "synthetic");
+assert.equal(japanInput.headers.get("Cache-Control"), "private, no-store");
+assert.equal((await writeSource(japanSource, "next", { "If-Match": '"stale"' })).status, 409);
+assert.equal((await writeSource(japanSource, "next", { "If-Match": japanInput.headers.get("ETag") })).status, 200);
 const activeId = async () => (await (await invoke("/api/ingest/current", { headers: writer })).json()).id;
 assert.equal(await activeId(), null);
 assert.equal((await invoke("/", { headers: { "oai-authenticated-user-id": "foreign-user" } })).status, 401);

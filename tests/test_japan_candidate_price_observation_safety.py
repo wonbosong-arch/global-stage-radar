@@ -7,7 +7,7 @@ class JapanCandidatePriceObservationSafetyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         source = (root / "refresh_japan_candidate_prices.py").read_text(encoding="utf-8")
         workflow = (root / ".github" / "workflows" / "japan_candidate_prices.yml").read_text(encoding="utf-8")
-        for symbol in ("221A", "2626", "2638", "2639", "2645", "2646", "2854"):
+        for symbol in ("221A", "2626", "2638", "2639", "2645", "2854"):
             self.assertIn(f'"{symbol}"', source)
         self.assertIn("does_not_activate_candidates", source)
         self.assertIn("does_not_modify_active_daily_snapshot", source)
@@ -20,6 +20,10 @@ class JapanCandidatePriceObservationSafetyTests(unittest.TestCase):
         self.assertIn("check_scheduled_daily_prices.py --japan", workflow)
         self.assertIn("gh workflow run candidate_coverage_report.yml", workflow)
         self.assertIn("refresh_japan_candidate_prices.py", workflow)
+        self.assertIn("refresh_japan_candidate_prices.py --private", workflow)
+        from refresh_japan_candidate_prices import CANDIDATES, JAPAN_PRIVATE_RESEARCH_ETFS
+
+        self.assertTrue(set(CANDIDATES).isdisjoint(JAPAN_PRIVATE_RESEARCH_ETFS))
 
 
 if __name__ == "__main__":

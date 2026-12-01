@@ -67,6 +67,15 @@ See [KIS_SETUP.md](KIS_SETUP.md) for credential setup and pilot limitations. The
 
 - Cloudflare `stage-radar-scheduler`가 정기 실행을 요청하고 GitHub Actions가 실행한다. 07:00 워크플로는 운영·연구 수집과 월요일 발굴 순서가 끝날 때까지 기존 공유 KIS 큐를 유지한다. 일본과 중국·홍콩도 같은 큐에서 대기한다. 기존 운영 유니버스의 일본 현지 ETF는 당일 오후에 갱신한다. 다음 운영 수집에서는 해당 종가가 저장된 종목을 건너뛴다.
 - 예약 시각, 실제 API 시작 및 저장 완료를 구분한다. 일본과 중국·홍콩은 거래소별 세션을 확인하고 해당 거래일의 종가가 없는 종목을 보고한다. 중국·홍콩 환율은 FX 제공자가 공표한 최신분을 저장한다. 해당 종가 시점에 아직 공표되지 않은 당일 환율은 이후 수집에서 보완한다.
+
+일본 업종의 게임·애니메이션(2640)과 금속·소재(2646)는 연구용 ETF로 분류한다.
+2640은 [Global X Japan](https://globalxetfs.co.jp/en/funds/2640/index.html)의 Solactive Japan Games & Animation Index 상품이고,
+2646은 [Global X Japan](https://globalxetfs.co.jp/en/funds/2646/index.html)의 FactSet Japan Metal Business Index 상품이다.
+[JPX 상장 정보](https://www.jpx.co.jp/equities/products/etfs/issues/01-04.html) 및
+[KIS TSE 종목 마스터](https://new.real.download.dws.co.kr/common/master/tsemst.cod.zip)로 확인했다.
+일본 수집 작업은 2646의 저장 이력을 바탕으로 누락된 종가만 추가하며, 두 종목의 신규 일봉은 인증된 Sites 저장소에만 기록한다.
+Sites는 이 저장본을 사용하고 Streamlit 일본 업종 화면은 기존 KIS 조회 경로를 사용한다.
+두 화면 모두 TOPIX ETF(1306)와 완료 거래일을 기준으로 같은 Stage·수익률·상대강도 함수를 사용한다.
 - 일부 저장 후 실패한 경우 Actions에서 실패한 작업을 재실행하거나 같은 `scheduled_at`을 전달한다. 수집기는 이미 완료된 종목·세션을 제외한다. 중국·홍콩은 비공개 저장본에서 누락분을 확인한다. 전체 집합을 다시 도는 수동 실행과 정상 예약을 구분한다.
 - 배포 시 통합 SHA의 Worker와 위 네 Cron을 함께 반영한다. 기존 운영·연구 분리 Cron과 중국·홍콩 오전 보완 트리거의 제거를 확인한다. 실제 Worker 버전·Cron, 최초 예약별 Actions 실행, 최신 거래일 및 누락 건수를 검증한다.
 - 수집 정책 변경 시 이 절, Worker, 관련 워크플로·예약 검증 및 테스트를 동일 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.

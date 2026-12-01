@@ -1,10 +1,12 @@
 """Japan sector representatives and read-only TSE research ETF analysis."""
+from io import BytesIO
 from pathlib import Path
 
 import exchange_calendars as xcals
 import pandas as pd
 
 from candidate_refresh_state import validate_prices
+from market_data import PRICE_COLUMNS
 from stage_engine import weekly_bars, weekly_stage_metrics
 from unified_stock_explorer import stock_one_year_returns
 
@@ -16,12 +18,66 @@ JAPAN_RESEARCH_ETFS = {
     "2626": ("Global X Digital Innovation Japan ETF", "디지털 혁신"),
     "2638": ("Global X Japan Robotics & AI ETF", "로봇·AI"),
     "2639": ("Global X Japan Bio & Med Tech ETF", "바이오·의료기술"),
+    "2640": ("Global X Japan Games & Animation ETF", "게임·애니메이션"),
     "2645": ("Global X Japan Leisure & Entertainment ETF", "레저·엔터테인먼트"),
+    "2646": ("Global X Japan Metal Business ETF", "금속·소재"),
     "513A": ("Global X Japan Defense Tech ETF", "방산 기술"),
     "2847": ("Global X Japan New Growth Infrastructure ETF", "신성장 인프라"),
 }
+JAPAN_PRIVATE_RESEARCH_ETFS = ("2640", "2646")
 JAPAN_LIVE_RESEARCH_ETFS = ("513A", "2847")
 JAPAN_RESEARCH_SNAPSHOT = Path(__file__).resolve().parent / "data" / "japan_candidate_prices.csv"
+JAPAN_PRIVATE_INPUT = JAPAN_RESEARCH_SNAPSHOT.name
+
+
+def read_private_japan_prices(payload, as_of_date, cutoff):
+    """Read only the two approved instruments from the private object."""
+    if payload is None:
+        return pd.DataFrame(columns=list(PRICE_COLUMNS))
+    prices = pd.read_csv(BytesIO(payload), dtype={"symbol": str})
+    if tuple(prices.columns) != PRICE_COLUMNS or prices.empty or prices.date.gt(cutoff).any():
+        raise ValueError("Invalid private Japan price file")
+    for symbol, series in prices.groupby("symbol", dropna=False):
+        if symbol not in JAPAN_PRIVATE_RESEARCH_ETFS or (
+            japan_etf_history(series, symbol, as_of_date, cutoff) is None
+        ):
+            raise ValueError("Invalid private Japan price history")
+    return prices
+
+
+def overlay_private_japan_prices(saved, private):
+    """Prefer the complete private series, falling back to the existing saved inputs."""
+    if private.empty:
+        return saved
+    return pd.concat([saved.loc[~saved.symbol.isin(private.symbol)], private], ignore_index=True)
+
+
+def japan_price_pages(latest, target):
+    if not latest:
+        return 3
+    days = (pd.Timestamp(target) - pd.Timestamp(latest)).days
+    return min(10, 1 + days // 70)
+
+
+def append_japan_prices(saved, fresh, symbol, as_of_date, cutoff):
+    """Append newly closed sessions without replacing previously stored prices."""
+    saved_count = len(saved)
+    saved = validate_prices(saved, symbol)
+    checked = validate_prices(fresh, symbol)
+    if len(saved) != saved_count or len(checked) != len(fresh):
+        raise ValueError("Duplicate Japan prices")
+    checked = checked.loc[checked.date.le(cutoff)]
+    if not saved.empty:
+        checked = checked.loc[checked.date.gt(saved.date.iloc[-1])]
+    if checked.empty:
+        return saved
+    combined = pd.concat([saved, checked], ignore_index=True) if not saved.empty else checked
+    history = japan_etf_history(combined, symbol, as_of_date, cutoff)
+    if history is None:
+        raise ValueError("Invalid or incomplete Japan prices")
+    if history[1] is None or len(history[1]) < 35:
+        return saved
+    return combined
 
 
 def japan_sector_representatives(rows):
