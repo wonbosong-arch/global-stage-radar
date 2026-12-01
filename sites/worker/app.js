@@ -4,6 +4,7 @@ const main = document.getElementById("main");
 const nav = document.getElementById("navigation");
 const title = Object.fromEntries([...nav.querySelectorAll("button")].map(button => [button.dataset.view, button.textContent]));
 const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 ETF 연구", "china-research": "중국·홍콩 ETF 연구" };
+const hkLarge = "홍콩 상장 대형주";
 const stage2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
 const tablePage = 40;
 const cache = new Map();
@@ -168,7 +169,11 @@ function makeTable(rows, chosen, click = selectAsset) {
   const container = div("table-wrap");
   const table = el("table");
   const head = el("tr");
-  for (const name of ["관심", "자산 · 심볼", "26주 수익률", "1년 수익률", "Stage", "최근 종가일"]) {
+  const showRelative = active === "sectors" && rows.some(row => row.scope === "china-research");
+  const columns = ["관심", "자산 · 심볼", "26주 수익률", "1년 수익률"];
+  if (showRelative) columns.push("시장 대비 26주");
+  columns.push("Stage", "최근 종가일");
+  for (const name of columns) {
     head.append(el("th", name, { scope: "col" }));
   }
   const thead = el("thead");
@@ -182,8 +187,12 @@ function makeTable(rows, chosen, click = selectAsset) {
     name.append(button(assetName(row) + " · " + row.symbol, () => click(row)));
     if (row.scope !== "operating") name.append(el("div", showScope(row), { class: "muted" }));
     tr.append(bookmark, name, el("td", pct(row.ret26_pct), { class: tone(row.ret26_pct) }),
-      el("td", pct(row.ret1y_pct), { class: tone(row.ret1y_pct) }),
-      el("td", (row.stage_label || "판정 보류") + (row.stage2_new_entry ? " · 신규" : "")),
+      el("td", pct(row.ret1y_pct), { class: tone(row.ret1y_pct) }));
+    if (showRelative) {
+      const relative = relativeStrength(row);
+      tr.append(el("td", pct(relative), { class: tone(relative) }));
+    }
+    tr.append(el("td", (row.stage_label || "판정 보류") + (row.stage2_new_entry ? " · 신규" : "")),
       el("td", date(row.last_daily_date)));
     body.append(tr);
   }
@@ -244,7 +253,8 @@ function runtimeStatus() {
   const labels = { operating_assets: "운영 분석 자산", operating_stage_ready: "운영 Stage 판정 가능",
     us_operating_stocks: "미국 운영 주식", us_research_rows: "미국 연구 목록",
     us_research_histories: "미국 연구 차트", us_research_stage_comparable: "미국 연구 Stage 비교",
-    japan_research_histories: "일본 연구 차트", china_hk_research_histories: "중국·홍콩 연구 차트" };
+    japan_research_histories: "일본 연구 차트", china_hk_research_histories: "중국·홍콩 연구 차트",
+    china_hk_research_stage_ready: "중국·홍콩 연구 Stage 가능" };
   for (const [key, caption] of Object.entries(labels)) metrics.append(metric(caption, number(catalog.coverage[key])));
   node.append(metrics, el("p", "스냅샷 " + catalog.as_of + " · GitHub " + catalog.source_commit),
     el("p", catalog.sources.nasdaq ? "Nasdaq 승인 분류 파일 · " + catalog.sources.nasdaq : "Nasdaq 승인 분류 자료 연결 대기"),
@@ -272,8 +282,8 @@ function sourceRows() {
     && stage2.includes(row.stage_label));
   if (active === "favorites") return catalog.rows.filter(row => favorites.has(row.id));
   if (active === "search") return catalog.rows;
-  if (active === "markets") return catalog.rows.filter(row => row.market_menu_group ||
-    row.asset_type_norm === "crypto_asset" || row.asset_type_norm === "commodity");
+  if (active === "markets") return catalog.rows.filter(row => row.asset_type_norm !== "benchmark" &&
+    (row.market_menu_group || row.asset_type_norm === "crypto_asset" || row.asset_type_norm === "commodity"));
   return catalog.rows.filter(row => category(row) === active);
 }
 
@@ -282,12 +292,23 @@ function options(rows, field) {
 }
 
 
+function inMarket(row, market) {
+  return row.market === market || (active === "sectors" && market === hkLarge &&
+    row.scope === "china-research" && row.exchange === "HKS");
+}
+
+function relativeStrength(row) {
+  const wide = active === "sectors" && views.sectors.market === hkLarge &&
+    row.scope === "china-research" && row.exchange === "HKS";
+  return wide ? row.hk_wide_rs_26w_pct : row.market_rs_26w_pct;
+}
+
 function listPage() {
   const state = views[active];
   const rows = sourceRows();
   const query = state.query.trim().toLocaleLowerCase();
   const isMarket = active === "markets";
-  const matches = sorted(rows.filter(row => (!state.market || row.market === state.market)
+  const matches = sorted(rows.filter(row => (!state.market || inMarket(row, state.market))
     && (!state.sector || (isMarket ? marketGroup(row) : row.sector) === state.sector)
     && (!state.scope || row.scope === state.scope) && (!state.stage || row.stage_label === state.stage)
     && (!state.fresh || row.stage2_new_entry) && (!state.favorite || favorites.has(row.id))
@@ -305,7 +326,7 @@ function listPage() {
   textSearch.addEventListener("change", () => update("query", textSearch.value));
   const market = options(rows, "market");
   const allowedGroups = isMarket ? [...new Set(rows.map(marketGroup))].map(value => [value, value]) :
-    options(state.market ? rows.filter(row => row.market === state.market) : rows, "sector");
+    options(state.market ? rows.filter(row => inMarket(row, state.market)) : rows, "sector");
   filter.append(textSearch, select("국가 / 시장", state.market, [["", "전체"], ...market], value => {
     state.sector = "";
     update("market", value);
@@ -395,6 +416,11 @@ function chartCard(row, state, compact = false, shared = null) {
   const metrics = [row.ret26_pct, row.ret1y_pct, row.close, row.ma30, row.slope4_pct];
   node.append(el("p", "26주 " + pct(metrics[0]) + " · 1년 " + pct(metrics[1]) + " · 종가 " + number(metrics[2]) +
     " · 30주선 " + number(metrics[3]) + " · 기울기 " + pct(metrics[4]), { class: "muted" }));
+  if (row.scope === "china-research" && category(row) === "sectors") {
+    const benchmark = active === "sectors" && views.sectors.market === hkLarge && row.exchange === "HKS"
+      ? "02800" : row.market_benchmark;
+    node.append(el("p", "시장 대비 26주 (" + benchmark + ") · " + pct(relativeStrength(row)), { class: "muted" }));
+  }
   if (!compact && !shared) node.append(controls(state));
   const actions = div("controls");
   if (category(row) === "markets" && row.asset_type_norm === "market_etf") {

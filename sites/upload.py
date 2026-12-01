@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import requests
 
 
-def upload(bundle, credentials):
+def writer_config(credentials):
     names = ("RADAR_SITE_URL", "RADAR_SITE_SERVICE_TOKEN", "RADAR_INGEST_SECRET")
     endpoint, service_token, ingest_secret = (credentials[name] for name in names)
     parsed = urlsplit(endpoint)
@@ -23,16 +23,20 @@ def upload(bundle, credentials):
         raise ValueError("Use the exact HTTPS Sites origin")
     if not service_token or not ingest_secret:
         raise ValueError("Sites service credentials are missing")
+    return endpoint.rstrip("/"), {
+        "OAI-Sites-Authorization": "Bearer " + service_token,
+        "Authorization": "Bearer " + ingest_secret,
+    }
+
+
+def upload(bundle, credentials):
+    endpoint, headers = writer_config(credentials)
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     generation = manifest["id"]
     if not re.fullmatch(r"\d{10}-[0-9a-f]{40}", generation):
         raise ValueError("Invalid snapshot ID")
-    ingest = endpoint.rstrip("/") + "/api/ingest/"
+    ingest = endpoint + "/api/ingest/"
     prefix = ingest + generation + "/"
-    headers = {
-        "OAI-Sites-Authorization": "Bearer " + service_token,
-        "Authorization": "Bearer " + ingest_secret,
-    }
 
     def require_ok(response):
         if not response.ok or response.is_redirect:

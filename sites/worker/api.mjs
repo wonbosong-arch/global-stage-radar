@@ -152,10 +152,11 @@ async function data(env) {
     const saved = await readGzip(env, inputKey(china.id, "catalog.json.gz"));
     const retained = new Map(chinaHistoryRows(saved).map(row => [row.id, {
       ...row, data_stale: true, stage_label: "저장 이력 · 갱신 미확인", stage_ready: false, stage2_new_entry: false,
-      stage_comparable: false, previous_stage_label: null,
+      stage_comparable: false, previous_stage_label: null, market_rs_26w_pct: null, hk_wide_rs_26w_pct: null,
     }]));
     catalog.rows = [...catalog.rows.filter(row => !retained.has(row.id)), ...retained.values()];
     catalog.coverage.china_hk_research_histories = retained.size;
+    catalog.coverage.china_hk_research_stage_ready = 0;
     catalog.sources = { ...catalog.sources, china_hong_kong: false, china_retained: china };
   }
   return { ...catalog, snapshot_id: pointer.id };
@@ -175,6 +176,39 @@ async function history(env, pointerId, assetId) {
   const group = await readGzip(env, inputKey(pointerId, "bars-" + bucket + ".json.gz"));
   if (!Object.hasOwn(group, assetId)) throw new HttpError(404, "이 자산의 저장된 차트가 없습니다.");
   return group[assetId];
+}
+
+const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
+
+async function ingestChinaSource(request, env, url) {
+  if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
+  const match = chinaSourcePath.exec(url.pathname);
+  if (!match) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
+  const file = match[1];
+  const key = "china-source/" + file;
+  if (request.method === "GET") {
+    const object = await env.BUCKET.get(key);
+    if (!object) return json({ missing: true }, 404);
+    return new Response(object.body, {
+      headers: { ...noCache, "Content-Type": "application/octet-stream", ETag: object.httpEtag },
+    });
+  }
+  if (request.method !== "PUT") throw new HttpError(405, "지원하지 않는 저장 작업입니다.");
+  const previous = request.headers.get("if-match");
+  const create = request.headers.get("if-none-match") === "*";
+  if (create === Boolean(previous) || (previous && (file !== "current.json" || !/^"[a-z0-9]+"$/i.test(previous)))) {
+    throw new HttpError(400, "비공개 저장 조건을 확인하세요.");
+  }
+  const expected = request.headers.get("x-radar-sha256");
+  const body = await boundedBody(request, file === "current.json" ? 4096 : 16 * 1024 * 1024);
+  if (!shaPattern.test(expected ?? "") || await hash(body) !== expected) {
+    throw new HttpError(422, "비공개 저장 파일 검증에 실패했습니다.");
+  }
+  const stored = await env.BUCKET.put(key, body, {
+    onlyIf: create ? { etagDoesNotMatch: "*" } : { etagMatches: previous.slice(1, -1) },
+  });
+  if (!stored) throw new HttpError(409, "비공개 저장본이 갱신되었습니다.");
+  return json({ stored: true });
 }
 
 async function ingest(request, env, url, owner) {
@@ -366,6 +400,7 @@ async function handler(request, env) {
   const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
   const owner = Boolean(ownerEmail && email === ownerEmail);
   const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
+  if (url.pathname.startsWith("/api/ingest/china-source/")) return ingestChinaSource(request, env, url);
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
   if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
   if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");

@@ -17,6 +17,9 @@ SAVED_COLLECTIONS = {
     ),
     "operating-close / refresh": ("Fetch latest daily bars", "Commit updated snapshot when changed"),
     "observe": ("Fetch Japan ETF observations and benchmark", "Commit isolated observation files"),
+    "Store Mainland and Hong Kong closes": (
+        "Collect missing complete sessions and publish privately", "Verify tracked prices were untouched",
+    ),
 }
 
 

@@ -1,4 +1,4 @@
-"""Collect Mainland and Hong Kong closes into the existing private S3 snapshot."""
+"""Collect Mainland and Hong Kong closes into private snapshot storage."""
 from datetime import datetime, timedelta
 import json
 import os
@@ -11,12 +11,13 @@ import exchange_calendars as xcals
 import pandas as pd
 import requests
 
-from automation.check_scheduled_daily_prices import parse_scheduled_slot
+from automation.check_scheduled_daily_prices import parse_scheduled_slot, write_step_outputs
+from candidate_refresh_state import classify_failure
 from china_benchmark_probe import MASTER_URL as SH_MASTER_URL, benchmark_identity
 from china_kis_stage import PRICE_FILE, load_kis_stage, prepare, private_root
 from china_market_explorer import CSI300, CSI300_REPORT, mainland_session
 from china_market_fx import COLUMNS as FX_COLUMNS, FX_FILE, fetch_quotes, fixing_date, validate_quotes
-from china_private_delivery import EXPLORER_FILES, configured_store, publish, sync
+from china_private_delivery import EXPLORER_FILES, publish, sync
 from china_stage import stage_readiness, validated_daily
 from hong_kong_etf_research import CANDIDATES, MASTER_URL as HK_MASTER_URL, REPORT_FILE, completed_session
 from hong_kong_etf_research import master_identities, write_private_report
@@ -24,6 +25,7 @@ from kis_provider import KISError, KISOverseasPrices
 from mainland_stock_connect import (
     ARCHIVED_MARKET_ETFS, RESEARCH_ETFS, kis_research_symbols, research_symbols_from_master,
 )
+from sites.china_store import SiteChinaStore
 
 ROOT = Path(__file__).resolve().parent
 PRICE_COLUMNS = ["symbol", "date", "open", "high", "low", "close", "volume"]
@@ -114,7 +116,8 @@ def save_generation(root, histories, fx, mainland, source_commit):
 def collect(root, store, now, targets, source_commit, *, client_factory=KISOverseasPrices,
             verify=verified_symbols, get_fx=fetch_quotes):
     if not targets:
-        return {"sessions": {}, "price_requests": 0, "missing_prices": [], "missing_fx": [], "retryable_fx": [], "published": False}
+        return {"sessions": {}, "price_requests": 0, "missing_prices": [], "missing_fx": [],
+                "retryable_fx": [], "published": False, "saved": False}
     root = private_root(root)
     today = now.astimezone(ZoneInfo("Asia/Seoul")).date()
     # Read durable state after acquiring the shared queue. Separate Actions
@@ -159,20 +162,25 @@ def collect(root, store, now, targets, source_commit, *, client_factory=KISOvers
             requested += 1
             try:
                 fresh = client.daily_bars(symbol, exchange=exchange, end_date=target.strftime("%Y%m%d"), max_pages=3)
-                if fresh.empty or not fresh.symbol.eq(symbol).all():
-                    raise ValueError("Missing or mismatched KIS history")
+            except KISError as error:
+                if classify_failure(error) in {"authentication_failed", "validation_error"}:
+                    raise
+                missing.append(symbol)
+                continue
+            if not fresh.empty:
+                if not fresh.symbol.eq(symbol).all():
+                    raise ValueError("Mismatched KIS history identity")
                 fresh = validated_daily(fresh, as_of_date=target, calendar_name=calendar)
                 metrics = stage_readiness(fresh, as_of_date=target, price_basis="KIS_ADJUSTED",
                                           calendar_name=calendar)
-                if (not metrics["input_valid"] or fresh.date.max() != target
-                        or (symbol in histories and not metrics["stage_ready"]
-                            and len(fresh) < len(histories[symbol]))):
-                    raise ValueError("Unavailable or incomplete closing history")
-            except (KISError, ValueError, TypeError, KeyError, AttributeError):
-                missing.append(symbol)
-                continue
-            histories[symbol] = fresh
-            changed = True
+                if not metrics["input_valid"]:
+                    raise ValueError("Invalid KIS closing history")
+                if fresh.date.max() == target and (symbol not in histories or metrics["stage_ready"]
+                                                    or len(fresh) >= len(histories[symbol])):
+                    histories[symbol] = fresh
+                    changed = True
+                    continue
+            missing.append(symbol)
 
     required_fx = {CURRENCIES[exchange]: fixing_date(target.date()) for exchange, target in targets.items()}
     frankfurt = now.astimezone(ZoneInfo("Europe/Berlin"))
@@ -206,7 +214,7 @@ def collect(root, store, now, targets, source_commit, *, client_factory=KISOvers
             "price_requests": requested, "missing_prices": missing,
             "missing_fx": [ccy for ccy, day in required_fx.items() if (ccy, day) not in saved],
             "retryable_fx": [ccy for ccy, day in pending_fx.items() if (ccy, day) not in saved],
-            "published": changed}
+            "published": changed, "saved": changed or snapshot is not None}
 
 
 def main():
@@ -215,10 +223,14 @@ def main():
         scheduled = os.environ.get("SCHEDULED_AT", "")
         targets = target_sessions(now, scheduled)
         with TemporaryDirectory(prefix="china-close-") as directory:
-            result = collect(Path(directory), configured_store("publish"), now, targets,
+            result = collect(Path(directory), SiteChinaStore(os.environ), now, targets,
                              os.environ["GITHUB_SHA"])
         print(json.dumps(result))
-        return int(bool(scheduled and (result["missing_prices"] or result["retryable_fx"])))
+        incomplete = bool(scheduled and (result["missing_prices"] or result["retryable_fx"]))
+        if incomplete and not result["saved"]:
+            return 1
+        write_step_outputs(incomplete="true" if incomplete else "false")
+        return 0
     except Exception as error:
         print(json.dumps({"private_collection": "failed", "error_type": type(error).__name__}))
         return 1

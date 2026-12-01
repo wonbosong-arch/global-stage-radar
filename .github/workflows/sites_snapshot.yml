@@ -12,6 +12,7 @@ on:
       - Manual pending-candidate price review v5
       - Daily crypto closing-price snapshot
       - Japan sector ETF candidate price observation
+      - Private Mainland and Hong Kong ETF closing prices
       - Yahoo secondary market-cap inventory batch
       - Candidate stock discovery
     types: [completed]
@@ -62,8 +63,12 @@ jobs:
         if: steps.failed_collection.outputs.blocked != 'true'
       - name: Generate saved-data Stage results
         if: steps.failed_collection.outputs.blocked != 'true'
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: |
-          PYTHONPATH=. python sites/snapshot.py --output "$RUNNER_TEMP/radar-sites-snapshot"
+          PYTHONPATH=. python sites/snapshot.py --china-from-site --output "$RUNNER_TEMP/radar-sites-snapshot"
       - name: Publish to the owner-only Site
         if: steps.failed_collection.outputs.blocked != 'true'
         env:

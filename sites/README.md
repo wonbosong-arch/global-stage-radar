@@ -10,7 +10,7 @@ and D1 migration. It contains no market files, user identifiers or credentials.
 The existing Python collectors and their schedules remain independent of Sites
 publication. The Sites workflow reads the integration branch's saved inputs
 and uses the production Stage functions. It also accepts an incomplete scheduled
-close when the collection and saved-data commit steps succeeded and the only
+close when the collection and saved-data verification steps succeeded and the only
 failed step reported missing closes. Other job failures block automatic
 publication. An unfinished price checkpoint, mismatched research CSV digest,
 or invalid saved prices blocks the export, including on manual runs. Preserved
@@ -22,13 +22,16 @@ also triggers a first publication.
 A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
 The enabled GitHub environment and credentials must be in place before it runs.
-The automated export does not depend on Mainland China and Hong Kong private
-delivery. If a previous Sites generation contains local China/Hong Kong prices,
-its chart files and original source date stay available and are marked as
-retained, with current Stage signals withheld. Without such a generation, local
-price coverage is shown as unavailable. US-listed market proxies continue to
-use their saved US prices. A successful upload reads the protected active
-snapshot ID back from the Site.
+The Mainland China and Hong Kong collector uses the same private Site writer
+credentials and R2 binding as the snapshot publisher. It stores original KIS
+inputs in immutable generations under a dedicated prefix and updates a separate
+conditional pointer. The same publication check verifies the collector saved or
+reused a private generation and left tracked prices untouched before accepting a
+scheduled run with missing closes. The exporter validates and pins one private generation. The
+standard market export continues if the private input is unavailable; prior Sites
+charts and original dates remain available as retained history, with current
+Stage signals withheld. US-listed proxies continue to use their saved US prices.
+A successful upload reads the protected active snapshot ID back from the Site.
 
 Pull request CI runs `node sites/build.mjs` followed by `node sites/check.mjs`
 with a synthetic snapshot and an in-memory R2 binding. It verifies a new
@@ -75,14 +78,18 @@ RADAR_CHROMIUM=/path/to/chromium node sites/browser-check.mjs /path/to/private/b
 Restore data by regenerating from the preserved inputs at their Git revision
 or publishing a newly verified bundle containing the retained snapshot. The
 original archive contains stored price histories and registries. The serving
-bundle is a projection and retains its manifest in R2. The existing S3
-delivery continues to own the original private China/Hong Kong generations.
+bundle is a projection and retains its manifest in R2. The collector's separate,
+private R2 generations retain their original files and hashes. The [private
+delivery guide](../docs/china-private-delivery.md) describes the collector and
+the legacy Streamlit input routes.
 
 The GitHub `radar-sites` environment supplies the site URL variable and the two
 writer secrets. Set the repository variable `RADAR_SITES_SNAPSHOT_ENABLED` to
 `false` to pause unattended publication. Current collection workflows keep
-their own triggers and credentials. For a separate verified China/Hong Kong
-input use `--china-root` together with `--require-china-hk`.
+their own triggers and credentials. `--china-from-site` uses the same writer
+credentials to load private input. For a separate verified China/Hong Kong copy
+use `--china-root`. Add `--require-china-hk` for a verification run that must
+contain both markets.
 
 Before cutover, compare full live source coverage against the existing app,
 verify the protected browser flow at desktop and mobile widths, test the

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import exchange_calendars as xcals
 import numpy as np
@@ -13,7 +14,7 @@ from china_market_explorer import HK_LARGE, MAINLAND, load_explorer, sectors_for
 from mainland_stock_connect import RESEARCH_ETFS
 from china_market_fx import COLUMNS, fixing_date
 from china_private_delivery import EXPLORER_FILES, publish, sync
-from refresh_china_hong_kong_prices import CALENDARS, collect, saved_inputs, save_generation, target_sessions
+from refresh_china_hong_kong_prices import CALENDARS, collect, main, saved_inputs, save_generation, target_sessions
 from tests.test_china_private_delivery import Store
 
 
@@ -48,6 +49,34 @@ def quotes(start, end, currencies):
 
 
 class CollectionTests(unittest.TestCase):
+    def test_scheduled_partial_is_reported_only_after_a_verified_save(self):
+        with patch.dict("os.environ", {"SCHEDULED_AT": "2026-11-27T09:30:52Z", "GITHUB_SHA": "test"}), \
+             patch("refresh_china_hong_kong_prices.SiteChinaStore"), \
+             patch("refresh_china_hong_kong_prices.collect") as collection, \
+             patch("refresh_china_hong_kong_prices.write_step_outputs") as outputs:
+            collection.return_value = {"missing_prices": ["03033"], "retryable_fx": [], "saved": True}
+            self.assertEqual(main(), 0)
+            outputs.assert_called_once_with(incomplete="true")
+            outputs.reset_mock()
+            collection.return_value["saved"] = False
+            self.assertEqual(main(), 1)
+            outputs.assert_not_called()
+            collection.side_effect = RuntimeError("write failed")
+            self.assertEqual(main(), 1)
+            outputs.assert_not_called()
+
+    def test_invalid_kis_identity_does_not_publish_partial_prices(self):
+        class WrongIdentity(Client):
+            def daily_bars(self, symbol, exchange, end_date, max_pages):
+                frame = super().daily_bars(symbol, exchange, end_date, max_pages)
+                return frame if symbol == "510300" else frame.assign(symbol="000000")
+
+        store = Store()
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "identity"):
+            collect(Path(directory), store, EVENING, {"SHS": FRIDAY}, "test", client_factory=WrongIdentity,
+                    verify=lambda _: {"510300"})
+        self.assertNotIn("current.json", store.objects)
+
     def test_approved_slots_independent_market_holidays_and_existing_restrictions(self):
         self.assertEqual(target_sessions(EVENING, "2026-11-27T09:30:52Z"), {"SHS": FRIDAY, "HKS": FRIDAY})
         self.assertEqual(target_sessions(MORNING, "2026-11-27T09:30:52Z"),
@@ -151,6 +180,29 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(len(hk), 10)
             self.assertEqual(hk.at["03033", "market_benchmark"], "02800")
             self.assertGreater(hk.at["03033", "rs_market_26w_pct"], 0)
+
+            from collections import defaultdict
+
+            from sites.snapshot import add_histories, china_snapshot_rows, wire_rows
+
+            bucket = defaultdict(dict)
+            snapshot_rows = china_snapshot_rows(rows, history, {"512800", "512010"})
+            exported = {row["symbol"]: row for row in wire_rows(
+                add_histories(bucket, "china-research", snapshot_rows, history)
+            )}
+            self.assertEqual(sum(row["price_available"] and row["symbol"] in local_sectors.index
+                                 for row in exported.values()), 54)
+            for overlapped in ("512800", "512010"):
+                self.assertTrue(exported[overlapped]["price_available"])
+                self.assertEqual(exported[overlapped]["scope"], "china-research")
+                self.assertIsNotNone(exported[overlapped]["market_rs_26w_pct"])
+            without_source = china_snapshot_rows(rows, {}, {"512800", "512010"})
+            self.assertTrue(set(without_source.symbol).isdisjoint({"512800", "512010"}))
+            self.assertAlmostEqual(exported["159996"]["market_rs_26w_pct"], 0.0)
+            self.assertGreater(exported["03033"]["hk_wide_rs_26w_pct"], 0)
+            self.assertEqual(exported["03033"]["market_benchmark"], "02828")
+            self.assertTrue(exported["159996"]["stage_ready"])
+            self.assertFalse(exported["03456"]["stage_ready"])
 
     def test_fx_holiday_uses_previous_fixing_only_on_a_target_closure(self):
         self.assertEqual(fixing_date(pd.Timestamp("2026-05-01").date()).isoformat(), "2026-04-30")

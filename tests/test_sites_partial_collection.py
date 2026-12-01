@@ -14,6 +14,21 @@ from sites.snapshot import add_histories, mark_stale_closes, validate_collection
 
 
 class SitesPartialCollectionTests(unittest.TestCase):
+    def test_private_collection_must_save_and_leave_tracked_prices_untouched(self):
+        name = "Store Mainland and Hong Kong closes"
+        collect, verify = SAVED_COLLECTIONS[name]
+        for outcomes, allowed in (
+            ({collect: "success", verify: "success", INCOMPLETE: "failure"}, True),
+            ({collect: "failure", verify: "success", INCOMPLETE: "skipped"}, False),
+            ({collect: "success", verify: "failure", INCOMPLETE: "skipped"}, False),
+            ({collect: "success", INCOMPLETE: "failure"}, False),
+        ):
+            job = {"name": name, "run_attempt": 1, "conclusion": "failure", "steps": [
+                {"name": step, "conclusion": outcome} for step, outcome in outcomes.items()
+            ]}
+            with self.subTest(outcomes=outcomes):
+                self.assertEqual(only_incomplete_saved_closes([{"jobs": [job]}], 1), allowed)
+
     def test_only_incomplete_after_save_can_publish(self):
         name = "research / refresh-candidates"
         fetch, save = SAVED_COLLECTIONS[name]
@@ -105,3 +120,13 @@ class SitesPartialCollectionTests(unittest.TestCase):
         self.assertFalse(rows.loc["MSGS", "stage2_new_entry"])
         self.assertTrue(rows.loc["SPY", "stage2_new_entry"])
         self.assertFalse(rows.loc["SPY", "data_stale"])
+
+    def test_hong_kong_and_mainland_staleness_follow_local_completed_sessions(self):
+        rows = pd.DataFrame({"exchange": ["SHS", "SZS", "HKS", "HKS"],
+                             "last_daily_date": ["2026-10-16", "2026-10-19", "2026-10-16", "2026-10-15"],
+                             "stage2_new_entry": [True, True, True, True]})
+        # October 19 is a Hong Kong holiday and a Mainland trading day.
+        now = datetime.fromisoformat("2026-10-19T18:45:00+09:00")
+        marked = mark_stale_closes(rows, now)
+        self.assertEqual(list(marked.data_stale), [True, False, False, True])
+        self.assertEqual(list(marked.stage2_new_entry), [False, True, True, False])

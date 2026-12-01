@@ -1,19 +1,33 @@
 # 중국 비공개 전달: 배포 전 설계 / 2026-11-03
 
+## Sites 자동 갱신 경로
+
+수집 일정은 [README의 정기 수집 기준](../README.md)을 따른다. 중국·홍콩
+Actions 작업은 기존 KIS 공유 큐에서 소유자 전용 Sites R2의 비공개 원본
+세대를 확인한 뒤 최신 종가가 없는 종목만 요청한다. 원본은 SHA-256으로
+검증하고 세대 전체를 저장한 뒤 조건부 쓰기로 포인터를 갱신한다. Site의
+공통 분석 게시 작업은 그 원본을 읽어 차트, 기존 Stage, 동일 통화 상대강도를
+계산한다. 원본 읽기에 문제가 생기면 기존 시장 게시를 계속하고 이전
+중국·홍콩 차트와 기준일을 보존한다.
+
+이 경로는 기존 Sites 인증과 저장소를 사용한다. 아래 S3 절차는 레거시
+Streamlit 전달 또는 이전 세대 복구에 해당한다. Streamlit의 기존 데이터
+경로와 Git에 이미 있던 30개 관찰 가격은 그대로 유지한다. 본토 54개 업종,
+CSI 300, 홍콩 ETF 11개의 이력과 3456 관찰 상태는 운영 종목 활성화와
+별개다. 비공개 입력은 Git 파일과 공개 CI 아티팩트에 포함하지 않는다.
+
 ## 중국 본토·홍콩 정기 갱신
 
 - 정기 시각·요일·Cron 및 배포 검증 기준은 [단일 수집 일정](../README.md#정기-데이터-수집-일정)을 따른다.
-  XSHG·XHKG 해당 거래일 종가를 수집하고 다음 정기 보완에서는 누락 종목과 환율만 조회한다.
+  XSHG·XHKG 해당 거래일 종가를 수집하고 같은 슬롯 재실행에서는 누락 종목과 환율만 조회한다.
 - 공유 KIS 큐에서 기존 비공개 `current.json`을 먼저 읽고 거래일별로 조회할 종목을 고른다.
   SHA-256과 조건부 포인터 교체를 사용해 본토 ETF, CSI 300, 홍콩 ETF, 환율을 한 세대로
   전달한다. 미국 상장 MCHI·EWH는 기존 미국 수집으로 갱신한다.
-- GitHub Actions에서 이전에 승인된 private S3 writer 자격과
-  `CHINA_PRIVATE_S3_REGION`, `CHINA_PRIVATE_S3_BUCKET`, `CHINA_PRIVATE_S3_PREFIX`,
-  `CHINA_PRIVATE_S3_OWNER`를 재사용한다. 저장소 변수 `CHINA_PRIVATE_OBJECT_TRANSFER=publish`
-  로 자동 수집을 연다. 앱은 기존 접근 잠금과 read-only 자격, 같은 S3 위치,
-  `CHINA_PRIVATE_SNAPSHOT_DIR` 및 `CHINA_PRIVATE_OBJECT_TRANSFER=sync`를 사용한다.
+- GitHub Actions의 기존 `radar-sites` 환경으로 소유자 전용 Site의 R2 경로에 쓴다.
+  검증된 저장 세대가 있고 종가 일부만 늦으면 Sites 게시를 진행한다. 수집 인증, 저장,
+  검증 또는 추적 가격 보호 단계가 실패하면 그 실행에서 자동 게시를 시작하지 않는다.
 - 주가가 도착한 종목부터 비공개로 저장한다. 환율은 Frankfurter의 ECB 기준 USD 교차환율을
-  사용한다. ECB 발표가 저녁 수집 이후이면 다음 날 오전에 보완한다. 현지 통화 차트 및
+  사용한다. ECB 발표가 저녁 수집 이후이면 이후 수집에서 보완한다. 현지 통화 차트 및
   동일 통화 상대강도는 FX 결측 중에도 확인할 수 있다. 미국 상장 MCHI·EWH 기준은
   기존 USD 가격이다.
 - 운영 확인 시 Actions의 `sessions`, `price_requests`, `missing_prices`, `missing_fx`
