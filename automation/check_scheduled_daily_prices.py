@@ -75,6 +75,21 @@ def candidate_snapshot_covers_slot(
         return False
 
 
+def candidate_retry_pending(
+    slot: datetime,
+    status_path: Path = CANDIDATE_STATUS_PATH,
+    prices_path: Path = CANDIDATE_PRICES_PATH,
+) -> bool:
+    status = read_status(status_path)
+    if status.get("collection_phase") != "finished" or not completed_symbols(status, slot.isoformat()):
+        return False
+    try:
+        with prices_path.open("rb") as prices:
+            return file_digest(prices, "sha256").hexdigest() == status["snapshot_sha256"]
+    except (OSError, KeyError):
+        return False
+
+
 def write_step_outputs(**values: str) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -93,6 +108,8 @@ def main() -> None:
     slot = parse_scheduled_slot(scheduled_at, collection)
     if mode == "candidate":
         skip = candidate_snapshot_covers_slot(slot)
+        if not skip and candidate_retry_pending(slot):
+            write_step_outputs(retry="true")
     else:
         prices = AUXILIARY_SNAPSHOTS.get(mode, Path("data/daily_prices.csv"))
         status = prices.with_name(f"{prices.stem}_status.json")

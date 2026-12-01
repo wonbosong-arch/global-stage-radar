@@ -70,6 +70,7 @@ See [KIS_SETUP.md](KIS_SETUP.md) for credential setup and pilot limitations. The
 - 일부 저장 후 실패한 경우 Actions에서 실패한 작업을 재실행하거나 같은 `scheduled_at`을 전달한다. 수집기는 이미 완료된 종목·세션을 제외한다. 중국·홍콩은 비공개 저장본에서 누락분을 확인한다. 전체 집합을 다시 도는 수동 실행과 정상 예약을 구분한다.
 - 배포 시 통합 SHA의 Worker와 위 네 Cron을 함께 반영한다. 기존 운영·연구 분리 Cron과 중국·홍콩 오전 보완 트리거의 제거를 확인한다. 실제 Worker 버전·Cron, 최초 예약별 Actions 실행, 최신 거래일 및 누락 건수를 검증한다.
 - 수집 정책 변경 시 이 절, Worker, 관련 워크플로·예약 검증 및 테스트를 동일 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.
+- 정상 저장 후 일부 종목의 종가가 누락된 경우 Sites에 검증된 데이터만 게시한다. 수집 실패 기록과 같은 슬롯 재시도는 유지한다. 저장·데이터 검증 오류는 게시를 차단한다. [Sites 게시 및 복구](sites/README.md#data-flow)
 
 ## Data rights and quality
 

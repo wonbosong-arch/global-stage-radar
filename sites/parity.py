@@ -13,7 +13,7 @@ from operating_stage_snapshot import load_saved_inputs, operating_stage
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
 
-from snapshot import ROOT
+from snapshot import ROOT, mark_stale_closes
 
 
 def compare(bundle):
@@ -27,6 +27,7 @@ def compare(bundle):
     source = source[(source.asset_type != "stock") | cap.isna() | cap.ge(1e9)].set_index("symbol")
     operating = {row["symbol"]: row for row in catalog["rows"] if row["scope"] == "operating"}
     assert set(source.index) == set(operating)
+    source = mark_stale_closes(source, now)
     for symbol, baseline in source.iterrows():
         row = operating[symbol]
         assert row["stage_label"] == baseline.stage_label, symbol

@@ -3,7 +3,7 @@ from argparse import ArgumentParser
 from collections import defaultdict
 from datetime import datetime, timezone
 from gzip import compress
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -14,10 +14,11 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from analysis_controls import analysis_metrics
+from candidate_refresh_state import validate_prices
 from china_market_explorer import load_explorer
 from favorite_assets import asset_id
 from japan_sector_research import japan_research_sectors
-from market_data import completed_bar_cutoff_date
+from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
@@ -79,9 +80,50 @@ def add_histories(buckets, scope, frame, histories):
     return rows
 
 
+def validate_collection_status(data, name, status):
+    if name not in {"daily_prices", "candidate_daily_prices"}:
+        return
+    if status.get("refresh_attempt_run_level_failed") or status.get("collection_phase") in {"failed", "in_progress"}:
+        raise ValueError(f"{name}: the saved collection did not finish")
+    for error in status.get("errors", []):
+        if error.get("category") in {"validation_error", "authentication_failed"} or (
+            error.get("error", "").startswith(("MarketDataError:", "ValueError:"))
+        ):
+            raise ValueError(f"{name}: collection reported a data validation or authentication failure")
+    path = data / (name + ".csv")
+    digest = status.get("snapshot_sha256")
+    if digest:
+        with path.open("rb") as source:
+            if file_digest(source, "sha256").hexdigest() != digest:
+                raise ValueError(f"{name}: saved prices do not match the collection digest")
+    elif name == "candidate_daily_prices" and status.get("collection_phase") == "finished":
+        raise ValueError(f"{name}: missing saved collection digest")
+    else:
+        prices = pd.read_csv(path, dtype={"symbol": str})
+        normalized = validate_prices(prices)
+        if normalized.empty or len(normalized) != len(prices):
+            raise ValueError(f"{name}: empty or duplicate saved prices")
+
+
+def mark_stale_closes(rows, now):
+    # A daily close can be missing even while the last completed weekly bar
+    # still qualifies as a Stage transition. Keep the chart and Stage label.
+    venues = {"NAS", "NYS", "AMS", "KRX", "TSE"}
+    expected = {venue: scheduled_session_date(venue, now) for venue in set(rows.exchange) & venues}
+    cutoff = rows.exchange.map(expected)
+    last_date = pd.to_datetime(rows.last_daily_date).dt.strftime("%Y-%m-%d")
+    stale = cutoff.notna() & last_date.notna() & last_date.lt(cutoff)
+    if "data_stale" in rows:
+        stale |= rows.data_stale.eq(True)
+    rows["data_stale"] = stale
+    rows.loc[stale, "stage2_new_entry"] = False
+    return rows
+
+
 def read_status(data):
     names = (
         "daily_prices", "candidate_daily_prices", "crypto_daily_prices", "japan_candidate_prices",
+        "japan_operating_prices",
         "china_candidate_prices", "sector_benchmark_candidate_prices", "candidate_collection",
         "yahoo_master_cap_batch", "large_cap_review_intake",
     )
@@ -91,20 +133,27 @@ def read_status(data):
         if not path.exists():
             continue
         status = json.loads(path.read_text(encoding="utf-8"))
+        validate_collection_status(data, name, status)
         errors = status.get("errors", [])
         statuses[name] = {
             key: status[key] for key in (
                 "updated_at_kst", "updated_at_utc", "generated_at_utc", "requested_symbols",
                 "successful_symbols", "symbols_preserved_from_previous_snapshot", "latest_date",
                 "source", "rows", "symbol_count", "deferred_symbols", "error_count",
+                "failed_symbols", "missing_symbols", "fresh_data_symbol_count", "scheduled_slot",
             ) if key in status
         }
+        if name in {"daily_prices", "candidate_daily_prices"}:
+            statuses[name].setdefault("fresh_data_symbol_count", len(status.get("fresh_data_symbols", [])))
+            statuses[name]["scheduled_completed_symbol_count"] = len(status.get("scheduled_completed_symbols", []))
+            statuses[name]["failed_symbols"] = sorted({item["symbol"] for item in errors})
         if "error_count" not in statuses[name] and isinstance(errors, (list, dict)):
             statuses[name]["error_count"] = len(errors)
     return statuses
 
 
 def build(data, now, revision, *, classification=None, china_root=None):
+    statuses = read_status(data)
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
     # The deployed Streamlit process uses UTC for the operating as-of date.
@@ -158,6 +207,9 @@ def build(data, now, revision, *, classification=None, china_root=None):
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
 
+    operating = mark_stale_closes(operating, now)
+    research = mark_stale_closes(research, now)
+    japan = mark_stale_closes(japan, now)
     research_rows = wire_rows(research)
     stage2_symbols = set(candidate.index)
     for row in research_rows:
@@ -181,7 +233,7 @@ def build(data, now, revision, *, classification=None, china_root=None):
         "latest_week": last_week.date().isoformat() if pd.notna(last_week) else None,
         "coverage": summaries,
         "weekly_stage": stage_summary(overview[overview.asset_type_norm.eq("stock")]),
-        "status": read_status(data),
+        "status": statuses,
         "sources": {
             "nasdaq": str(receipt["downloaded_on_utc"]) if receipt else None,
             "china_hong_kong": bool(china_root and china.price_available.any()),
@@ -272,6 +324,11 @@ def main():
     if backup is not None:
         backup_inputs(backup, ROOT / "data", args.china_root, classification)
     print(json.dumps(catalog["coverage"]))
+    fields = ("scheduled_slot", "fresh_data_symbol_count", "scheduled_completed_symbol_count", "failed_symbols")
+    print(json.dumps({
+        name: {key: catalog["status"].get(name, {}).get(key) for key in fields}
+        for name in ("daily_prices", "candidate_daily_prices")
+    }, ensure_ascii=False))
 
 
 if __name__ == "__main__":
