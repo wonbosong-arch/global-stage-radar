@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -8,10 +10,65 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const bundle = resolve(process.argv[2]);
+const bundle = process.argv[2] ? resolve(process.argv[2]) : null;
 const packagePath = process.argv[3];
 const { default: worker } = await import(pathToFileURL(resolve("sites/dist/server/index.js")));
-const manifestBytes = await readFile(resolve(bundle, "manifest.json"));
+const fixture = bundle ? null : syntheticSnapshot();
+const manifestBytes = bundle ? await readFile(resolve(bundle, "manifest.json")) : fixture.get("manifest.json");
+
+function syntheticSnapshot() {
+  const stage = "Stage 2 후보";
+  const common = { scope: "operating", stage_label: stage, previous_stage_label: stage,
+    price_available: true, market: "United States", last_daily_date: "2026-01-23", last_date: "2026-01-23",
+    stage_comparable: true, return1w: 2.5, ret1y_pct: 8, ret26_pct: 4 };
+  const row = (symbol, asset_type_norm, fields = {}) => ({
+    ...common, id: (fields.scope || common.scope) + "/NAS:" + symbol, symbol, name: symbol, asset_type_norm, ...fields,
+  });
+  const markets = [
+    row("ACWI", "market_etf", { display_name: "전세계", market_menu_group: "글로벌 시장" }),
+    row("URTH", "market_etf", { display_name: "선진국", market_menu_group: "글로벌 시장" }),
+    row("IEMG", "market_etf", { display_name: "신흥국", market_menu_group: "글로벌 시장" }),
+    row("SPY", "market_etf", { display_name: "미국", market_menu_group: "국가", ret26_pct: 12 }),
+    row("QQQ", "benchmark"),
+    ...Array.from({ length: 22 }, (_, index) => row("M" + index, "market_etf", {
+      market: "테스트 시장 " + index, market_menu_group: "국가",
+      display_name: "상세 지역명을 보여 주는 긴 국가 이름 " + index, ret26_pct: index === 0 ? 8 : -index,
+    })),
+    row("GLD", "commodity_etf", { display_name: "금", sector: "귀금속", market_menu_group: "원자재" }),
+  ];
+  const sectors = [row("XLK", "sector_etf", { sector: "기술", ret26_pct: 11 }),
+    row("XLF", "sector_etf", { sector: "금융" })];
+  const stocks = Array.from({ length: 105 }, (_, index) => row("ST" + String(index).padStart(3, "0"), "stock", {
+    scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
+    stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
+    previous_stage_label: index === 0 ? "중립 / 추가 확인" : stage,
+  }));
+  const source_commit = "a".repeat(40);
+  const as_of = "2026-01-24T12:00:00Z";
+  const id = Date.parse(as_of) / 1000 + "-" + source_commit;
+  const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
+    sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
+      us_research_histories: stocks.length, us_research_stage_comparable: stocks.length }, status: {}, weekly_stage: {},
+    rows: [...markets, ...sectors, ...stocks] };
+  const bars = (count, step, offset) => Array.from({ length: count }, (_, index) => {
+    const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
+    return [date, 100 + index, 102 + index, 99 + index, 101 + index, 1000 + index, 90 + index];
+  });
+  const data = new Map();
+  for (const { id, symbol } of catalog.rows) {
+    const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
+    if (!data.has(name)) data.set(name, {});
+    const offset = symbol === "QQQ" ? 2 : 0;
+    data.get(name)[id] = { weekly: bars(180, 7, offset), daily: bars(250, 1, offset) };
+  }
+  data.set("catalog.json.gz", catalog);
+  const files = new Map([...data].map(([name, body]) => [name, gzipSync(JSON.stringify(body))]));
+  const manifest = { version: 1, id, as_of, source_commit, coverage: catalog.coverage,
+    files: [...files].map(([name, bytes]) => ({ name, size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex") })) };
+  files.set("manifest.json", Buffer.from(JSON.stringify(manifest)));
+  return files;
+}
 const manifest = JSON.parse(manifestBytes.toString("utf8"));
 const db = new DatabaseSync(":memory:");
 const uploadedObjects = new Map();
@@ -36,7 +93,7 @@ const env = {
       if (packagePath) return uploadedObjects.has(key) ? storedObject(uploadedObjects.get(key)) : null;
       const filename = key === "current.json" ? "manifest.json" : key.split("/").at(-1);
       if (!manifest.files.some(item => item.name === filename) && filename !== "manifest.json") return null;
-      const bytes = filename === "manifest.json" ? manifestBytes : await readFile(resolve(bundle, filename));
+      const bytes = filename === "manifest.json" ? manifestBytes : (bundle ? await readFile(resolve(bundle, filename)) : fixture.get(filename));
       return { body: new Blob([bytes]).stream(), json: () => JSON.parse(bytes.toString("utf8")) };
     },
     async head(key) { return this.get(key); },
@@ -99,30 +156,102 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
     };
     await navigate("국가 및 원자재");
+    await page.getByRole("button", { name: "전세계", exact: true }).click();
+    await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
+    assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
+      ["☆", "이름", "신규", "26주 수익률", "Stage", "1년 수익률"]);
     await page.getByRole("button", { name: "히트맵", exact: true }).click();
     await page.locator(".heat-grid button").first().waitFor();
+    await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);
+    const gridLogs = page.locator(".grid-card").getByRole("button", { name: "로그", exact: true });
+    await gridLogs.first().click();
+    assert.equal(await gridLogs.first().getAttribute("aria-pressed"), "false");
+    assert.equal(await gridLogs.nth(1).getAttribute("aria-pressed"), "true");
+    if (fixture) {
+      const next = page.getByRole("button", { name: "다음", exact: true });
+      const pagerTop = await next.evaluate(element => element.getBoundingClientRect().top);
+      await next.click();
+      assert.equal(await next.evaluate(element => element.getBoundingClientRect().top), pagerTop);
+      await page.getByRole("button", { name: "목록", exact: true }).click();
+      const table = page.locator(".split .table-wrap");
+      await page.getByLabel("그룹", { exact: true }).selectOption("귀금속");
+      await table.getByRole("button", { name: "금", exact: true }).waitFor();
+      assert.equal(await table.locator("tbody .asset-name").count(), 1);
+      await page.getByLabel("그룹", { exact: true }).selectOption("");
+      if (width === 1440) {
+        assert.equal((await table.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
+        const clipped = table.getByRole("button", { name: /긴 국가 이름 0$/ });
+        await clipped.hover();
+        await page.getByRole("tooltip").filter({ hasText: /긴 국가 이름 0$/ }).waitFor();
+        await table.evaluate(element => { element.scrollLeft = 160; element.scrollTop = 64; });
+        await page.getByRole("tooltip").waitFor({ state: "detached" });
+        const scrollLeft = await table.evaluate(element => element.scrollLeft);
+        assert(scrollLeft > 0);
+        const sticky = table.locator("thead th.col-name");
+        assert.equal(await sticky.evaluate(element => Math.round(element.getBoundingClientRect().left -
+          element.closest(".table-wrap").getBoundingClientRect().left)), 41);
+        await table.evaluate(element => element.scrollTo(0, 0));
+      }
+      await table.getByRole("button", { name: "미국", exact: true }).click();
+      await page.getByRole("button", { name: "업종 보기 →" }).click();
+      assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
+      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
+      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await page.getByRole("button", { name: "← 국가 목록" }).click();
+      await page.locator(".chart-title h2").filter({ hasText: /^미국$/ }).waitFor();
+    }
     await navigate("업종");
     await navigate("종목");
+    assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
+    assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
+      ["☆", "티커", "26주 수익률", "Stage", "시가총액($B)", "1년 수익률"]);
+    if (fixture) {
+      await page.locator("tbody .asset-name").first().focus();
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
+      await page.getByRole("button", { name: "일봉", exact: true }).click();
+      await page.getByRole("button", { name: "로그", exact: true }).click();
+      await page.reload();
+      await page.getByRole("button", { name: "일봉", exact: true, pressed: true }).waitFor();
+      await page.getByRole("button", { name: "로그", exact: true, pressed: true }).waitFor();
+      const search = page.getByRole("searchbox", { name: "이 목록에서 검색" });
+      await search.fill("ST104");
+      await search.press("Enter");
+      assert.equal(await page.locator("tbody tr").count(), 1);
+    }
     await navigate("Stage 2 후보");
     await navigate("차트 비교");
     await page.locator("canvas").first().waitFor();
     await page.locator(".readout").first().getByText(/거래량/).waitFor();
     assert.equal(await page.locator(".compare canvas").count(), 2);
-    await page.getByLabel("차트 주기").selectOption("daily");
-    await page.locator(".readout").first().getByText(/거래량/).waitFor();
+    await page.getByRole("button", { name: "일봉", exact: true }).click();
+    if (fixture && width === 1440) {
+      const top = page.locator(".compare canvas").first();
+      const bottom = page.locator(".compare canvas").last();
+      const before = await bottom.evaluate(canvas => canvas.toDataURL());
+      const box = await top.boundingBox();
+      await top.focus();
+      await page.mouse.move(box.x + box.width / 2, box.y + 50);
+      await page.mouse.wheel(0, -250);
+      await top.press("ArrowLeft");
+      const after = await bottom.evaluate(canvas => canvas.toDataURL());
+      assert.notEqual(after, before);
+    }
+    await page.locator(".readout").first().getByText(/50일선.*50일 거래량 평균/).waitFor();
     await navigate("데이터 상태");
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
-    await page.locator(".chart-title button").click();
-    await page.locator(".chart-title button[aria-pressed=true]").waitFor();
-    await navigate("관심종목");
+    await page.locator(".chart-title .favorite-star").click();
+    await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
+    await navigate("관심 목록");
     await page.locator("tbody tr").first().waitFor();
     await page.reload();
     await page.locator("tbody tr").first().waitFor();
-    await page.locator(".chart-title button").click();
+    await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
     assert.deepEqual(failures, []);
     console.log(JSON.stringify({ width, briefingMs, menus: 8, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));

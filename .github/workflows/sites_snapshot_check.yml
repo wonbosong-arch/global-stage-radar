@@ -13,7 +13,7 @@ permissions:
 jobs:
   synthetic-snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,3 +25,9 @@ jobs:
         run: |
           node sites/build.mjs
           node sites/check.mjs
+      - name: Install Chromium for Sites interaction regression
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Verify Sites menus and interactions at desktop and mobile widths
+        run: node sites/browser-check.mjs
