@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-01T05:02:54.090036+00:00",
-  "updated_at_kst": "2026-12-01T14:02:54.090036+09:00",
+  "updated_at_utc": "2026-12-01T07:33:13.266099+00:00",
+  "updated_at_kst": "2026-12-01T16:33:13.266099+09:00",
   "as_of_date_kst": "2026-12-01",
   "purpose": "Isolated automated price-route observation for inactive Japan-listed sector/theme ETF candidates.",
   "does_not_activate_candidates": true,
@@ -31,52 +31,55 @@
       "symbol": "1306",
       "scope": "Japan TOPIX market benchmark",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "221A",
       "scope": "Japan semiconductor sector ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "2626",
       "scope": "Japan digital innovation theme ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "2638",
       "scope": "Japan robotics and AI theme ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "2639",
       "scope": "Japan biotechnology and medtech theme ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "2645",
       "scope": "Japan leisure and entertainment theme ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     },
     {
       "symbol": "2854",
       "scope": "Japan technology leaders theme ETF",
       "result": "bars_received",
-      "rows_received": 299,
-      "latest_date": "2026-11-30"
+      "rows_received": 300,
+      "latest_date": "2026-12-01"
     }
   ],
   "errors": [],
-  "data_note": "Returned bars confirm only a successful response for this request; they do not establish full history, sector-index fit, data-use rights, or activation readiness."
+  "data_note": "Returned bars confirm only a successful response for this request; they do not establish full history, sector-index fit, data-use rights, or activation readiness.",
+  "expected_session": "2026-12-01",
+  "missing_session_symbols": [],
+  "last_completed_scheduled_slot": "2026-12-01T07:30:00+00:00"
 }
