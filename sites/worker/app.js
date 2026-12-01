@@ -560,8 +560,8 @@ function listPage() {
     state.route = null;
     update("market", value);
   }));
-  if (isFavorites || active === "sectors" || active === "stocks" || active === "stage2") {
-    filter.append(select(isFavorites ? "자산군" : "업종", state.sector, [["", "전체"], ...allowedGroups], value => {
+  if (isFavorites || isMarket || active === "sectors" || active === "stocks" || active === "stage2") {
+    filter.append(select(isFavorites ? "자산군" : isMarket ? "그룹" : "업종", state.sector, [["", "전체"], ...allowedGroups], value => {
       state.route = null;
       update("sector", value);
     }));

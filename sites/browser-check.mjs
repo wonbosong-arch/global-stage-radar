@@ -34,7 +34,7 @@ function syntheticSnapshot() {
       market: "테스트 시장 " + index, market_menu_group: "국가",
       display_name: "상세 지역명을 보여 주는 긴 국가 이름 " + index, ret26_pct: index === 0 ? 8 : -index,
     })),
-    row("GLD", "commodity_etf", { display_name: "금", market_menu_group: "원자재" }),
+    row("GLD", "commodity_etf", { display_name: "금", sector: "귀금속", market_menu_group: "원자재" }),
   ];
   const sectors = [row("XLK", "sector_etf", { sector: "기술", ret26_pct: 11 }),
     row("XLF", "sector_etf", { sector: "금융" })];
@@ -172,6 +172,10 @@ try {
       assert.equal(await next.evaluate(element => element.getBoundingClientRect().top), pagerTop);
       await page.getByRole("button", { name: "목록", exact: true }).click();
       const table = page.locator(".split .table-wrap");
+      await page.getByLabel("그룹", { exact: true }).selectOption("귀금속");
+      await table.getByRole("button", { name: "금", exact: true }).waitFor();
+      assert.equal(await table.locator("tbody .asset-name").count(), 1);
+      await page.getByLabel("그룹", { exact: true }).selectOption("");
       if (width === 1440) {
         assert.equal((await table.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
         const clipped = table.getByRole("button", { name: /긴 국가 이름 0$/ });
