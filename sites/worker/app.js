@@ -425,7 +425,7 @@ function overview() {
 }
 
 function runtimeStatus() {
-  const node = div("section");
+  const node = div("section status-page");
   node.append(heading("데이터 상태", "수집 기준일과 스냅샷 게시 시각은 서로 다를 수 있습니다."));
   const metrics = div("metrics section");
   const labels = { operating_assets: "운영 분석 자산", operating_stage_ready: "운영 Stage 판정 가능",

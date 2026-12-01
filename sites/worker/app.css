@@ -391,6 +391,7 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
 .compare {
   grid-template-columns:1fr;
 }
+.status-page { overflow-wrap:anywhere; }
 .details {
   padding:.7rem 0;
 }
