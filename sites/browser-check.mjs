@@ -42,8 +42,9 @@ function syntheticSnapshot() {
     row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
     row("2640", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "게임·애니메이션" }),
     row("2646", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "금속·소재" }),
-    row("512880", "research_sector_etf", { scope: "china-research", market: "중국 본토", sector: "증권" }),
-    row("03033", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 중국기업", exchange: "HKS", sector: "인터넷" })];
+    row("512880", "sector_etf", { market: "China", exchange: "SHS", sector: "Financials - brokerage" }),
+    row("03033", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 중국기업", exchange: "HKS", sector: "홍콩 상장 기술주" }),
+    row("03102", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 대형주", exchange: "HKS", sector: "역외 중국 인터넷" })];
   const stocks = Array.from({ length: 105 }, (_, index) => row("ST" + String(index).padStart(3, "0"), "stock", {
     scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
@@ -217,7 +218,7 @@ try {
       const chart = page.locator(".chart-title h2");
       await marketFilter.selectOption("");
       for (const label of ["미국 · 반도체", "미국 · 금융", "한국 · 반도체", "일본 · 게임·애니메이션",
-        "일본 · 금속·소재", "중국 본토 · 증권", "홍콩 · 인터넷"]) {
+        "일본 · 금속·소재", "중국 본토 · 증권", "홍콩 · 기술주", "홍콩 · 역외 중국 인터넷"]) {
         await table.getByRole("button", { name: label, exact: true }).waitFor();
       }
       await sectorFilter.selectOption("Semiconductors");
