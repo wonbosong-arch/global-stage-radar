@@ -30,6 +30,7 @@ from china_market_explorer import (
 from market_etf_menu import GLOBAL_MARKET_ETFS, market_asset_name, market_menu_rows
 from stage_engine import (
     DECLINING_STAGES, NEUTRAL_STAGE, STAGE_2A, STAGE_ORDER,
+    advancing_stage_mask, first_advancing_stage_mask,
     is_stale_daily_data, stage2_candidate_mask, weekly_bars, weekly_stage_metrics,
 )
 from unified_stock_explorer import stock_one_year_returns
@@ -3008,15 +3009,16 @@ def render_stage2_comparison():
         st.warning(f"미국 연구 자료를 읽지 못했습니다: {type(exc).__name__}")
         return
     research_screen = comparison_rows(report)
-    counts = research_screen.stage_label.value_counts()
+    first = first_advancing_stage_mask(research_screen.stage_label)
+    ongoing = advancing_stage_mask(research_screen.stage_label) & ~first
     def make_research_chart(symbol, **kwargs):
         daily = chart_prices[chart_prices.symbol.eq(symbol)]
         weekly = {symbol: weekly_bars(daily, as_of_date=pd.Timestamp(datetime.now(ZoneInfo('Asia/Seoul')).date()), min_bars=1)}
         return make_price_chart(symbol, daily_data=daily, weekly_data=weekly, **kwargs)
     render_stage2_scope(research_screen, price_bars=chart_prices, research=True, make_chart=make_research_chart)
     with st.container(key="stage2_research_data_footer"):
-        st.caption(f"미국 연구 분석 {len(research_screen):,}개 · Stage 2 {sum(counts.get(stage, 0) for stage in STAGE_ORDER if stage.startswith('Stage 2')):,}개 · "
-                   f"Stage 2A {counts.get(STAGE_2A, 0):,}개 · 운영 승인·매수 신호와 분리")
+        st.caption(f"미국 연구 분석 {len(research_screen):,}개 · Stage 2 {ongoing.sum():,}개 · "
+                   f"Stage 2A {first.sum():,}개 · 운영 승인·매수 신호와 분리")
         st.caption(status)
 
 
@@ -3052,9 +3054,13 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                     [1.65, 1.2, 1.45, 1.2, 1.05], gap="small", vertical_alignment="center"
                 )
             with stage_slot:
+                stage_key = f"{prefix}_stage"
+                legacy_stage = {"Stage 2 + 2A": "Stage 2 전체", "Stage 2만": "Stage 2", "Stage 2A만": STAGE_2A}
+                if st.session_state.get(stage_key) in legacy_stage:
+                    st.session_state[stage_key] = legacy_stage[st.session_state[stage_key]]
                 candidate_stage = st.selectbox(
                     "후보 유형", ["Stage 2 전체", *[stage for stage in STAGE_ORDER if stage.startswith("Stage 2")]],
-                    key=f"{prefix}_stage", label_visibility="collapsed",
+                    key=stage_key, label_visibility="collapsed",
                 )
             with area_slot:
                 candidate_area = st.selectbox(
@@ -3361,8 +3367,9 @@ def render_briefing():
                     from us_research_dashboard import comparison_rows
                     report, _, research_status = load_us_research()
                     research = comparison_rows(report)
-                    counts = research.stage_label.value_counts()
-                    st.caption(f"연구 분석 {len(research):,}개 · Stage 2 {sum(counts.get(stage, 0) for stage in STAGE_ORDER if stage.startswith('Stage 2')):,}개 · Stage 2A {counts.get(STAGE_2A, 0):,}개")
+                    first = first_advancing_stage_mask(research.stage_label)
+                    ongoing = advancing_stage_mask(research.stage_label) & ~first
+                    st.caption(f"연구 분석 {len(research):,}개 · Stage 2 {ongoing.sum():,}개 · Stage 2A {first.sum():,}개")
                     st.caption(research_status)
                 except (OSError, ValueError, requests.RequestException) as exc:
                     st.caption(f'연구 현황 확인 불가 · {type(exc).__name__}')

@@ -4,7 +4,7 @@ from html import escape
 import streamlit as st
 
 from analysis_controls import new_stage2_rows
-from stage_engine import STAGE_2A, advancing_stage_mask
+from stage_engine import advancing_stage_mask, first_advancing_stage_mask
 
 
 def analysis_heading(title, *, research=False, show_scope=True, data_source=None):
@@ -18,8 +18,10 @@ def analysis_heading(title, *, research=False, show_scope=True, data_source=None
 
 
 def analysis_summary(rows, *, research=False, data_source=None):
-    values = [('분석 자산', len(rows)), ('Stage 2', int(advancing_stage_mask(rows.stage_label).sum())),
-              ('Stage 2A', int(rows.stage_label.isin((STAGE_2A, 'Stage 2A 관찰 후보')).sum()))]
+    first = first_advancing_stage_mask(rows.stage_label)
+    ongoing = advancing_stage_mask(rows.stage_label) & ~first
+    values = [('분석 자산', len(rows)), ('Stage 2', int(ongoing.sum())),
+              ('Stage 2A', int(first.sum()))]
     if not research and 'stage2_new_entry' in rows:
         values.append(('신규 Stage 2', len(new_stage2_rows(rows))))
     stats = ''.join(f'<span>{label}<b>{value:,}</b></span>' for label, value in values)

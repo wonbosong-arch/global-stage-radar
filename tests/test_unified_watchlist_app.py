@@ -48,7 +48,7 @@ def test_missing_prices_and_legacy_bookmarks_survive_reruns(monkeypatch):
     app.run()
     assert any("현재 가격 데이터가 없습니다" in item.value for item in app.info)
     app.radio(key="analysis_navigation_choice").set_value("stage2").run()
-    app.selectbox(key="candidate_quick_stage").set_value("Stage 2A만").run()
+    app.selectbox(key="candidate_quick_stage").set_value("Stage 2A").run()
     app.radio(key="analysis_navigation_choice").set_value("favorites").run()
     assert {r["symbol"] for r in app.session_state["analysis_favorite_assets"]} == {"ALFA", "MISSING"}
     assert not app.exception

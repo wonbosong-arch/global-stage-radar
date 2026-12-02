@@ -67,7 +67,10 @@ def build_stage(universe, prices, latest_dates, as_of):
                 weekly[symbol], benchmarks, latest_dates, as_of_date=as_of,
             )
             rows.append({**item.to_dict(), **metrics})
-    return pd.DataFrame(rows), weekly
+    screen = pd.DataFrame(rows)
+    if not screen.empty:
+        screen['stage_weeks'] = screen['stage_weeks'].astype('Int64')
+    return screen, weekly
 
 
 def operating_stage(universe, prices, as_of, *, snapshot_path=None):

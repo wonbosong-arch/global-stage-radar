@@ -30,6 +30,10 @@ def advancing_stage_mask(labels):
     return labels.isin(ADVANCING_STAGES | LEGACY_ADVANCING_STAGES)
 
 
+def first_advancing_stage_mask(labels):
+    return labels.isin((STAGE_2A, "Stage 2A 관찰 후보"))
+
+
 def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_bars: int = 35):
     """Resample daily OHLCV to completed weekly bars.
 

@@ -191,7 +191,7 @@ def test_specialist_sector_charts_and_related_stock_route(monkeypatch):
             calls.append(symbol)
             if symbol in failures:
                 raise KISError('synthetic failure')
-            close = 100 + pd.Series(range(len(history))) * (tickers.index(symbol) + 1) / 100
+            close = 100 + pd.Series(range(len(history))) * (tickers.index(symbol) + 1) / 20
             return history.assign(symbol=symbol, open=close, high=close + 1, low=close - 1, close=close)
 
     def record_chart(fig, *a, **kwargs):
@@ -218,7 +218,7 @@ def test_specialist_sector_charts_and_related_stock_route(monkeypatch):
         assert all(pd.notna(value) for value in xlf_metrics.values())
         for ticker in tickers:
             row = sector_rows[ticker]
-            assert row['stage_label'] == 'Stage 2 후보'
+            assert row['stage_label'] == 'Stage 2'
             assert row['name'] == RESEARCH_ETFS[ticker]
             assert row['market_benchmark'] == 'SPY'
             assert row['rs_market_26w_pct'] > 0
@@ -235,7 +235,7 @@ def test_specialist_sector_charts_and_related_stock_route(monkeypatch):
             assert any('KIS 최신 일봉' in c.value for c in app.caption)
         assert calls == tickers
 
-        app.selectbox(key='sectors_stage_filter').set_value('Stage 2 후보').run()
+        app.selectbox(key='sectors_stage_filter').set_value('Stage 2').run()
         assert set(tickers).issubset(sector_rows)
         app.text_input(key='sectors_search').set_value('소프트웨어').run()
         assert list(sector_rows) == ['IGV']
