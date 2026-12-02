@@ -2,9 +2,12 @@
 
 `nasdaq_single_source.py` extends the existing PR218 parser, rather than adding a
 collector or another vendor adapter. Nasdaq's native Sector and Industry are the
-only classification observations in this path. KIS remains the listing identity
-and price source; existing market-value provenance and the $1B screen are reused.
-This command is an offline research report, not an approval/activation payload.
+only classification observations in this path. Use the CSV for sector and industry
+classification only. Its identity fields can validate joins. Candidate discovery,
+listed-instrument identity, prices and threshold decisions use their existing
+approved sources. The [US market-cap policy](../README.md#us-market-cap-sources)
+governs existing market-value observations. This offline output is for research
+review only and confers no activation approval.
 
 ## Input and privacy
 

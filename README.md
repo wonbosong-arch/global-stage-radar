@@ -1,12 +1,11 @@
 # Global Stage Radar
 
-Current cross-market policy: trust KIS API prices and KIS adjusted prices; independent
-exchange reconciliation and adjustment-formula reconstruction are not Stage gates.
-Keep basic quality, identity and provider-support checks. See
-[전체 시장 제공자 신뢰 정책](docs/provider-trust-policy.md) and
-[중국 ETF 개인 Stage 분석](docs/china-private-analysis.md).
-
-A weekly Stage Analysis screening MVP built with Streamlit. It supports CSV input, clearly labeled synthetic demo data, and a KIS REST API mode for Korean-listed instruments plus US-listed stocks/ETFs. The default monitoring universe uses US-listed ETFs as proxies for global markets, sectors, and commodities where a direct KIS series is not available. The integration is an early pilot; verify symbol support, basic data quality, request limits and usage terms.
+Global Stage Radar is a private, personal, non-commercial dashboard for weekly
+Stage Analysis research across markets, sectors and individual securities.
+The public repository is the source of code and policy. The private Streamlit
+dashboard opens saved data. Radar Sites serves protected snapshots with the
+same Stage functions. See [Sites operation and recovery](sites/README.md) and
+[development and integration rules](AGENTS.md).
 
 ## Run locally
 
@@ -17,7 +16,10 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Modes
+## Streamlit data modes
+
+Local runs offer the three modes below. The private dashboard selects saved
+market data without a mode selector.
 
 - **가상 데모**: synthetic prices only; never use as real market information.
 - **CSV 업로드**: upload daily OHLCV data and a matching symbol universe file.
@@ -25,7 +27,7 @@ streamlit run app.py
 
 CSV templates are in `data/`. Price history should include each stock and the benchmarks it references. Minimum history is 35 completed weekly bars; longer history is recommended. The universe template also shows optional global metadata columns such as country, currency, timezone, provider, and metadata provenance.
 
-## Screening logic (initial, not validated as a trading strategy)
+## Screening logic
 
 - Exchange-listed assets use Friday-ending weekly bars; BTC/ETH use Sunday-ending weekly bars because crypto trades 24/7. The current incomplete week is excluded.
 - 30-week simple moving average (SMA) and its four-week percentage slope.
@@ -34,28 +36,55 @@ CSV templates are in `data/`. Price history should include each stock and the be
 - **ETFs, commodity ETFs, commodity spot/futures series, and crypto assets** do not need a sector-relative series. BTC is trend-screened against its own 30-week trend; ETH relative performance is measured against BTC. Commodity ETFs and commodity price series are distinct instrument types.
 - Stage 2A watch is an internal screening label, not an official Weinstein stage label.
 
-Market capitalization is a stock-only filter; ETFs and other market/sector proxy instruments are exempt. A stock is excluded by the $1B threshold only when its market cap is verified to be below $1B USD. Missing or unverified market cap is a pending-review state, not an automatic pass or exclusion. Candidate discovery does not activate stocks automatically: identity, provider support, market cap, benchmark/sector mapping, and activation require review. For KRX candidates, USD conversion remains unresolved unless a current USD_KRW_RATE is configured.
+## Data operating policy
 
-### Market-cap source policy
+- Use KIS first for supported instruments and preserve the basic identity, price
+  quality and freshness gates in the [price provider trust policy](docs/provider-trust-policy.md).
+  Use existing validated alternatives for unsupported assets. BTC and ETH use the
+  separate Coinbase Exchange daily snapshot. Listed ETF proxies represent markets,
+  sectors and commodities where direct series are unavailable.
+- For US stocks, the screening threshold is USD 1 billion. Market-cap filters
+  apply to stocks. ETFs and other market or sector proxies are exempt. Verified
+  market cap below the threshold excludes a stock. Missing, unverified, stale or
+  conflicting data and unclear ADR or share-class bases remain pending. The KRX
+  candidate workflow needs a current `USD_KRW_RATE` for USD conversion.
+- Preserve candidate review and activation gates for listing identity, instrument
+  type, source support and market/sector mapping. Reuse validated mappings and
+  existing KIS sector ETFs. Hold ambiguous or conflicting mappings for review.
+  Research ETF proposals may only replace an operational benchmark with approval.
+  See [US mapping review](docs/us-sector-mapping-batch-20261105.md) and the
+  [Nasdaq classification policy](docs/nasdaq-single-source-offline.md). See also
+  the [private China analysis](docs/china-private-analysis.md).
+- Preserve previously saved data and original observation dates. Flag retained
+  history as stale when the expected completed session is missing and withhold
+  new Stage-2 signals. See [Sites publication and recovery](sites/README.md#data-flow).
+- Keep API limits and credentials protected. Keep restricted or rights-uncertain
+  raw files, proprietary stock-level datasets, licensed index histories and
+  redistributable derived files out of public Git, CI artifacts and external
+  displays pending applicable permission. See the [provider rights checklist](DATA_PROVIDER_VALIDATION.md)
+  and [KIS credential setup](KIS_SETUP.md).
 
-Yahoo Finance is useful as a **manual secondary cross-check**, but it is not the default automated market-cap feed for this public dashboard. Yahoo's own Finance help says displayed data is for informational purposes and must not be redistributed; the community `yfinance` package is unofficial and its documentation says the Yahoo Finance API is intended for personal use. Do not scrape Yahoo market caps into the public repository or republish those values in the app unless the applicable Yahoo terms or a separate data licence explicitly permits that use.
+### US market-cap sources
 
-Use this order for the $1B stock filter:
-1. **Primary / broker source:** KIS market-cap data where supported, subject to confirming public-display rights and the field's meaning.
-2. **Exchange or issuer source:** preferred for country-specific gaps and resolving instrument/share-class questions.
-3. **Licensed secondary provider:** use when its licence permits storage and public display.
-4. **Yahoo Finance:** manual plausibility check only, recorded as an unverified observation if used during review; never enough by itself to verify market cap, auto-exclude a stock, or activate a candidate.
+Use KIS market cap where supported and verify its currency, date and security
+basis for a threshold decision. Use exchange, issuer or appropriately licensed
+data for independent confirmation. The existing automated Yahoo Finance batch
+fills US KIS coverage gaps with secondary estimates for candidate review. It
+runs after Monday's KIS discovery through the schedule below. Yahoo-only
+estimates may inform review priority and provisional research screens. Verified
+cap, threshold-based exclusion and operating activation require independent
+evidence and the existing review gates. A query or quote
+timestamp does not establish a market-cap as-of date.
 
-The threshold remains conservative: exclude a stock only when its USD market cap is verified below $1B. If sources disagree, the observation is stale, an ADR/share-class basis is unclear, or the cap is missing, keep the candidate pending. ETFs and market/sector proxies remain exempt from the stock-only threshold.
-
-
-## KIS API pilot
-
-See [KIS_SETUP.md](KIS_SETUP.md) for credential setup and pilot limitations. The app does not store credentials in the repository. The current integration fetches daily prices from KIS for supported US/KRX listings; BTC and ETH use a separate Coinbase Exchange public-candles adapter and a separate scheduled snapshot, never the KIS stock endpoint. See the canonical collection schedule below for current timing. International market and commodity coverage is represented by listed ETF proxies, not direct local-index or spot/futures series. Confirm Coinbase API terms and hosting/display rights before public live use. It does not automatically validate market capitalization, sector classifications, benchmark assignments, each ETF's availability at your broker, or public display rights. Start with a small symbol list to avoid request-limit issues. KRX support has unit tests but still needs live API verification.
+The current workflow writes secondary observations and review files to GitHub.
+Permission for the current public outputs requires separate confirmation.
+Public storage, redistribution and display must meet the applicable terms in the
+[provider rights checklist](DATA_PROVIDER_VALIDATION.md). The documented
+automation grants no additional rights or permission to expand those outputs.
 
 ## 정기 데이터 수집 일정
 
-이 절은 정기 수집의 단일 기준 문서다. 통합 브랜치의 [Cloudflare Worker](automation/stage-radar-scheduler.mjs), [예약 검증](automation/check_scheduled_daily_prices.py), [워크플로](.github/workflows/)와 함께 관리한다. 시각은 한국시간(KST); Cron은 UTC다.
+이 절이 정기 수집 정책의 기준이다. 통합 브랜치의 [Cloudflare Worker](automation/stage-radar-scheduler.mjs), [예약 검증](automation/check_scheduled_daily_prices.py), [워크플로](.github/workflows/)와 함께 관리한다. 시각은 한국시간(KST)으로, Cron은 UTC로 표시한다.
 
 | KST | 요일 | 수집 대상 | Cloudflare Cron (UTC) |
 | --- | --- | --- | --- |
@@ -78,15 +107,8 @@ Sites는 이 저장본을 사용하고 Streamlit 일본 업종 화면은 기존 
 두 화면 모두 TOPIX ETF(1306)와 완료 거래일을 기준으로 같은 Stage·수익률·상대강도 함수를 사용한다.
 - 일부 저장 후 실패한 경우 Actions에서 실패한 작업을 재실행하거나 같은 `scheduled_at`을 전달한다. 수집기는 이미 완료된 종목·세션을 제외한다. 중국·홍콩은 비공개 저장본에서 누락분을 확인한다. 전체 집합을 다시 도는 수동 실행과 정상 예약을 구분한다.
 - 배포 시 통합 SHA의 Worker와 위 네 Cron을 함께 반영한다. 기존 운영·연구 분리 Cron과 중국·홍콩 오전 보완 트리거의 제거를 확인한다. 실제 Worker 버전·Cron, 최초 예약별 Actions 실행, 최신 거래일 및 누락 건수를 검증한다.
-- 수집 정책 변경 시 이 절, Worker, 관련 워크플로·예약 검증 및 테스트를 동일 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.
+- 수집 정책 변경 전에 통합 브랜치의 이 절, Worker, 워크플로 트리거 및 예약 검증을 대조한다. 승인된 변경은 기준 문서, 관련 구현과 회귀 검증을 같은 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.
 - 정상 저장 후 일부 종목의 종가가 누락된 경우 Sites에 검증된 데이터만 게시한다. 수집 실패 기록과 같은 슬롯 재시도는 유지한다. 저장·데이터 검증 오류는 게시를 차단한다. [Sites 게시 및 복구](sites/README.md#data-flow)
-
-## Data rights and quality
-
-- KIS US/Korea adapters are implemented for small-watchlist private research, but no provider is approved for public live display yet.
-- An API key or free quota does not automatically permit public display or redistribution.
-- Read [DATA_PROVIDER_VALIDATION.md](DATA_PROVIDER_VALIDATION.md) before adding a source.
-- Never commit API keys or the KIS-mode password to the repository. The hosted KIS mode requires an `APP_PASSWORD` secret before it can use KIS credentials; see [KIS_SETUP.md](KIS_SETUP.md).
 
 ## Tests
 
@@ -94,8 +116,12 @@ Pure Stage calculations are in `stage_engine.py`; universe validation is in `uni
 
 See [GLOBAL_EXPANSION_PLAN.md](GLOBAL_EXPANSION_PLAN.md) for the phased route to global markets and all target asset classes. [data/sector_coverage_matrix.csv](data/sector_coverage_matrix.csv) records which markets currently have local sector ETFs in the roster and which only have global-sector fallback proxies. [data/country_sector_proxy_candidates.csv](data/country_sector_proxy_candidates.csv) tracks evidence-backed country-sector ETF candidates and provider blockers. Coverage depends on an approved data source, not only on the dashboard code.
 
-## Deploy
+## Hosting
 
-Streamlit Community Cloud can deploy this repository and `app.py`; the current branch is suitable for a demo only. Follow the [official deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy). Public live market data should remain disabled until provider rights, data quality, and deployment access controls are confirmed.
+For the private Streamlit dashboard, see the [hosting guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+and [credential setup](KIS_SETUP.md). For the protected Sites snapshot and its
+verification path, see [Sites operation and recovery](sites/README.md).
+Public live display requires the applicable provider and hosting permissions.
 
-This is a research screener, not investment advice. The rules are not backtested or proven profitable.
+Stage labels are research heuristics. The rules have not been backtested or
+proven profitable.

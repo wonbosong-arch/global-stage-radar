@@ -4,14 +4,33 @@ Status: **in progress**. No provider is approved for live public display.
 
 ## Why the license gate comes first
 
-The intended app is hosted online and may display derived screening tables, charts, and CSV exports. API access is not equivalent to permission to display or redistribute its data.
+[The operating dashboard](README.md) serves personal, non-commercial research
+through private access. GitHub and public CI artifacts are public distribution
+surfaces. API access alone grants no display or redistribution rights.
+
+Decide whether each action is personal consultation, private collection and
+processing, or third-party display and distribution. A commercial-use warning
+alone does not block public-source research, metadata investigation, index or
+sector mapping, local validation or synthetic tests. Check the terms for the
+specific source, use and technical access method. Keep unresolved restricted
+inputs and outputs within the boundaries in the [data operating policy](README.md#data-operating-policy).
+If a specific action is blocked, document it and continue permissible work.
+Revisit the terms when the audience, distribution, intended use or separately
+licensed data product changes.
+
+[JPX's terms](https://www.jpx.co.jp/english/term-of-use/) distinguish own-use
+consultation of TOPIX or other indices from dissemination, display or provision
+to third parties under JPXI licensing rules. Check any product-specific terms
+before accessing protected files or storing, displaying or redistributing data.
+Research code, synthetic fixtures, source links and original non-infringing
+summaries can be committed.
 
 - **Yahoo Finance**: Yahoo Help explicitly says not to redistribute information displayed or provided by Yahoo Finance. This blocks using it as the default source for a public-facing dashboard unless a separate right is confirmed. Source: [Yahoo Finance data providers and exchanges](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html).
 - **Twelve Data**: its individual plans are described as personal/internal/non-commercial; its support page says those plans do not permit redistribution or commercial display to third parties. Business plans may allow commercial display subject to exchange licenses, and redistribution requires a separate agreement. Sources: [usage policy](https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage), [pricing](https://twelvedata.com/pricing).
 - **Financial Modeling Prep (FMP)**: its current pricing page says displaying or redistributing sourced data requires a specific Data Display and Licensing Agreement. Source: [FMP pricing and licensing](https://site.financialmodelingprep.com/developer/docs/pricing?planType=commercial).
 - **Alpha Vantage**: its official support page states the free service covers most datasets at 25 requests/day, with unlimited requests for verified open-source or educational projects. That quota alone does not grant public display rights; terms must be checked for the specific use. Source: [Alpha Vantage support](https://www.alphavantage.co/support/).
 
-These sources make the practical result clear: none of the above is automatically approved for a public production dashboard on the basis of a free API key. A private personal-use prototype may have different permissions, but those must also be confirmed against the current terms and the intended use.
+These sources make the practical result clear: none of the above is automatically approved for a public production dashboard on the basis of a free API key. Confirm the applicable terms for private personal use as well.
 
 ## Gate 1 — rights and intended use
 - Confirm terms allow the exact purpose, audience, hosted dashboard, derived metrics, storage/cache, and CSV export.
@@ -43,6 +62,12 @@ These sources make the practical result clear: none of the above is automaticall
 
 ## Data validation protocol
 
+For new sources, use the evaluation protocol below where applicable. Existing
+KIS prices and adjusted prices, and accepted fallbacks, follow the
+[price provider trust policy](docs/provider-trust-policy.md). Independent price
+reconciliation and reconstruction of adjustment formulas are optional diagnostics
+for those accepted inputs.
+
 1. Start with 20 US stocks, two broad-market ETFs, two sector ETFs, and two commodity series.
 2. Compare at least 20 randomly selected dates per symbol with a trusted/authorized reference.
 3. Check adjusted vs unadjusted closes, splits/dividends, missing days, duplicate rows, timezone handling, and weekly aggregation around holidays.
@@ -52,4 +77,9 @@ These sources make the practical result clear: none of the above is automaticall
 
 ## Decision rule
 
-Until a source passes both the **data-quality gate** and the **rights gate**, keep the app in synthetic-demo or user-supplied-CSV mode. This is safer than quietly wiring a convenient but unauthorized feed into a public website.
+Before enabling a new source, verify quality and rights for the exact use.
+Keep unapproved sources in approved local research, synthetic or user-supplied
+CSV workflows as applicable. [Existing private operation](README.md#data-operating-policy)
+continues within its approved scope. The [US market-cap policy](README.md#us-market-cap-sources)
+describes the existing Yahoo supplement. Its implementation does not establish
+rights to publish or redistribute its outputs.
