@@ -37,7 +37,13 @@ function syntheticSnapshot() {
     row("GLD", "commodity_etf", { display_name: "금", sector: "귀금속", market_menu_group: "원자재" }),
   ];
   const sectors = [row("XLK", "sector_etf", { sector: "기술", ret26_pct: 11 }),
-    row("XLF", "sector_etf", { sector: "금융" })];
+    row("XLF", "sector_etf", { sector: "Financials" }),
+    row("SMH", "sector_etf", { sector: "Semiconductors" }),
+    row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
+    row("2640", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "게임·애니메이션" }),
+    row("2646", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "금속·소재" }),
+    row("512880", "research_sector_etf", { scope: "china-research", market: "중국 본토", sector: "증권" }),
+    row("03033", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 중국기업", exchange: "HKS", sector: "인터넷" })];
   const stocks = Array.from({ length: 105 }, (_, index) => row("ST" + String(index).padStart(3, "0"), "stock", {
     scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
@@ -204,11 +210,43 @@ try {
       await page.locator(".chart-title h2").filter({ hasText: /^미국$/ }).waitFor();
     }
     await navigate("업종");
+    if (fixture) {
+      const marketFilter = page.getByLabel("국가 / 시장", { exact: true });
+      const sectorFilter = page.getByRole("combobox", { name: "업종", exact: true });
+      const table = page.locator("tbody");
+      const chart = page.locator(".chart-title h2");
+      await marketFilter.selectOption("");
+      for (const label of ["미국 · 반도체", "미국 · 금융", "한국 · 반도체", "일본 · 게임·애니메이션",
+        "일본 · 금속·소재", "중국 본토 · 증권", "홍콩 · 인터넷"]) {
+        await table.getByRole("button", { name: label, exact: true }).waitFor();
+      }
+      await sectorFilter.selectOption("Semiconductors");
+      assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["미국 · 반도체", "한국 · 반도체"]);
+      assert.equal(new URL(page.url()).searchParams.get("sector"), "Semiconductors");
+      await marketFilter.selectOption("United States");
+      assert.equal(await sectorFilter.locator('option[value="Semiconductors"]').textContent(), "미국 · 반도체");
+      const search = page.getByRole("searchbox", { name: "이 목록에서 검색" });
+      for (const query of ["미국 · 반도체", "SMH"]) {
+        await search.fill(query);
+        await search.press("Enter");
+        assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["미국 · 반도체"]);
+      }
+      await page.getByRole("button", { name: "히트맵", exact: true }).click();
+      await page.locator(".heat-grid").getByRole("button", { name: /^미국 · 반도체/ }).click();
+      assert.equal(await chart.textContent(), "SMH");
+      assert.equal(await page.locator(".asset-heading > span").last().textContent(), "Semiconductors");
+      await page.getByRole("button", { name: "3×3", exact: true }).click();
+      assert.equal(await chart.textContent(), "SMH");
+      await page.getByRole("button", { name: "목록", exact: true }).click();
+    }
     await navigate("종목");
     assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
     assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
       ["☆", "티커", "26주 수익률", "Stage", "시가총액($B)", "1년 수익률"]);
     if (fixture) {
+      const sectorFilter = page.getByRole("combobox", { name: "업종", exact: true });
+      assert.equal(await sectorFilter.locator('option[value="기술"]').textContent(), "미국 · 기술");
+      await sectorFilter.selectOption("기술");
       await page.locator("tbody .asset-name").first().focus();
       await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
