@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from kis_provider import KISError
 from market_data import MarketDataError, normalize_ohlcv
 from us_listing_events import reviewed_listing_end
 
@@ -111,6 +112,8 @@ def classify_failure(exc: Exception) -> str:
         return "rate_limited"
     if http_codes & {"401", "403"} or any(code in text for code in ("unauthorized", "authentication", "access_token", "token request failed")):
         return "authentication_failed"
+    if isinstance(exc, KISError) and text.rstrip().endswith("(opsq1002)"):
+        return "temporary_server_error"
     if isinstance(exc, NotImplementedError) or (isinstance(exc, ValueError) and any(
         word in text for word in ("unsupported", "does not support", "supported kis", "require exchange", "reserved for")
     )):
