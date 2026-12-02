@@ -73,7 +73,8 @@ async function loadSnapshot() {
     source_commit: "a".repeat(40), as_of: "2026-01-23T00:00:00Z",
     coverage: { operating: 1, china_hk_research_histories: 1 },
     sources: { china_hong_kong: true },
-    rows: [{ id, symbol: "SPY", scope: "operating", price_available: true },
+    rows: [{ id, symbol: "SPY", scope: "operating", price_available: true,
+      stage_label: "Stage 2B-", stage_weeks: 42, stage2_candidate: false, stage2_new_entry: false },
       { id: chinaId, symbol: "510300", scope: "china-research", price_available: true, stage2_new_entry: true }],
   };
   const weekly = ["2026-01-09", "2026-01-16", "2026-01-23"].map((date, index) =>
@@ -162,6 +163,12 @@ assert.deepEqual(await rpc("tools/list", undefined, "/api/site-tools"), toolList
 const found = await rpc("tools/call", { name: "search_market_assets", arguments: { query: "SPY", scope: "operating", limit: 10 } });
 const market = JSON.parse(found.content[0].text).rows.find(row => row.symbol === "SPY");
 assert.ok(market?.price_available);
+assert.deepEqual(market, catalog.rows.find(row => row.id === market.id));
+const toolArgs = { name: "search_market_assets", arguments: {
+  query: "SPY", scope: "operating", stage: market.stage_label ?? undefined, limit: 10,
+} };
+assert.deepEqual(await rpc("tools/call", toolArgs, "/api/site-tools"), await rpc("tools/call", toolArgs));
+if (!bundle) assert.equal(market.stage_weeks, 42);
 const result = await rpc("tools/call", { name: "market_price_history", arguments: { id: market.id, limit: 3 } });
 const history = JSON.parse(result.content[0].text);
 assert.deepEqual(await rpc("tools/call", { name: "market_price_history", arguments: { id: market.id, limit: 3 } },

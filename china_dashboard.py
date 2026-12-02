@@ -4,7 +4,8 @@ import os
 import hashlib
 import json
 import pandas as pd
-from stage_engine import weekly_bars
+
+from stage_engine import stage2_candidate_mask, weekly_bars
 from unified_stock_explorer import stock_one_year_returns
 
 SNAPSHOT = Path(__file__).resolve().parent / 'research/china_dashboard_snapshot'
@@ -151,7 +152,7 @@ def render_china_dashboard(make_chart, split_columns, pager, *, stage_filter_slo
             only_stage2 = st.checkbox('중국 Stage2 후보만 표시', key='china_kis_stage2_only')
         st.session_state['china_kis_stage2_saved'] = only_stage2
         if only_stage2:
-            candidates = candidates[candidates.stage_label.eq('Stage 2 후보')].copy()
+            candidates = candidates[stage2_candidate_mask(candidates)].copy()
         if candidates.empty:
             st.info('현재 조건의 중국 Stage2 후보가 없습니다.')
             return

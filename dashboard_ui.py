@@ -1,6 +1,8 @@
 """Presentation helpers; the Stage engine remains the source of all metrics."""
 import math
 
+from stage_engine import ADVANCING_STAGES
+
 
 def _finite_return(value):
     try:
@@ -46,12 +48,16 @@ def heatmap_tile_label(row):
 
 
 def candidate_entry_text(row):
-    if row.get('stage_label') != 'Stage 2 후보':
+    if row.get('stage_label') not in ADVANCING_STAGES | {'Stage 2 후보'}:
         return '신규 진입 —'
     previous = str(row.get('previous_stage_label', ''))
     if not previous or previous in ('이전 주 데이터 부족', 'None', 'nan', '<NA>'):
         return '신규 여부 미확인'
-    return '🆕 신규 진입' if str(row.get('stage2_new_entry', False)).lower() == 'true' else '기존 후보'
+    if str(row.get('stage2_new_entry', False)).lower() == 'true':
+        return '🆕 신규 진입'
+    if str(row.get('stage2_rs_new_qualification', False)).lower() == 'true':
+        return 'RS 조건 신규 충족'
+    return '기존 후보'
 
 
 def compact_asset_label(row):

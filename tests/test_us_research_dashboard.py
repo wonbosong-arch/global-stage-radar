@@ -449,7 +449,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from chart_ui import chart_heading, chart_period_picker, format_price_chart
-from stage_engine import weekly_bars
+from stage_engine import stage2_candidate_mask, weekly_bars
 from market_data import completed_bar_cutoff_date, filter_incomplete_daily_bars
 from private_analysis_access import chart_config, protected_download, management_table
 make_price_chart=lambda *a, **k:None

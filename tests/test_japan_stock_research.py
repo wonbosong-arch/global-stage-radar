@@ -135,7 +135,7 @@ class JapanStockResearchTests(TestCase):
         assert set(charts) == {"9766", "7832"}
         assert rows.market_benchmark.eq("1306").all() and rows.sector_benchmark.eq("2640").all()
         assert rows.asset_type_norm.eq("stock").all() and rows.currency.eq("JPY").all()
-        assert rows.loc["9766", "stage_label"] == "Stage 2 후보"
+        assert rows.loc["9766", "stage_label"] == "Stage 2"
         assert rows.loc["9766", ["ret26_pct", "ret1y_pct", "market_rs_26w_pct", "sector_rs_26w_pct"]].gt(0).all()
         assert rows.loc["9766", "stage_ready"]
         assert rows.loc["7832", "stage_label"] == "1년 이력 부족 · 연구 보류"

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from china_kis_stage import load_kis_stage, prepare
 from china_stage import stage_readiness
-from stage_engine import classify_stage, weekly_bars
+from stage_engine import weekly_bars
 from tests.test_china_readiness_validation import history
 
 
@@ -18,23 +18,23 @@ class KISStageTests(unittest.TestCase):
         result = stage_readiness(frame, as_of_date='2025-12-27', price_basis='KIS_ADJUSTED')
         weekly = weekly_bars(frame, as_of_date='2025-12-27', calendar_name='XSHG')
         self.assertTrue(result['stage_ready'])
-        self.assertEqual(result['stage_label'], 'Stage 2 후보')
-        self.assertEqual(result['previous_stage_label'], 'Stage 2 후보')
+        self.assertEqual(result['stage_label'], 'Stage 2')
+        self.assertEqual(result['previous_stage_label'], 'Stage 2')
         self.assertFalse(result['stage2_new_entry'])
         self.assertAlmostEqual(result['ret26_pct'], weekly.iloc[-1].ret26_pct)
         self.assertAlmostEqual(result['ma30'], weekly.iloc[-1].ma30)
         self.assertFalse(result['operational_eligible'])
         self.assertFalse(result['adjusted_history_verified'])
 
-    def test_new_stage2_uses_previous_completed_week(self):
+    def test_first_observed_uptrend_does_not_imply_a_reversal(self):
         frame = history(45)
         frame[['open', 'high', 'low', 'close']] = [10., 11., 9., 10.]
         last_week = frame.date >= '2025-12-22'
-        frame.loc[last_week, ['open', 'high', 'low', 'close']] = [12., 13., 11., 12.]
+        frame.loc[last_week, ['open', 'high', 'low', 'close']] = [13., 14., 12., 13.]
         result = stage_readiness(frame, as_of_date='2025-12-27', price_basis='KIS_ADJUSTED')
-        self.assertEqual(result['stage_label'], 'Stage 2 후보')
-        self.assertEqual(result['previous_stage_label'], '중립 / 추가 확인')
-        self.assertTrue(result['stage2_new_entry'])
+        self.assertEqual(result['stage_label'], 'Stage 2')
+        self.assertEqual(result['previous_stage_label'], 'Stage 1/3')
+        self.assertFalse(result['stage2_new_entry'])
 
     def test_short_stale_and_anomalous_prices_are_guarded(self):
         for count in (29, 30, 33, 34):
@@ -76,12 +76,6 @@ class KISStageTests(unittest.TestCase):
             prepare(root, source_commit='synthetic', observed_symbols=[])
             rows, _, _ = load_kis_stage(root, as_of_date='2025-12-27')
             self.assertFalse(rows.stage_ready.any())
-
-    def test_shared_classifier_existing_types_unchanged(self):
-        self.assertEqual(classify_stage(12, 10, 1, 2, 3, 'stock'), 'Stage 2 후보')
-        self.assertEqual(classify_stage(12, 10, 1, -2, 3, 'sector_etf'), '중립 / 추가 확인')
-        self.assertEqual(classify_stage(12, 10, 1, np.nan, np.nan, 'market_etf'), 'Stage 2 후보')
-
 
 if __name__ == '__main__':
     unittest.main()

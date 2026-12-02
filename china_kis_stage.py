@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from stage_engine import stage2_candidate_mask
+
 from china_stage import stage_readiness, validated_daily
 from mainland_stock_connect import RESEARCH_ETFS
 
@@ -114,7 +116,7 @@ def main():
     # No prices or individual indicators in console/public logs.
     print(json.dumps(dict(candidates=len(candidates),
                           stage_ready=int(candidates.stage_ready.sum()),
-                          stage2=int(candidates.stage_label.eq('Stage 2 후보').sum()),
+                          stage2=int(stage2_candidate_mask(candidates).sum()),
                           operational_eligible=0)))
 
 

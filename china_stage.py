@@ -1,7 +1,7 @@
 """Quality guards and private KIS Stage analysis; never authorizes activation."""
 import numpy as np
 import pandas as pd
-from stage_engine import weekly_bars
+from stage_engine import PREVIOUS_UNKNOWN, UNKNOWN_STAGE, weekly_bars, weekly_stage_metrics
 
 REQUIRED_COMPLETED_WEEKS = 35  # 30 MA + 4 slope + one prior comparable bar
 
@@ -102,28 +102,16 @@ def stage_readiness(daily, *, as_of_date=None, price_basis=None, calendar_name="
     if not result['prior_comparison_ready']:
         missing.append('이전 단계 비교 근거 부족(35주 필요)')
     if price_basis == 'KIS_ADJUSTED' and not missing:
-        from stage_engine import classify_stage, is_stale_daily_data
-        # Absolute momentum screen: ret26 is NOT market-relative strength.
-        # Reuse the common trend thresholds without inventing a benchmark.
-        def classify(bar):
-            return classify_stage(bar.close, bar.ma30, bar.slope4_pct,
-                                  bar.ret26_pct, np.nan, 'sector_etf')
-        last, previous = weeks.iloc[-1], weeks.iloc[-2]
-        comparable = (last.date - previous.date == pd.Timedelta(days=7))
-        label = classify(last)
-        prior = classify(previous) if comparable else '이전 주 데이터 부족'
-        stale = is_stale_daily_data(frame.date.max(), as_of_date=as_of_date)
-        if stale:
-            label = '데이터 오래됨 · 판정 보류'
-        result.update(ma30=float(last.ma30), slope4_pct=float(last.slope4_pct),
-                      ret26_pct=float(last.ret26_pct), close=float(last.close),
-                      last_date=last.date, last_daily_date=frame.date.max(),
-                      previous_stage_label=prior, previous_stage_verified=comparable,
-                      stage_label=label, stage_ready=not stale,
-                      price_basis=price_basis, adjustment_basis='KIS 제공 조정주가 신뢰',
-                      classification_basis='MA30·4주 기울기·절대 26주 수익률 (시장 RS 아님)',
-                      stage2_new_entry=(not stale and comparable and label == 'Stage 2 후보'
-                                        and prior != 'Stage 2 후보'),
+        _, metrics = weekly_stage_metrics(
+            "asset", "sector_etf", "asset", "asset", weeks, {},
+            {"asset": frame.date.max()}, as_of_date=as_of_date,
+        )
+        stale = metrics["data_stale"]
+        ready = not stale and metrics["stage_label"] != UNKNOWN_STAGE
+        metrics["stage2_candidate"] &= metrics["ret26_pct"] > 0
+        result.update(**metrics, previous_stage_verified=metrics["previous_stage_label"] != PREVIOUS_UNKNOWN,
+                      stage_ready=ready, price_basis=price_basis, adjustment_basis='KIS 제공 조정주가 신뢰',
+                      classification_basis='가격·완료 주봉 MA30 및 MA10',
                       stage_reason='데이터 오래됨' if stale else '기본 품질·완료 주봉 검사 통과')
         return result
     missing.extend(['조정 기준 미검증', '이전 Stage 미검증'] if price_basis != 'KIS_ADJUSTED' else [])

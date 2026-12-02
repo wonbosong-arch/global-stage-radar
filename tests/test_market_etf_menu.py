@@ -79,7 +79,7 @@ def test_saved_market_menu_shares_chart_across_groups_and_modes(monkeypatch):
         chart, = app.get("plotly_chart")
         assert json.loads(chart.proto.spec)["layout"]["meta"]["asset_symbol"] == symbol
         assert any(
-            caption.value.startswith("Stage 2 후보 ·") and " · 기준일 " in caption.value
+            caption.value.startswith("Stage 2 ·") and " · 기준일 " in caption.value
             for caption in app.caption
         )
 

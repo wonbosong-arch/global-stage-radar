@@ -23,7 +23,10 @@ calculation still requires valid saved exchange rates for USD conversion.
 
 The existing Python collectors and their schedules remain independent of Sites
 publication. The Sites workflow reads the integration branch's saved inputs
-and uses the production Stage functions. It also accepts an incomplete scheduled
+and uses the production Stage functions. The snapshot carries the common price
+Stage label, established trend age, Stage 2 entry and RS qualification flags
+for both the dashboard and ChatGPT lookup. The candidate view uses the RS
+eligibility flag and supports each advancing sub-stage. It also accepts an incomplete scheduled
 close when the collection and saved-data verification steps succeeded and the only
 failed step reported missing closes. Other job failures block automatic
 publication. An unfinished price checkpoint, mismatched research CSV digest,
