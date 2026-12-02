@@ -21,7 +21,10 @@ from candidate_refresh_state import classify_failure
 from data_providers import KISUSProvider
 from japan_sector_research import (
     JAPAN_PRIVATE_INPUT, JAPAN_PRIVATE_RESEARCH_ETFS, append_japan_prices, japan_price_pages,
-    overlay_private_japan_prices, read_private_japan_prices,
+    japan_etf_history, overlay_private_japan_prices, read_private_japan_prices,
+)
+from japan_stock_research import (
+    BACKFILL_PAGES, JAPAN_STOCK_INPUT, JAPAN_STOCKS, approved_symbols, fetch_master_symbols, history_evidence,
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_provider import KISError, KISOverseasPrices
@@ -80,12 +83,94 @@ def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISO
     return pending
 
 
-def main_private():
-    now = datetime.now(ZoneInfo("Asia/Seoul"))
+def refresh_private_stocks(store, now, cutoff, target, symbols, *,
+                           client_factory=KISOverseasPrices, master_loader=fetch_master_symbols):
+    payload, previous = store.get(JAPAN_STOCK_INPUT, missing_ok=True)
+    saved = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
+    latest = saved.groupby("symbol").date.max().to_dict()
+    pending = [symbol for symbol in symbols if latest.get(symbol, "") < target]
+    if not pending:
+        return {}
+    # Saved histories already passed the master gate at admission.
+    master = master_loader() if any(symbol not in latest for symbol in pending) else set()
+    results = {}
+    updates = {}
+    client = None
+    for index, symbol in enumerate(pending):
+        old = saved.loc[saved.symbol.eq(symbol)]
+        if old.empty and symbol not in master:
+            results[symbol] = "master_unverified"
+            continue
+        if client is None:
+            client = client_factory()
+        try:
+            fresh = client.daily_bars(
+                symbol, exchange="TSE", end_date=target.replace("-", ""),
+                max_pages=japan_price_pages(latest[symbol], target) if symbol in latest else BACKFILL_PAGES,
+            )
+        except KISError as error:
+            category = classify_failure(error)
+            if category in {"authentication_failed", "validation_error"}:
+                raise
+            results[symbol] = category
+            if category == "rate_limited":
+                results.update(dict.fromkeys(pending[index + 1:], "not_attempted"))
+                break
+            continue
+        if fresh.empty:
+            results[symbol] = "empty_response"
+            continue
+        compared = old.merge(fresh.assign(date=pd.to_datetime(fresh.date).dt.strftime("%Y-%m-%d")),
+                             on="date", suffixes=("_saved", "_new"))
+        if not compared.close_saved.eq(compared.close_new).all():
+            results[symbol] = "retained_adjustment_conflict"
+            continue
+        combined = append_japan_prices(old, fresh, symbol, now.date(), target)
+        evidence = history_evidence(japan_etf_history(combined, symbol, now.date(), target), symbol, target)
+        if evidence["status"] != "history_ready":
+            results[symbol] = evidence["status"]
+        # Keep valid incremental progress. Initial admissions need full history.
+        if len(combined) > len(old) and (not old.empty or evidence["status"] == "history_ready"):
+            updates[symbol] = combined
+    if updates:
+        combined = pd.concat([saved.loc[~saved.symbol.isin(updates)], *updates.values()], ignore_index=True)
+        output = combined.loc[:, COLUMNS].to_csv(index=False).encode()
+        read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
+        store.put(JAPAN_STOCK_INPUT, output, previous=previous)
+    return results
+
+
+def private_target(now):
     cutoff = completed_bar_cutoff_date("TSE", now)
     scheduled = os.environ.get("SCHEDULED_SLOT", "")
     target = (datetime.fromisoformat(scheduled).date().isoformat()
               if scheduled else scheduled_session_date("TSE", now))
+    return cutoff, target
+
+
+def main_private_stocks():
+    try:
+        symbols = approved_symbols(os.environ.get("JAPAN_STOCK_RESEARCH_SYMBOLS", ""))
+        if not symbols:
+            return 0
+        now = datetime.now(ZoneInfo("Asia/Seoul"))
+        cutoff, target = private_target(now)
+        if not xcals.get_calendar("XTKS").is_session(target):
+            return 0
+        if target > cutoff:
+            raise ValueError("Japan private collection requires a completed session")
+        pending = refresh_private_stocks(SiteInputStore(os.environ, "japan"), now, cutoff, target, symbols)
+    except Exception as error:
+        print(f"::error::Japan private stock close failed ({type(error).__name__})")
+        return 1
+    if pending:
+        print("::warning::Japan stock review pending: " + json.dumps(pending, sort_keys=True))
+    return 0
+
+
+def main_private():
+    now = datetime.now(ZoneInfo("Asia/Seoul"))
+    cutoff, target = private_target(now)
     if not xcals.get_calendar("XTKS").is_session(target):
         return 0
     if target > cutoff:
@@ -218,4 +303,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main_private() if sys.argv[1:] == ["--private"] else main())
+    command = main_private if sys.argv[1:] == ["--private"] else main
+    if sys.argv[1:] == ["--private-stocks"]:
+        command = main_private_stocks
+    raise SystemExit(command())

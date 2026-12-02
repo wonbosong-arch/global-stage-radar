@@ -100,6 +100,18 @@ jobs:
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_japan_candidate_prices.py --private
 
+      - name: Store approved Japan stock histories privately
+        if: vars.JAPAN_STOCK_RESEARCH_SYMBOLS != ''
+        env:
+          SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
+          JAPAN_STOCK_RESEARCH_SYMBOLS: ${{ vars.JAPAN_STOCK_RESEARCH_SYMBOLS }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_japan_candidate_prices.py --private-stocks
+
       - name: Request coverage report after publishing snapshots
         if: steps.publish.outputs.changed == 'true'
         env:

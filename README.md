@@ -110,6 +110,12 @@ Sites는 이 저장본을 사용하고 Streamlit 일본 업종 화면은 기존 
 - 수집 정책 변경 전에 통합 브랜치의 이 절, Worker, 워크플로 트리거 및 예약 검증을 대조한다. 승인된 변경은 기준 문서, 관련 구현과 회귀 검증을 같은 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.
 - 정상 저장 후 일부 종목의 종가가 누락된 경우 Sites에 검증된 데이터만 게시한다. 수집 실패 기록과 같은 슬롯 재시도는 유지한다. 저장·데이터 검증 오류는 게시를 차단한다. [Sites 게시 및 복구](sites/README.md#data-flow)
 
+### 일본 게임·애니메이션 종목 연구
+
+첫 연구 목록은 2640의 구성 내역과 대조한 12개 종목으로 한정한다. 시장 상대강도는 TOPIX ETF 1306, 업종 상대강도는 2640을 기준으로 한다. KIS 조정 일봉과 도쿄 거래일을 검증하고, 완료 주봉 35개 이상과 1년 수익률 기준가가 있는 종목에 공통 주식 Stage 기준을 적용한다. 기존 저장 이력과 새 응답의 종가가 달라진 경우 자동 병합을 보류한다.
+
+읽기 전용 `Japan stock read-only KIS research probe`는 기존 KIS 공유 큐에서 종목 마스터와 가격 이력을 확인한다. 실행 로그에는 지원 여부와 이력 건수만 남긴다. 저장과 정기 수집은 별도 승인 후 기존 16:30 작업의 `JAPAN_STOCK_RESEARCH_SYMBOLS`에 승인된 코드만 지정한다. 값이 비어 있으면 종목 요청이 없다. Sites Worker 배포 후 별도 비공개 객체에 가격을 저장하며, 기존 일본 ETF 객체와 운영 유니버스는 독립적으로 유지된다.
+
 ## Tests
 
 Pure Stage calculations are in `stage_engine.py`; universe validation is in `universe.py`; normalized OHLCV checks are in `market_data.py`. Tests are under `tests/`. GitHub Actions runs unit tests and Python syntax checks on relevant pushes and pull requests.

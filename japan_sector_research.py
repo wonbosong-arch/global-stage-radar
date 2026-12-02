@@ -30,15 +30,15 @@ JAPAN_RESEARCH_SNAPSHOT = Path(__file__).resolve().parent / "data" / "japan_cand
 JAPAN_PRIVATE_INPUT = JAPAN_RESEARCH_SNAPSHOT.name
 
 
-def read_private_japan_prices(payload, as_of_date, cutoff):
-    """Read only the two approved instruments from the private object."""
+def read_private_japan_prices(payload, as_of_date, cutoff, *, symbols=JAPAN_PRIVATE_RESEARCH_ETFS):
+    """Validate the private object against its instrument allowlist."""
     if payload is None:
         return pd.DataFrame(columns=list(PRICE_COLUMNS))
     prices = pd.read_csv(BytesIO(payload), dtype={"symbol": str})
     if tuple(prices.columns) != PRICE_COLUMNS or prices.empty or prices.date.gt(cutoff).any():
         raise ValueError("Invalid private Japan price file")
     for symbol, series in prices.groupby("symbol", dropna=False):
-        if symbol not in JAPAN_PRIVATE_RESEARCH_ETFS or (
+        if symbol not in symbols or (
             japan_etf_history(series, symbol, as_of_date, cutoff) is None
         ):
             raise ValueError("Invalid private Japan price history")
