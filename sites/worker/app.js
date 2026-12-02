@@ -9,7 +9,7 @@ const stage2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
 const us = "United States";
 const mappedUs = "mapped-us";
 const marketNames = { [us]: "미국", "South Korea": "한국", Japan: "일본" };
-const marketCaption = market => marketNames[market] || market;
+const marketCaption = (market, view) => view === "markets" && market === hkLarge ? "홍콩" : marketNames[market] || market;
 const sectorMarkets = { Global: "글로벌", China: "중국", India: "인도", [hkLarge]: "홍콩", "홍콩 상장 중국기업": "홍콩" };
 const sectorNames = {
   Materials: "소재", "Communication Services": "커뮤니케이션 서비스", Energy: "에너지",
@@ -625,7 +625,7 @@ function listPage() {
   textSearch.addEventListener("search", () => update("query", textSearch.value));
   search.append(textSearch);
   const market = options(rows, "market").map(([key]) => [key,
-    active === "stocks" && key === us ? "미국 · 전체 가격 차트" : marketCaption(key)]);
+    active === "stocks" && key === us ? "미국 · 전체 가격 차트" : marketCaption(key, active)]);
   if (active === "stocks" && rows.some(row => row.market === us && row.stage2_research_comparable)) {
     market.push([mappedUs, "미국 · 매핑 완료"]);
   }

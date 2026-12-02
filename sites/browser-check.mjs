@@ -221,6 +221,9 @@ try {
       await page.getByRole("button", { name: "← 국가 목록" }).click();
       await page.locator(".chart-title h2").filter({ hasText: /^미국$/ }).waitFor();
 
+      const marketOptions = await page.getByLabel("국가 / 시장").locator("option").allTextContents();
+      assert(marketOptions.includes("중국 본토") && marketOptions.includes("홍콩"));
+      assert(!marketOptions.includes("홍콩 상장 대형주"));
       const names = await table.locator("tbody .asset-name").allTextContents();
       const expected = ["미국", "중국 본토", "홍콩", "금", "Bitcoin",
         ...Array.from({ length: 22 }, (_, index) => "상세 지역명을 보여 주는 긴 국가 이름 " + index)];
