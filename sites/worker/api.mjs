@@ -180,14 +180,14 @@ async function history(env, pointerId, assetId) {
 
 const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
 
-const japanSourcePath = "/api/ingest/japan-source/japan_candidate_prices.csv";
+const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.csv|japan_stock_prices\.csv)$/;
 
 async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
   const match = chinaSourcePath.exec(url.pathname);
-  const japan = url.pathname === japanSourcePath;
+  const japan = japanSourcePath.exec(url.pathname);
   if (!match && !japan) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
-  const file = japan ? "japan_candidate_prices.csv" : match[1];
+  const file = (japan || match)[1];
   const key = (japan ? "japan-source/" : "china-source/") + file;
   if (request.method === "GET") {
     const object = await env.BUCKET.get(key);
@@ -403,7 +403,7 @@ async function handler(request, env) {
   const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
   const owner = Boolean(ownerEmail && email === ownerEmail);
   const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
-  if (url.pathname === japanSourcePath || url.pathname.startsWith("/api/ingest/china-source/")) {
+  if (japanSourcePath.test(url.pathname) || url.pathname.startsWith("/api/ingest/china-source/")) {
     return ingestSource(request, env, url);
   }
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);

@@ -12,9 +12,17 @@ class SiteInputStore:
         origin, self.headers = writer_config(credentials)
         self.prefix = origin + "/api/ingest/" + source + "-source/"
 
-    def get(self, key, *, missing_ok=False):
+    def get(self, key, *, missing_ok=False, legacy_path_ok=False):
         with requests.get(self.prefix + key, headers=self.headers, stream=True,
                           timeout=(8, 40), allow_redirects=False) as response:
+            if response.status_code == 400 and legacy_path_ok:
+                # The previous Worker sends this exact response for an unrecognized
+                # writer path. Other client or gateway failures still block publishing.
+                try:
+                    if response.json() == {"error": "스냅샷 경로를 확인하세요."}:
+                        return None, None
+                except ValueError:
+                    pass
             if response.status_code == 404 and missing_ok:
                 # The Worker returns JSON for a missing key. A gateway error
                 # must not be treated as an empty collection store.

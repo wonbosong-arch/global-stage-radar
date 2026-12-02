@@ -3,7 +3,7 @@
 const main = document.getElementById("main");
 const nav = document.getElementById("navigation");
 const title = Object.fromEntries([...nav.querySelectorAll("button")].map(button => [button.dataset.view, button.textContent]));
-const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 ETF 연구", "china-research": "중국·홍콩 ETF 연구" };
+const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 KIS 연구", "china-research": "중국·홍콩 ETF 연구" };
 const hkLarge = "홍콩 상장 대형주";
 const stage2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
 const us = "United States";
@@ -502,8 +502,12 @@ function runtimeStatus() {
   const labels = { operating_assets: "운영 분석 자산", operating_stage_ready: "운영 Stage 판정 가능",
     us_operating_stocks: "미국 운영 주식", us_research_rows: "미국 연구 목록",
     us_research_histories: "미국 연구 차트", us_research_stage_comparable: "미국 연구 Stage 비교",
-    japan_research_histories: "일본 연구 차트", china_hk_research_histories: "중국·홍콩 연구 차트",
+    japan_research_histories: "일본 ETF 연구 차트", china_hk_research_histories: "중국·홍콩 연구 차트",
     china_hk_research_stage_ready: "중국·홍콩 연구 Stage 가능" };
+  if (Object.hasOwn(catalog.coverage, "japan_stock_research_rows")) Object.assign(labels, {
+    japan_stock_research_rows: "일본 종목 연구 목록", japan_stock_research_histories: "일본 종목 연구 차트",
+    japan_stock_research_stage_ready: "일본 종목 연구 Stage 가능",
+  });
   for (const [key, caption] of Object.entries(labels)) metrics.append(metric(caption, number(catalog.coverage[key])));
   node.append(metrics, el("p", "스냅샷 " + catalog.as_of + " · GitHub " + catalog.source_commit),
     el("p", catalog.sources.nasdaq ? "Nasdaq 승인 분류 파일 · " + catalog.sources.nasdaq : "Nasdaq 승인 분류 자료 연결 대기"),

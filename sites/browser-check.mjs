@@ -48,7 +48,7 @@ function syntheticSnapshot() {
     row("XLF", "sector_etf", { sector: "Financials" }),
     row("SMH", "sector_etf", { sector: "Semiconductors" }),
     row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
-    row("2640", "research_sector_etf", { market_menu_group: "국가", scope: "japan-research", market: "Japan", sector: "게임·애니메이션" }),
+    row("2640", "research_sector_etf", { market_menu_group: "국가", scope: "japan-research", market: "Japan", exchange: "TSE", sector: "게임·애니메이션" }),
     row("2646", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "금속·소재" }),
     row("512880", "sector_etf", { market: "China", exchange: "SHS", sector: "Financials - brokerage" }),
     row("512000", "research_sector_etf", { ...chinaMarket, sector: "Batteries",
@@ -61,19 +61,24 @@ function syntheticSnapshot() {
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
     previous_stage_label: index === 0 ? "중립 / 추가 확인" : stage,
   }));
+  const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
+    sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
+  stocks.push(row("9766", "stock", { ...japan, stage2_research_comparable: true }),
+    row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
-      us_research_histories: stocks.length, us_research_stage_comparable: stocks.length }, status: {}, weekly_stage: {},
+    us_research_histories: stocks.length - 2, us_research_stage_comparable: stocks.length - 2 }, status: {}, weekly_stage: {},
     rows: [...markets, ...sectors, ...stocks] };
   const bars = (count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
     return [date, 100 + index, 102 + index, 99 + index, 101 + index, 1000 + index, 90 + index];
   });
   const data = new Map();
-  for (const { id, symbol } of catalog.rows) {
+  for (const { id, symbol, price_available } of catalog.rows) {
+    if (!price_available) continue;
     const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
@@ -292,9 +297,26 @@ try {
       await page.getByRole("button", { name: "3×3", exact: true }).click();
       assert.equal(await chart.textContent(), "SMH");
       await page.getByRole("button", { name: "목록", exact: true }).click();
+      await search.fill("");
+      await search.press("Enter");
+      await marketFilter.selectOption("Japan");
+      await table.getByRole("button", { name: "일본 · 게임·애니메이션", exact: true }).click();
+      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      assert.equal(await marketFilter.inputValue(), "Japan");
+      assert.equal(new URL(page.url()).searchParams.get("benchmark"), "2640");
+      assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["4816", "9766"]);
+      await table.getByRole("button", { name: "9766", exact: true }).click();
+      await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
+      await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+      await table.getByRole("button", { name: "4816", exact: true }).click();
+      await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await chart.filter({ hasText: /^2640$/ }).waitFor();
     }
     await navigate("종목");
-    assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
+    const stockMarket = page.getByLabel("국가 / 시장");
+    if (fixture) await stockMarket.selectOption("United States");
+    assert.equal(await stockMarket.inputValue(), "United States");
     assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
       ["☆", "티커", "26주 수익률", "Stage", "시가총액($B)", "1년 수익률"]);
     if (fixture) {
@@ -315,6 +337,11 @@ try {
       assert.equal(await page.locator("tbody tr").count(), 1);
     }
     await navigate("Stage 2 후보");
+    if (fixture) {
+      await page.getByLabel("국가 / 시장").selectOption("Japan");
+      await page.getByLabel("분석 범위").selectOption("japan-research");
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
+    }
     await navigate("차트 비교");
     await page.locator("canvas").first().waitFor();
     await page.locator(".readout").first().getByText(/거래량/).waitFor();
