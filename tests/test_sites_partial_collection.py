@@ -10,6 +10,8 @@ import pandas as pd
 
 from automation.check_scheduled_daily_prices import candidate_retry_pending
 from automation.check_sites_collection import INCOMPLETE, SAVED_COLLECTIONS, only_incomplete_saved_closes
+from candidate_refresh_state import classify_failure
+from kis_provider import KISError
 from sites.snapshot import add_histories, mark_stale_closes, validate_collection_status
 
 
@@ -64,13 +66,19 @@ class SitesPartialCollectionTests(unittest.TestCase):
             data = Path(directory)
             prices = data / "candidate_daily_prices.csv"
             status_path = data / "candidate_daily_prices_status.json"
+            session_full = KISError("KIS price request failed for OSW: SESSION FULL (OPSQ1002)")
+            category = classify_failure(session_full)
+            self.assertEqual(category, "temporary_server_error")
             prices.write_bytes(b"saved prices")
             status = {
                 "collection_phase": "finished",
                 "snapshot_sha256": sha256(b"saved prices").hexdigest(),
                 "scheduled_slot": slot.isoformat(),
                 "scheduled_completed_symbols": ["SPY"],
-                "errors": [{"symbol": "MSGS", "category": "no_data", "error": "empty_response"}],
+                "errors": [
+                    {"symbol": "OSW", "category": category, "error": f"KISError: {session_full}"},
+                    {"symbol": "MSGS", "category": "no_data", "error": "empty_response"},
+                ],
             }
             status_path.write_text(json.dumps(status), encoding="utf-8")
             validate_collection_status(data, "candidate_daily_prices", status)
@@ -82,6 +90,7 @@ class SitesPartialCollectionTests(unittest.TestCase):
                 {**status, "collection_phase": "in_progress"},
                 {**status, "snapshot_sha256": None},
                 {**status, "errors": [{"category": "validation_error"}]},
+                {**status, "errors": [{"category": "authentication_failed"}]},
             ):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     validate_collection_status(data, "candidate_daily_prices", bad)
