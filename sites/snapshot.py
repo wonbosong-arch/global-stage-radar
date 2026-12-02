@@ -212,6 +212,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     operating["market_menu_group"] = operating.symbol.map(market_rows.set_index("symbol").market_menu_group)
     operating["display_name"] = [market_asset_name(row) or row["name"]
                                  for row in operating.to_dict("records")]
+    operating = mark_stale_closes(operating, now)
     overview, last_week = weekly_snapshot(operating, weekly)
     # The briefing helper prepares comparisons on the completed operating week.
     # Keep remaining operating assets available to the other menus.
@@ -264,7 +265,6 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
     china = mark_stale_closes(china, now)
 
-    operating = mark_stale_closes(operating, now)
     research = mark_stale_closes(research, now)
     japan = mark_stale_closes(japan, now)
     research_rows = wire_rows(research)

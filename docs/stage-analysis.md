@@ -57,3 +57,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Saved-data verification
+
+Both runs used commit `205f273402463c82335ed35697202c90f5516a94` for source
+data and a cutoff of 2026-12-02 19:00 KST. The local catalog included 106
+operating assets, 2,325 US research assets, 8 Japan research rows and 33
+China/Hong Kong placeholder rows. This local comparison used the tracked
+inputs. The hosted workflow also uses protected China, Hong Kong and Japan
+histories.
+
+| Legacy label | Rows | Weekly label | Rows |
+| --- | ---: | --- | ---: |
+| Stage 2 candidate | 735 | Stage 2A | 19 |
+| Stage 2A watch | 174 | Stage 2 | 528 |
+| Neutral | 489 | Stage 2- | 141 |
+| Downtrend watch | 735 | Stage 2B | 4 |
+| Held | 339 | Stage 2B- | 4 |
+| | | Stage 1/3 | 854 |
+| | | Stage 4A | 4 |
+| | | Stage 4 | 443 |
+| | | Stage 4- | 132 |
+| | | Stage 4B | 3 |
+| | | Stage 4B- | 1 |
+| | | Held | 339 |
+| Total | 2,472 | Total | 2,472 |
+
+Of the 174 legacy 2A watches, 90 became Stage 1/3, 56 became Stage 2,
+26 became Stage 2- and 2 met the reversal rule for Stage 2A. The new
+RS-qualified screens contain 607 local rows. Candidate count is a coverage
+measure. The chart review covered 30 histories, prioritizing legacy 2A
+watches and checking base breakouts, established uptrends, pullbacks, tops
+and resumptions, breakdowns, stale data and short history.

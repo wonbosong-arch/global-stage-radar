@@ -26,7 +26,7 @@ def number(value):
 def weekly_snapshot(screen, weekly_by_symbol):
     """Enrich copies only; require an immediately preceding, aligned weekly bar.
 
-    Stage history is owned by app.py. Never infer a prior Stage for research
+    Stage history is supplied by the shared engine. Never infer a prior Stage for research
     candidates that only have a current provisional classification.
     """
     rows = screen.copy()
