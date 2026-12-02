@@ -2159,7 +2159,8 @@ def render_asset_area(area_key, title, subset):
     research_snapshot = None
     research_symbols = set()
     research_status = ""
-    if stocks and mode == "KIS API · 미국·한국":
+    stock_route = st.session_state.get("stocks_route") or {}
+    if stocks and mode == KIS_MODE and not stock_route.get("listing_exchange"):
         try:
             research_snapshot, research_status = load_us_research(stock_menu=True)
             subset, research_symbols = research_snapshot.stock_rows(subset)
@@ -2260,8 +2261,8 @@ def render_asset_area(area_key, title, subset):
             benchmark = str(subset.iloc[0]["market_benchmark"]).lstrip("0")
             st.caption(f"개인 연구 Stage {stage_count}/{len(subset)} · {benchmark} 대비 26주 RS · {subset.iloc[0]['currency']}")
     subset = analysis_metrics(subset)
-    if area_key == 'stocks' and st.session_state.get('stocks_route'):
-        route = st.session_state['stocks_route']
+    if stocks and stock_route:
+        route = stock_route
         if route.get('listing_exchange'):
             subset = china_related_stocks(subset, route['listing_exchange'], route['benchmark'])
             st.caption(f"{route['market']} > {route['sector']} > 종목")

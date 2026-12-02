@@ -211,11 +211,12 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             len(daily) < MIN_VALID_DAILY_BARS or weekly_count < MIN_COMPLETED_WEEKLY_BARS)
         weekly = replay.weekly.get(symbol)
         last = weekly.iloc[-1] if weekly is not None and not weekly.empty else pd.Series(dtype=float)
-        rs = []
-        for kind in ("market", "sector"):
-            bw = replay.weekly.get(mapping[kind + "_benchmark"])
-            rs.append(relative_return_difference(weekly, bw, 26).iloc[-1]
-                      if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
+        rs = run["relative_strength"]
+        if not rs:
+            for kind in ("market", "sector"):
+                bw = replay.weekly.get(mapping[kind + "_benchmark"])
+                rs.append(relative_return_difference(weekly, bw, 26).iloc[-1]
+                          if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],
             "suggested_sector_benchmark": mapping["sector_benchmark"],

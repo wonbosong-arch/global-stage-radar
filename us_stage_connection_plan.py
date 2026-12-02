@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from audit_us_stage_readiness import build_audit, numeric
-from stage_engine import (weekly_bars, relative_return_difference, weekly_stage_metrics,
+from stage_engine import (weekly_bars, weekly_stage_metrics,
                           stage_data_freshness_status)
 from stock_mapping import proposed_stock_mapping
 from us_kis_evidence_readiness import assess_candidates
@@ -106,25 +106,27 @@ class OfflineStageReplay:
         if freshness != "fresh" or not bridge_fresh:
             reasons.append("freshness_missing")
         rs = []
+        stage = {}
         if not reasons:
             w = self.weekly[symbol]
-            rs = [relative_return_difference(w, self.weekly[s], 26).iloc[-1] for s in needed[1:]]
+            _, stage = weekly_stage_metrics(
+                symbol, "stock", *needed[1:], w, self.weekly,
+                self.latest, as_of_date=self.as_of,
+            )
+            rs = [stage["rs_market_26w_pct"], stage["rs_sector_26w_pct"]]
             if not np.isfinite(rs).all():
                 reasons.append("aligned_rs_missing")
             elif not np.isfinite(w.iloc[-1][["ma30", "slope4_pct"]].to_numpy(dtype=float)).all():
                 reasons.append("ma30_or_slope4_missing")
-        stage = {}
-        if not reasons:
-            _, stage = weekly_stage_metrics(
-                symbol, "stock", *needed[1:], self.weekly[symbol], self.weekly,
-                self.latest, as_of_date=self.as_of,
-            )
+            if reasons:
+                stage = {}
         return {"inputs_ready": not reasons, "reasons": reasons,
                 "completed_weeks": counts, "weeks30": counts[symbol] >= 30,
                 "latest_sessions": {s: str(self.latest[s].date()) if s in self.latest else None for s in needed},
                 "bridge_fresh_through": str((min(self.latest[s] for s in needed) + pd.Timedelta(days=7)).date()) if all(s in self.latest for s in needed) else None,
                 "engine_freshness": freshness, "bridge_fresh7": bridge_fresh,
                 "rs_finite": bool(rs and np.isfinite(rs).all()),
+                "relative_strength": rs,
                 "review_only_stage_label": stage.get("stage_label"),
                 "stage2_candidate": stage.get("stage2_candidate", False),
                 "previous_stage_label": stage.get("previous_stage_label"),

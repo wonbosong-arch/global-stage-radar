@@ -164,23 +164,32 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
     w = weekly.sort_values("date").copy()
     dates = pd.to_datetime(w.date)
     # Preserve the existing RS/return windows. Stage's inputs must be consecutive.
-    gaps = w.get("stage_gap", dates.diff().ne(pd.Timedelta(days=7)))
+    elapsed = dates.diff()
+    gaps = w.get("stage_gap", elapsed.notna() & elapsed.ne(pd.Timedelta(days=7)))
     segments = gaps.cumsum()
-    close = w.close.groupby(segments)
-    sma30 = close.transform(lambda prices: prices.rolling(30).mean())
-    sma10 = close.transform(lambda prices: prices.rolling(10).mean())
-    slope = (sma30 / sma30.groupby(segments).shift(4) - 1) * 100
-
     # Four-week SMA slope, flat band and prior-range breakout are adapted from
     # ARCStage (MIT). See docs/stage-analysis.md for attribution and differences.
-    resistance = w.high.groupby(segments).transform(lambda bars: bars.shift().rolling(15).max())
-    support = w.low.groupby(segments).transform(lambda bars: bars.shift().rolling(15).min())
+    if gaps.any():
+        close = w.close.groupby(segments)
+        sma30 = close.transform(lambda prices: prices.rolling(30).mean())
+        sma10 = close.transform(lambda prices: prices.rolling(10).mean())
+        slope = (sma30 / sma30.groupby(segments).shift(4) - 1) * 100
+        resistance = w.high.groupby(segments).transform(lambda bars: bars.shift().rolling(15).max())
+        support = w.low.groupby(segments).transform(lambda bars: bars.shift().rolling(15).min())
+        index_in_segment = segments.groupby(segments).cumcount()
+    else:
+        sma30 = w.close.rolling(30).mean()
+        sma10 = w.close.rolling(10).mean()
+        slope = (sma30 / sma30.shift(4) - 1) * 100
+        resistance = w.high.shift().rolling(15).max()
+        support = w.low.shift().rolling(15).min()
+        index_in_segment = range(len(w))
     uptrend = w.close.gt(sma30) & slope.gt(0.5)
     downtrend = w.close.lt(sma30) & slope.lt(-0.5)
     labels, ages = [], []
     direction, entered, previous_segment = 0, None, None
     for week, segment, count, price, fast, slow, gradient, up, down, ceiling, floor in zip(
-        dates, segments, segments.groupby(segments).cumcount(), w.close, sma10, sma30,
+        dates, segments, index_in_segment, w.close, sma10, sma30,
         slope, uptrend, downtrend, resistance, support,
     ):
         if segment != previous_segment:
@@ -240,7 +249,9 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     w = classify_stage_history(weekly)
     for key, bench in (("market", market_benchmark), ("sector", sector_benchmark)):
         if bench in weekly_by_symbol and bench != symbol:
-            benchmark = weekly_by_symbol[bench].sort_values("date")
+            benchmark = weekly_by_symbol[bench]
+            if not benchmark.date.is_monotonic_increasing:
+                benchmark = benchmark.sort_values("date")
             w[f"rs_{key}_26w_pct"] = relative_return_difference(w, benchmark, 26).to_numpy()
         else:
             w[f"rs_{key}_26w_pct"] = np.nan
