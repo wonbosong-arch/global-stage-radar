@@ -5,6 +5,20 @@ Sites manifest describes bindings and capabilities. The private Sites checkout
 adds its own project ID. Its deployment archive contains the manifest, Worker
 and D1 migration. It contains no market files, user identifiers or credentials.
 
+## Market navigation
+
+Radar Sites shares the same asset filter across the country and commodity list,
+heatmap, and 3×3 charts. The menu shows country and global index proxies,
+commodity assets, and cryptocurrencies. Sector and industry ETFs remain in
+the sector menu, and individual stocks remain in the stock menu.
+
+Mainland China uses CSI 300 ETF `510300` and Hong Kong uses Hang Seng Index ETF
+`02800` (shown as 2800). MCHI, 02828 and EWH remain in the catalog and can
+be found through asset search. Country-to-sector navigation uses the existing
+510300 and 02800 relative-strength series for their respective markets. Hong
+Kong index returns use the saved HKD series. The existing Mainland China return
+calculation still requires valid saved exchange rates for USD conversion.
+
 ## Data flow
 
 The existing Python collectors and their schedules remain independent of Sites

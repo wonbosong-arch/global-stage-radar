@@ -9,7 +9,7 @@ const stage2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
 const us = "United States";
 const mappedUs = "mapped-us";
 const marketNames = { [us]: "미국", "South Korea": "한국", Japan: "일본" };
-const marketCaption = market => marketNames[market] || market;
+const marketCaption = (market, view) => view === "markets" && market === hkLarge ? "홍콩" : marketNames[market] || market;
 const sectorMarkets = { Global: "글로벌", China: "중국", India: "인도", [hkLarge]: "홍콩", "홍콩 상장 중국기업": "홍콩" };
 const sectorNames = {
   Materials: "소재", "Communication Services": "커뮤니케이션 서비스", Energy: "에너지",
@@ -208,7 +208,26 @@ function metric(label, value) {
 }
 
 function notice(message) { return el("p", message, { class: "notice" }); }
-function assetName(row) { return row.display_name || row.name || row.symbol; }
+function isHongKongIndex(row) {
+  return row.scope === "china-research" && row.exchange === "HKS" && row.symbol === "02800"
+    && row.asset_type_norm === "benchmark";
+}
+
+function isMarketMenuAsset(row) {
+  if (isHongKongIndex(row)) return true;
+  if (row.asset_type_norm === "market_etf") {
+    return Boolean(row.market_menu_group) && !["MCHI", "02828", "EWH"].includes(row.symbol);
+  }
+  return ["commodity_etf", "commodity", "crypto_asset"].includes(row.asset_type_norm);
+}
+
+function displayTicker(row) {
+  return active === "markets" && isHongKongIndex(row) ? "2800" : row.symbol;
+}
+
+function assetName(row) {
+  return isHongKongIndex(row) ? "홍콩" : row.display_name || row.name || row.symbol;
+}
 function showScope(row) { return scopes[row.scope] || row.scope; }
 function category(row) {
   return row.asset_type_norm === "stock" ? "stocks" :
@@ -385,14 +404,16 @@ function tiles(rows, click, heat = false) {
       control.style.setProperty("--heat-strength", String(.12 + .24 * Math.min(Math.abs(row.ret26_pct || 0) / 50, 1)));
     }
     control.append(el("strong", pct(row.ret26_pct), { class: tone(row.ret26_pct) }),
-      el("small", row.symbol + " · " + (row.stage_label || "판정 보류")));
+      el("small", displayTicker(row) + " · " + (row.stage_label || "판정 보류")));
     node.append(control);
   }
   return node;
 }
 
 function goTo(row) {
-  openView(category(row), { chosen: row.id, market: category(row) === "stocks" ? row.market : "",
+  const view = category(row);
+  openView(view === "markets" && !isMarketMenuAsset(row) ? "search" : view, {
+    chosen: row.id, market: view === "stocks" ? row.market : "",
     sector: "", query: "", stage: "", scope: "", route: null, page: 0, scroll: [0, 0] });
 }
 
@@ -510,8 +531,7 @@ function sourceRows() {
     && stage2.includes(row.stage_label));
   if (active === "favorites") return catalog.rows.filter(row => favorites.has(row.id));
   if (active === "search") return catalog.rows;
-  if (active === "markets") return catalog.rows.filter(row => row.asset_type_norm !== "benchmark" &&
-    (row.market_menu_group || row.asset_type_norm === "crypto_asset" || row.asset_type_norm === "commodity"));
+  if (active === "markets") return catalog.rows.filter(isMarketMenuAsset);
   return catalog.rows.filter(row => category(row) === active);
 }
 
@@ -529,9 +549,9 @@ function sectorOptions(rows) {
   return [...captions.keys()].sort().map(value => [value, [...captions.get(value)].sort().join(" / ")]);
 }
 
-function inMarket(row, market) {
+function inMarket(row, market, view = active) {
   if (market === mappedUs) return row.market === us && (row.scope === "operating" || row.stage2_research_comparable);
-  return row.market === market || (active === "sectors" && market === hkLarge &&
+  return row.market === market || (view === "sectors" && market === hkLarge &&
     row.scope === "china-research" && row.exchange === "HKS");
 }
 
@@ -554,7 +574,7 @@ function listPage() {
     && (!state.scope || row.scope === state.scope) && (!state.stage || row.stage_label === state.stage)
     && (!state.assetType || row.asset_type_norm === state.assetType)
     && (!state.fresh || row.stage2_new_entry && !row.data_stale) && (!state.favorite || favorites.has(row.id))
-    && (!query || [row.symbol, row.name, row.display_name, row.sector, row.sub_industry, row.industry, row.native_industry, sectorCaption(row)]
+    && (!query || [row.symbol, row.name, assetName(row), row.sector, row.sub_industry, row.industry, row.native_industry, sectorCaption(row)]
       .some(value => typeof value === "string" && value.toLocaleLowerCase().includes(query)))), state.order, state.ascending);
   const node = div("section analysis-page");
   node.append(heading(title[active] || "전체 자산 검색"));
@@ -605,7 +625,7 @@ function listPage() {
   textSearch.addEventListener("search", () => update("query", textSearch.value));
   search.append(textSearch);
   const market = options(rows, "market").map(([key]) => [key,
-    active === "stocks" && key === us ? "미국 · 전체 가격 차트" : marketCaption(key)]);
+    active === "stocks" && key === us ? "미국 · 전체 가격 차트" : marketCaption(key, active)]);
   if (active === "stocks" && rows.some(row => row.market === us && row.stage2_research_comparable)) {
     market.push([mappedUs, "미국 · 매핑 완료"]);
   }
@@ -732,7 +752,7 @@ function marketLists(rows, chosen, state) {
 }
 
 function marketGroup(row) {
-  return row.market_menu_group || (row.asset_type_norm === "crypto_asset" ? "가상자산" : "원자재");
+  return isHongKongIndex(row) ? "국가" : row.market_menu_group || (row.asset_type_norm === "crypto_asset" ? "가상자산" : "원자재");
 }
 
 function saveViewPreferences() {
@@ -788,7 +808,7 @@ function chartCard(row, state, compact = false, shared = null) {
   const head = div("chart-title");
   const marketAsset = category(row) === "markets";
   const label = marketAsset ? assetName(row) : row.symbol;
-  const detailFields = marketAsset ? [row.symbol, row.name] : [row.name, marketCaption(row.market), row.sector];
+  const detailFields = marketAsset ? [displayTicker(row), row.name] : [row.name, marketCaption(row.market), row.sector];
   const fields = [...new Set(detailFields.filter(value => value && value !== label))];
   const stage = row.stage_label || "판정 보류";
   const heading = div("asset-heading");
@@ -797,10 +817,11 @@ function chartCard(row, state, compact = false, shared = null) {
   for (const field of fields) heading.append(el("span", field));
   heading.append(el("strong", stage));
   head.append(favoriteButton(row), heading);
-  if (marketAsset && row.asset_type_norm === "market_etf") {
+  if (marketAsset && (row.asset_type_norm === "market_etf" || isHongKongIndex(row))) {
     head.append(button("업종 보기 →", () => {
-      const hasMarket = catalog.rows.some(item => category(item) === "sectors" && item.market === row.market);
-      openView("sectors", { market: hasMarket ? row.market : "", sector: "", stage: "", query: "",
+      const market = isHongKongIndex(row) ? hkLarge : row.market;
+      const hasMarket = catalog.rows.some(item => category(item) === "sectors" && inMarket(item, market, "sectors"));
+      openView("sectors", { market: hasMarket ? market : "", sector: "", stage: "", query: "",
         chosen: null, display: "list", page: 0, listPage: 0, scroll: [0, 0], countryRoute: true });
     }, { class: "drilldown" }));
   }
@@ -826,6 +847,9 @@ function chartCard(row, state, compact = false, shared = null) {
   const benchmark = active === "sectors" && views.sectors.market === hkLarge && row.exchange === "HKS"
     ? "02800" : row.market_benchmark;
   const details = ["기준일 " + date(row.last_daily_date)];
+  if (active === "markets" && isHongKongIndex(row) && (numeric(row.ret26_pct) || numeric(row.ret1y_pct))) {
+    details.push("수익률 HKD 기준");
+  }
   if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
   if (row.stage2_new_entry && !row.data_stale) details.push("신규 진입");
   if (row.benchmark_data_stale || row.benchmark_data_missing) details.push("비교 기준 데이터 확인 필요");

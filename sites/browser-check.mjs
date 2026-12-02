@@ -22,14 +22,22 @@ function syntheticSnapshot() {
     price_available: true, market: "United States", last_daily_date: "2026-01-23", last_date: "2026-01-23",
     stage_comparable: true, return1w: 2.5, ret1y_pct: 8, ret26_pct: 4 };
   const row = (symbol, asset_type_norm, fields = {}) => ({
-    ...common, id: (fields.scope || common.scope) + "/NAS:" + symbol, symbol, name: symbol, asset_type_norm, ...fields,
+    ...common, id: (fields.scope || common.scope) + "/" + (fields.exchange || "NAS") + ":" + symbol, symbol, name: symbol, asset_type_norm, ...fields,
   });
+  const chinaMarket = { scope: "china-research", market: "중국 본토", exchange: "SHS", currency: "CNY", market_menu_group: "국가" };
+  const hkMarket = { scope: "china-research", market: "홍콩 상장 대형주", exchange: "HKS", currency: "HKD", market_menu_group: "국가" };
   const markets = [
     row("ACWI", "market_etf", { display_name: "전세계", market_menu_group: "글로벌 시장" }),
     row("URTH", "market_etf", { display_name: "선진국", market_menu_group: "글로벌 시장" }),
     row("IEMG", "market_etf", { display_name: "신흥국", market_menu_group: "글로벌 시장" }),
     row("SPY", "market_etf", { display_name: "미국", market_menu_group: "국가", ret26_pct: 12 }),
-    row("QQQ", "benchmark"),
+    row("QQQ", "benchmark", { market_menu_group: "국가" }),
+    row("MCHI", "market_etf", { market: "China", display_name: "중국", market_menu_group: "국가" }),
+    row("EWH", "market_etf", { market: "Hong Kong", display_name: "홍콩 자체 시장", market_menu_group: "국가" }),
+    row("02828", "market_etf", { ...hkMarket, market: "홍콩 상장 중국기업" }),
+    row("510300", "market_etf", { ...chinaMarket, display_name: "중국 본토", ret26_pct: null, ret1y_pct: null }),
+    row("02800", "benchmark", hkMarket),
+    row("BTC", "crypto_asset", { market: "Crypto", display_name: "Bitcoin" }),
     ...Array.from({ length: 22 }, (_, index) => row("M" + index, "market_etf", {
       market: "테스트 시장 " + index, market_menu_group: "국가",
       display_name: "상세 지역명을 보여 주는 긴 국가 이름 " + index, ret26_pct: index === 0 ? 8 : -index,
@@ -40,11 +48,14 @@ function syntheticSnapshot() {
     row("XLF", "sector_etf", { sector: "Financials" }),
     row("SMH", "sector_etf", { sector: "Semiconductors" }),
     row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
-    row("2640", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "게임·애니메이션" }),
+    row("2640", "research_sector_etf", { market_menu_group: "국가", scope: "japan-research", market: "Japan", sector: "게임·애니메이션" }),
     row("2646", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "금속·소재" }),
     row("512880", "sector_etf", { market: "China", exchange: "SHS", sector: "Financials - brokerage" }),
-    row("03033", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 중국기업", exchange: "HKS", sector: "홍콩 상장 기술주" }),
-    row("03102", "research_sector_etf", { scope: "china-research", market: "홍콩 상장 대형주", exchange: "HKS", sector: "역외 중국 인터넷" })];
+    row("512000", "research_sector_etf", { ...chinaMarket, sector: "Batteries",
+      market_benchmark: "510300", market_rs_26w_pct: 3 }),
+    row("03033", "research_sector_etf", { ...hkMarket, market: "홍콩 상장 중국기업", sector: "홍콩 상장 기술주",
+      market_benchmark: "02828", market_rs_26w_pct: 1, hk_wide_rs_26w_pct: 7 }),
+    row("03102", "research_sector_etf", { ...hkMarket, sector: "역외 중국 인터넷", hk_wide_rs_26w_pct: 5 })];
   const stocks = Array.from({ length: 105 }, (_, index) => row("ST" + String(index).padStart(3, "0"), "stock", {
     scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
@@ -209,6 +220,48 @@ try {
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       await page.getByRole("button", { name: "← 국가 목록" }).click();
       await page.locator(".chart-title h2").filter({ hasText: /^미국$/ }).waitFor();
+
+      const marketOptions = await page.getByLabel("국가 / 시장").locator("option").allTextContents();
+      assert(marketOptions.includes("중국 본토") && marketOptions.includes("홍콩"));
+      assert(!marketOptions.includes("홍콩 상장 대형주"));
+      const names = await table.locator("tbody .asset-name").allTextContents();
+      const expected = ["미국", "중국 본토", "홍콩", "금", "Bitcoin",
+        ...Array.from({ length: 22 }, (_, index) => "상세 지역명을 보여 주는 긴 국가 이름 " + index)];
+      assert.deepEqual(names.sort(), expected.sort());
+      await page.getByRole("button", { name: "히트맵", exact: true }).click();
+      const heatNames = await page.locator(".heat-grid button").evaluateAll(buttons =>
+        buttons.map(button => button.firstChild.textContent));
+      assert.deepEqual(heatNames.sort(), expected);
+      await page.getByRole("button", { name: "3×3", exact: true }).click();
+      const gridNames = await page.locator(".grid-card h2").allTextContents();
+      while (await next.isEnabled()) {
+        await next.click();
+        gridNames.push(...await page.locator(".grid-card h2").allTextContents());
+      }
+      assert.deepEqual(gridNames.sort(), [...expected, "전세계", "선진국", "신흥국"].sort());
+
+      await page.getByRole("button", { name: "목록", exact: true }).click();
+      for (const [marketName, symbol, sectorSymbol, benchmark, strength] of [
+        ["중국 본토", "510300", "512000", "510300", "3.00%"],
+        ["홍콩", "02800", "03033", "02800", "7.00%"],
+      ]) {
+        await table.getByRole("button", { name: marketName, exact: true }).click();
+        await page.getByRole("img", { name: symbol + " 가격과 거래량" }).waitFor();
+        await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+        if (symbol === "02800") {
+          await page.locator(".asset-heading").getByText("2800", { exact: true }).waitFor();
+          await page.locator(".chart-footer").filter({ hasText: "수익률 HKD 기준" }).waitFor();
+        }
+        await page.getByRole("button", { name: "업종 보기 →" }).click();
+        const sectorLabel = symbol === "510300" ? "중국 본토 · 배터리" : "홍콩 · 기술주";
+        await page.locator("tbody").getByRole("button", { name: sectorLabel, exact: true }).click();
+        await page.getByRole("img", { name: sectorSymbol + " 가격과 거래량" }).waitFor();
+        await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+        assert.match(await page.locator(".asset-heading strong").textContent(), /Stage 2/);
+        const footer = await page.locator(".chart-footer").textContent();
+        assert(footer.includes("시장 대비 26주 (" + benchmark + ")") && footer.includes(strength), footer);
+        await page.getByRole("button", { name: "← 국가 목록" }).click();
+      }
     }
     await navigate("업종");
     if (fixture) {
