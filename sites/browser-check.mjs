@@ -17,9 +17,9 @@ const fixture = bundle ? null : syntheticSnapshot();
 const manifestBytes = bundle ? await readFile(resolve(bundle, "manifest.json")) : fixture.get("manifest.json");
 
 function syntheticSnapshot() {
-  const stage = "Stage 2 후보";
+  const stage = "Stage 2";
   const common = { scope: "operating", stage_label: stage, previous_stage_label: stage,
-    price_available: true, market: "United States", last_daily_date: "2026-01-23", last_date: "2026-01-23",
+    price_available: true, stage2_candidate: true, market: "United States", last_daily_date: "2026-01-23", last_date: "2026-01-23",
     stage_comparable: true, return1w: 2.5, ret1y_pct: 8, ret26_pct: 4 };
   const row = (symbol, asset_type_norm, fields = {}) => ({
     ...common, id: (fields.scope || common.scope) + "/" + (fields.exchange || "NAS") + ":" + symbol, symbol, name: symbol, asset_type_norm, ...fields,
@@ -59,11 +59,13 @@ function syntheticSnapshot() {
   const stocks = Array.from({ length: 105 }, (_, index) => row("ST" + String(index).padStart(3, "0"), "stock", {
     scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
-    previous_stage_label: index === 0 ? "중립 / 추가 확인" : stage,
+    previous_stage_label: index === 0 ? "Stage 1/3" : stage,
+    stage_label: index === 0 ? "Stage 2A" : index === 1 ? "Stage 2B-" : stage,
+    stage2_candidate: index !== 1,
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
-  stocks.push(row("9766", "stock", { ...japan, stage2_research_comparable: true }),
+  stocks.push(row("9766", "stock", { ...japan, stage2_research_comparable: true, stage_label: "Stage 2B" }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
@@ -340,6 +342,10 @@ try {
     if (fixture) {
       await page.getByLabel("국가 / 시장").selectOption("Japan");
       await page.getByLabel("분석 범위").selectOption("japan-research");
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
+      await page.getByLabel("후보 유형").selectOption("Stage 2A");
+      assert.equal(await page.locator("tbody .asset-name").count(), 0);
+      await page.getByLabel("후보 유형").selectOption("Stage 2B");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
     }
     await navigate("차트 비교");

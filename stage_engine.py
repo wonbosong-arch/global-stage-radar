@@ -3,13 +3,42 @@ import numpy as np
 import pandas as pd
 
 
+STAGE_2A = "Stage 2A"
+STAGE_2 = "Stage 2"
+NEUTRAL_STAGE = "Stage 1/3"
+ADVANCING_ORDER = (STAGE_2A, STAGE_2, "Stage 2-", "Stage 2B", "Stage 2B-")
+DECLINING_ORDER = ("Stage 4A", "Stage 4", "Stage 4-", "Stage 4B", "Stage 4B-")
+STAGE_ORDER = (NEUTRAL_STAGE, *ADVANCING_ORDER, *DECLINING_ORDER)
+ADVANCING_STAGES = frozenset(ADVANCING_ORDER)
+DECLINING_STAGES = frozenset(DECLINING_ORDER)
+UNKNOWN_STAGE = "판정 보류 · 주봉 이력 부족"
+PREVIOUS_UNKNOWN = "이전 주 데이터 부족"
+LEGACY_ADVANCING_STAGES = frozenset(("Stage 2 후보", "Stage 2A 관찰 후보"))
+
+
+def stage2_candidate_mask(rows):
+    """Select RS-qualified advancing assets, including rows from old snapshots."""
+    legacy = rows.stage_label.isin(LEGACY_ADVANCING_STAGES)
+    if "stage2_candidate" not in rows:
+        return legacy
+    return (rows.stage2_candidate.eq(True) & rows.stage_label.isin(ADVANCING_STAGES)) | (
+        rows.stage2_candidate.isna() & legacy
+    )
+
+
+def advancing_stage_mask(labels):
+    return labels.isin(ADVANCING_STAGES | LEGACY_ADVANCING_STAGES)
+
+
 def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_bars: int = 35):
     """Resample daily OHLCV to completed weekly bars.
 
     Exchange-listed assets use Friday-ending bars; 24/7 crypto uses Sunday-ending
     bars. The current incomplete week is excluded in either calendar.
     """
-    frame = daily.copy().sort_values("date").set_index("date")
+    as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else pd.Timestamp.today().normalize()
+    dates = pd.to_datetime(daily["date"], errors="coerce")
+    frame = daily.assign(date=dates).loc[dates.dt.normalize().le(as_of)].sort_values("date").set_index("date")
     is_crypto = str(calendar_name or "").strip().upper() == "CRYPTO"
     week_end_days = 6 if is_crypto else 4
     weekly = frame.resample("W-SUN" if is_crypto else "W-FRI").agg({
@@ -23,8 +52,7 @@ def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_ba
     # W-FRI assigns the current week's partial data a Friday label. Drop
     # that bar for the entire current week, including Friday, to avoid signals
     # changing during the session. Keep the last bar for historical datasets.
-    as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else pd.Timestamp.today().normalize()
-    source_dates = pd.to_datetime(daily["date"], errors="coerce").dropna()
+    source_dates = frame.index
     if not source_dates.empty:
         latest_source_date = source_dates.max().normalize()
         current_week_start = as_of - pd.Timedelta(days=as_of.weekday())
@@ -111,40 +139,67 @@ def is_stale_daily_data(last_date, as_of_date=None, max_age_days: int = 10) -> b
     return (as_of - last).days > max_age_days
 
 
-def classify_stage(close, ma30, slope4_pct, market_rs, sector_rs, asset_type: str) -> str:
-    """Internal heuristic labels, not official Weinstein labels or validated trade signals."""
-    above = pd.notna(ma30) and pd.notna(close) and close > ma30
-    rising = pd.notna(slope4_pct) and slope4_pct > 0
-    market_outperformance = pd.notna(market_rs) and market_rs > 0
-    sector_outperformance = pd.notna(sector_rs) and sector_rs > 0
-    normalized_type = str(asset_type).lower()
-    is_stock = normalized_type == "stock"
-    is_market_proxy = normalized_type == "market_etf"
-    is_crypto_self_benchmark = normalized_type == "crypto_asset" and pd.isna(market_rs)
+def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
+    """Classify completed weeks in date order, restarting after missing weeks."""
+    w = weekly.sort_values("date").copy()
+    dates = pd.to_datetime(w.date)
+    # Preserve the existing RS/return windows. Stage's inputs must be consecutive.
+    segments = dates.diff().ne(pd.Timedelta(days=7)).cumsum()
+    close = w.close.groupby(segments)
+    sma30 = close.transform(lambda prices: prices.rolling(30).mean())
+    sma10 = close.transform(lambda prices: prices.rolling(10).mean())
+    slope = (sma30 / sma30.groupby(segments).shift(4) - 1) * 100
 
-    # A broad-market proxy cannot outperform itself; classify its own trend
-    # without requiring a relative-strength value against itself. BTC uses its
-    # own trend as the baseline; ETH is compared with BTC through market_rs.
-    market_condition = market_outperformance or is_market_proxy or is_crypto_self_benchmark
+    # Four-week SMA slope, flat band and prior-range breakout are adapted from
+    # ARCStage (MIT). See docs/stage-analysis.md for attribution and differences.
+    resistance = w.high.groupby(segments).transform(lambda bars: bars.shift().rolling(15).max())
+    support = w.low.groupby(segments).transform(lambda bars: bars.shift().rolling(15).min())
+    uptrend = w.close.gt(sma30) & slope.gt(0.5)
+    downtrend = w.close.lt(sma30) & slope.lt(-0.5)
+    labels, ages = [], []
+    direction, entered, previous_segment = 0, None, None
+    for week, segment, count, price, fast, slow, gradient, up, down, ceiling, floor in zip(
+        dates, segments, segments.groupby(segments).cumcount(), w.close, sma10, sma30,
+        slope, uptrend, downtrend, resistance, support,
+    ):
+        if segment != previous_segment:
+            direction, entered, previous_segment = 0, None, segment
+        if not np.isfinite((price, fast, slow, gradient)).all():
+            labels.append(UNKNOWN_STAGE)
+            ages.append(None)
+            continue
 
-    if above and rising and market_condition and (sector_outperformance if is_stock else True):
-        return "Stage 2 후보"
-    if above and pd.notna(slope4_pct) and slope4_pct > -0.5 and market_condition:
-        return "Stage 2A 관찰 후보"
-    if not above and pd.notna(slope4_pct) and slope4_pct < -0.5:
-        return "하락 추세 관찰"
-    return "중립 / 추가 확인"
+        trend = 2 if up else 4 if down else 0
+        breakout = trend == 2 and price > ceiling
+        breakdown = trend == 4 and price < floor
+        first = bool(direction and trend != direction and (breakout or breakdown))
+        if first:
+            direction, entered = trend, week
+        elif trend and not direction:
+            direction = trend
 
-
-def stage_label_with_data_guards(label: str, freshness_status: str, market_rs_missing: bool = False, sector_rs_missing: bool = False) -> str:
-    """Withhold Stage labels when required daily or relative-strength inputs are not trustworthy."""
-    if freshness_status == "asset_stale":
-        return "데이터 오래됨 · 판정 보류"
-    if freshness_status in {"market_benchmark_stale", "sector_benchmark_stale"}:
-        return "벤치마크 데이터 오래됨 · 판정 보류"
-    if market_rs_missing or sector_rs_missing:
-        return "벤치마크 데이터 부족 · 판정 보류"
-    return label
+        if count < 34:
+            labels.append(UNKNOWN_STAGE)
+            ages.append(None)
+            continue
+        age = None if entered is None else (week - entered).days // 7 + 1
+        if trend == 0 or trend != direction:
+            labels.append(NEUTRAL_STAGE)
+            ages.append(None)
+            continue
+        label = f"Stage {direction}"
+        if first:
+            label += "A"
+        else:
+            if age is not None and age >= 39:
+                label += "B"
+            if (up and price < fast) or (down and price > fast):
+                label += "-"
+        labels.append(label)
+        ages.append(age)
+    w["stage_label"] = labels
+    w["stage_weeks"] = pd.array(ages, dtype="Int64")
+    return w
 
 
 def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: str, sector_benchmark: str, latest_dates: dict, as_of_date=None) -> str:
@@ -161,22 +216,14 @@ def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: 
 def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
                          weekly, weekly_by_symbol, latest_daily_dates, *, as_of_date=None):
     """Apply the dashboard's Stage, data guards and new-entry rules to one asset."""
-    w = weekly.copy()
+    w = classify_stage_history(weekly)
     for key, bench in (("market", market_benchmark), ("sector", sector_benchmark)):
         if bench in weekly_by_symbol and bench != symbol:
-            w[f"rs_{key}_26w_pct"] = relative_return_difference(w, weekly_by_symbol[bench], 26).to_numpy()
+            benchmark = weekly_by_symbol[bench].sort_values("date")
+            w[f"rs_{key}_26w_pct"] = relative_return_difference(w, benchmark, 26).to_numpy()
         else:
-            # A benchmark compared with itself has no meaningful relative-return value.
             w[f"rs_{key}_26w_pct"] = np.nan
     last = w.iloc[-1]
-    label = classify_stage(
-        close=last.close,
-        ma30=last.ma30,
-        slope4_pct=last.slope4_pct,
-        market_rs=last.rs_market_26w_pct,
-        sector_rs=last.rs_sector_26w_pct,
-        asset_type=asset_type,
-    )
     freshness_status = stage_data_freshness_status(
         symbol=str(symbol),
         asset_type=str(asset_type),
@@ -186,58 +233,46 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
         as_of_date=as_of_date,
     )
     stale_data = freshness_status == "asset_stale"
-    market_benchmark_stale = freshness_status == "market_benchmark_stale"
-    sector_benchmark_stale = freshness_status == "sector_benchmark_stale"
-    market_rs_missing = (
-        market_benchmark not in weekly_by_symbol
-        or (market_benchmark != symbol and pd.isna(last.rs_market_26w_pct))
+    benchmark_stale = freshness_status in {"market_benchmark_stale", "sector_benchmark_stale"}
+    is_stock = str(asset_type).lower() == "stock"
+    is_market_proxy = str(asset_type).lower() == "market_etf"
+    market_required = market_benchmark != symbol
+    market_known = w.rs_market_26w_pct.notna() if market_required else True
+    sector_known = w.rs_sector_26w_pct.notna() if is_stock else True
+    rs_known = pd.Series(market_known & sector_known, index=w.index)
+    market_pass = is_market_proxy or not market_required
+    rs_pass = (market_pass | w.rs_market_26w_pct.gt(0)) & (
+        w.rs_sector_26w_pct.gt(0) if is_stock else True
     )
-    sector_rs_missing = (
-        str(asset_type).lower() == "stock"
-        and (sector_benchmark not in weekly_by_symbol or pd.isna(last.rs_sector_26w_pct))
+    current_rs_ready = freshness_status == "fresh" and bool(rs_known.iloc[-1])
+    label = "데이터 오래됨 · 판정 보류" if stale_data else last.stage_label
+    previous_stage_label = PREVIOUS_UNKNOWN
+    if len(w) >= 2 and last.date - w.iloc[-2].date == pd.Timedelta(days=7):
+        prior_label = w.iloc[-2].stage_label
+        if prior_label != UNKNOWN_STAGE:
+            previous_stage_label = prior_label
+    comparable = previous_stage_label != PREVIOUS_UNKNOWN
+    # Require observable RS on both dates for alerts, without using RS polarity
+    # to decide whether a price trend switched direction.
+    as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else pd.Timestamp.today().normalize()
+    end_day = 6 if str(asset_type).lower() == "crypto_asset" else 4
+    days_since_end = (as_of.weekday() - end_day) % 7 or 7
+    latest_completed_week = as_of - pd.Timedelta(days=days_since_end)
+    signal_ready = (
+        comparable and last.date == latest_completed_week
+        and current_rs_ready and bool(rs_known.iloc[-2])
     )
-    label = stage_label_with_data_guards(
-        label=label,
-        freshness_status=freshness_status,
-        market_rs_missing=market_rs_missing,
-        sector_rs_missing=sector_rs_missing,
-    )
-
-    # Compare this completed weekly Stage label with the previous completed week.
-    # A new entry is shown only when the current guarded label is Stage 2 and
-    # the previous completed weekly bar did not qualify as Stage 2.
-    previous_stage_label = "이전 주 데이터 부족"
-    previous_week_comparable = False
-    # A prior row can be several weeks old when an entire weekly bar is missing.
-    # Require the immediately preceding week for both Friday and crypto Sunday bars.
-    if len(w) >= 2 and (
-        pd.Timestamp(w.iloc[-1].date) - pd.Timestamp(w.iloc[-2].date)
-        == pd.Timedelta(days=7)
-    ):
-        previous = w.iloc[-2]
-        previous_market_rs_missing = pd.isna(previous.rs_market_26w_pct) and str(asset_type).lower() != "market_etf" and str(asset_type).lower() != "crypto_asset"
-        previous_sector_rs_missing = str(asset_type).lower() == "stock" and pd.isna(previous.rs_sector_26w_pct)
-        if pd.notna(previous.close) and pd.notna(previous.ma30) and pd.notna(previous.slope4_pct) and not previous_market_rs_missing and not previous_sector_rs_missing:
-            previous_stage_label = classify_stage(
-                close=previous.close,
-                ma30=previous.ma30,
-                slope4_pct=previous.slope4_pct,
-                market_rs=previous.rs_market_26w_pct,
-                sector_rs=previous.rs_sector_26w_pct,
-                asset_type=asset_type,
-            )
-            previous_week_comparable = True
-    stage2_new_entry = (
-        label == "Stage 2 후보"
-        and previous_week_comparable
-        and previous_stage_label != "Stage 2 후보"
+    stage2_candidate = label in ADVANCING_STAGES and current_rs_ready and bool(rs_pass.iloc[-1])
+    stage2_new_entry = label == STAGE_2A and signal_ready
+    stage2_rs_new_qualification = (
+        signal_ready and stage2_candidate and not bool(rs_pass.iloc[-2])
     )
     return w, {
         "last_date": last.date,
         "last_daily_date": latest_daily_dates.get(str(symbol)),
         "data_stale": stale_data,
-        "benchmark_data_stale": market_benchmark_stale or sector_benchmark_stale,
-        "benchmark_data_missing": market_rs_missing or sector_rs_missing,
+        "benchmark_data_stale": benchmark_stale,
+        "benchmark_data_missing": not bool(rs_known.iloc[-1]),
         "close": last.close,
         "ma30": last.ma30,
         "slope4_pct": last.slope4_pct,
@@ -250,4 +285,7 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
         "stage_label": label,
         "previous_stage_label": previous_stage_label,
         "stage2_new_entry": stage2_new_entry,
+        "stage2_candidate": stage2_candidate,
+        "stage2_rs_new_qualification": stage2_rs_new_qualification,
+        "stage_weeks": last.stage_weeks if not stale_data else None,
     }

@@ -122,6 +122,8 @@ def unified_stock_rows(operating: pd.DataFrame, report: pd.DataFrame,
     pending["asset_type"] = pending["asset_type_norm"] = "stock"
     eligible = pending["research_eligible"].eq(True)
     pending["stage_label"] = pending["provisional_stage_label"].where(eligible, "연구 판정 보류")
+    if "stage2_candidate" in pending:
+        pending["stage2_candidate"] = pending["stage2_candidate"].eq(True) & eligible
     if "price_history_short" in pending:
         pending.loc[~eligible & pending.price_history_short.eq(True), "stage_label"] = "가격 이력 부족 · Stage 보류"
     if "review_note" in pending:
@@ -139,8 +141,10 @@ def unified_stock_rows(operating: pd.DataFrame, report: pd.DataFrame,
     pending["last_daily_date"] = pending.get("candidate_latest_daily_date")
     pending["volume_confirmation"] = pending.get("volume_context", "")
     pending["price_available"] = True
-    pending["stage2_new_entry"] = False
-    pending["previous_stage_label"] = "이전 주 데이터 부족"
+    if "stage2_new_entry" not in pending:
+        pending["stage2_new_entry"] = False
+    if "previous_stage_label" not in pending:
+        pending["previous_stage_label"] = "이전 주 데이터 부족"
     pending["analysis_scope"] = "연구"
     # Never alter pending_review_not_activated or copy research Stage to the
     # operational universe; this DataFrame is only for on-screen exploration.

@@ -42,7 +42,8 @@ FIELDS = (
     "industry_group", "subindustry", "industry_detail", "sub_industry", "native_sector", "native_industry", "scope", "asset_type_norm",
     "market_menu_group", "investment_region", "currency", "market_cap_usd", "market_benchmark",
     "sector_benchmark", "proposed_sector_benchmark", "suggested_sector_benchmark", "mapping_provenance", "research_mapping_source",
-    "stage_label", "previous_stage_label", "stage2_new_entry", "ret26_pct", "ret1y_pct", "rs_market_pct",
+    "stage_label", "previous_stage_label", "stage2_new_entry", "stage2_candidate",
+    "stage2_rs_new_qualification", "stage_weeks", "ret26_pct", "ret1y_pct", "rs_market_pct",
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
@@ -133,7 +134,14 @@ def mark_stale_closes(rows, now):
     if "data_stale" in rows:
         stale |= rows.data_stale.eq(True)
     rows["data_stale"] = stale
-    rows.loc[stale, "stage2_new_entry"] = False
+    stale_symbols = set(rows["symbol"][stale]) if "symbol" in rows else set()
+    benchmark_stale = rows.get("market_benchmark", pd.Series(index=rows.index, dtype="object")).isin(stale_symbols)
+    benchmark_stale |= rows.get("sector_benchmark", pd.Series(index=rows.index, dtype="object")).isin(stale_symbols)
+    if "benchmark_data_stale" in rows:
+        rows.loc[benchmark_stale, "benchmark_data_stale"] = True
+    for column in ("stage2_new_entry", "stage2_candidate", "stage2_rs_new_qualification"):
+        if column in rows:
+            rows.loc[stale | benchmark_stale, column] = False
     return rows
 
 
@@ -274,7 +282,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
     }
     summaries["operating_stage_ready"] = len(operating) - int(
-        operating.stage_label.str.contains("���� ����|������ ����", na=True).sum()
+        operating.stage_label.str.contains("판정 보류|데이터 부족", na=True).sum()
     )
     if japan_stock_rows:
         summaries.update(

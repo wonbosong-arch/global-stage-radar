@@ -55,7 +55,7 @@ class ProvisionalCandidateStageTests(unittest.TestCase):
         self.assertNotEqual(result.iloc[0]["provisional_stage_label"], "데이터 부족 · 예비 판정 불가")
         self.assertGreater(result.iloc[0]["weekly_bars"], 35)
 
-    def test_missing_benchmark_is_withheld_and_candidate_stays_pending(self):
+    def test_missing_benchmark_withholds_candidate_but_preserves_price_stage(self):
         prices = daily("CAND", "2024-01-01", 300, 0.002)
         candidates = pd.DataFrame([{
             "symbol": "CAND", "name": "Candidate",
@@ -66,7 +66,8 @@ class ProvisionalCandidateStageTests(unittest.TestCase):
         result = build_provisional_stage_report(
             candidates, prices
         )
-        self.assertIn("판정 보류", result.iloc[0]["provisional_stage_label"])
+        self.assertEqual(result.iloc[0]["provisional_stage_label"], "Stage 2")
+        self.assertFalse(result.iloc[0]["stage2_candidate"])
         self.assertEqual(result.iloc[0]["activation_status"], "pending_review_not_activated")
         self.assertEqual(result.iloc[0]["suggested_sector_benchmark"], "")
         self.assertEqual(result.iloc[0]["data_status"], "benchmark_mapping_missing")

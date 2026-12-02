@@ -11,14 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from stage_engine import (
-    classify_stage,
-    relative_return_difference,
-    stage_data_freshness_status,
-    stage_label_with_data_guards,
-    volume_confirmation,
-    weekly_bars,
-)
+from stage_engine import stage_data_freshness_status, weekly_bars, weekly_stage_metrics
 from us_listing_events import reviewed_listing_end
 
 ROOT = Path(__file__).resolve().parent
@@ -69,7 +62,7 @@ def build_provisional_stage_report(
         "suggested_sector_benchmark", "candidate_latest_daily_date",
         "completed_weekly_date", "weekly_bars", "close", "ma30",
         "ma30_slope_4w_pct", "market_rs_26w_pct", "sector_rs_26w_pct",
-        "volume_context", "provisional_stage_label", "data_status", "review_note",
+        "volume_context", "provisional_stage_label", "stage2_candidate", "data_status", "review_note",
         "activation_status",
     ]
     if candidates.empty or prices.empty or not PRICE_COLUMNS.issubset(prices.columns):
@@ -116,6 +109,7 @@ def build_provisional_stage_report(
             "market_rs_26w_pct": np.nan, "sector_rs_26w_pct": np.nan,
             "volume_context": "거래량 데이터 부족",
             "provisional_stage_label": "데이터 부족 · 예비 판정 불가",
+            "stage2_candidate": False,
             "data_status": "candidate_price_or_history_missing",
             "review_note": "후보 종목의 가격 이력 부족: 원자료 갱신 확인 필요",
             "activation_status": "pending_review_not_activated",
@@ -133,38 +127,15 @@ def build_provisional_stage_report(
             rows.append(result)
             continue
 
-        asset_weekly = asset_weekly.copy()
-        last = asset_weekly.iloc[-1]
-        market_weekly = weekly_by_symbol.get(market_benchmark)
-        sector_weekly = weekly_by_symbol.get(sector_benchmark)
-        if market_weekly is not None and market_benchmark != symbol:
-            asset_weekly["market_rs"] = relative_return_difference(asset_weekly, market_weekly, 26).to_numpy()
-        elif market_benchmark == symbol:
-            asset_weekly["market_rs"] = np.nan
-        else:
-            asset_weekly["market_rs"] = np.nan
-        if sector_weekly is not None and sector_benchmark != symbol:
-            asset_weekly["sector_rs"] = relative_return_difference(asset_weekly, sector_weekly, 26).to_numpy()
-        else:
-            asset_weekly["sector_rs"] = np.nan
-        last = asset_weekly.iloc[-1]
-        market_rs = last.get("market_rs", np.nan)
-        sector_rs = last.get("sector_rs", np.nan)
-        label = classify_stage(
-            close=last["close"], ma30=last["ma30"], slope4_pct=last["slope4_pct"],
-            market_rs=market_rs, sector_rs=sector_rs, asset_type="stock",
+        _, metrics = weekly_stage_metrics(
+            symbol, "stock", market_benchmark, sector_benchmark,
+            asset_weekly, weekly_by_symbol, latest_dates, as_of_date=as_of,
         )
+        market_rs, sector_rs = metrics["rs_market_26w_pct"], metrics["rs_sector_26w_pct"]
         freshness = stage_data_freshness_status(
-            symbol=symbol, asset_type="stock",
-            market_benchmark=market_benchmark, sector_benchmark=sector_benchmark,
-            latest_dates=latest_dates, as_of_date=as_of,
+            symbol, "stock", market_benchmark, sector_benchmark, latest_dates, as_of,
         )
-        market_missing = market_weekly is None or pd.isna(market_rs)
-        sector_missing = sector_weekly is None or pd.isna(sector_rs)
-        label = stage_label_with_data_guards(
-            label, freshness, market_rs_missing=market_missing,
-            sector_rs_missing=sector_missing,
-        )
+        label = metrics["stage_label"]
         review_note = ""
         if not market_benchmark:
             review_note = "시장 벤치마크 미지정: 시장 대비 상대강도 계산 불가"
@@ -179,23 +150,22 @@ def build_provisional_stage_report(
             review_note = "시장 벤치마크 데이터가 오래됨"
         elif freshness == "sector_benchmark_stale":
             review_note = "업종 벤치마크 데이터가 오래됨"
-        elif market_missing:
+        elif pd.isna(market_rs):
             review_note = "시장 대비 상대강도 계산에 필요한 데이터 부족"
-        elif sector_missing:
+        elif pd.isna(sector_rs):
             review_note = "업종 대비 상대강도 계산에 필요한 데이터 부족"
-        if not market_benchmark or not sector_benchmark:
-            label = "벤치마크 매핑 미완료 · 판정 보류"
         if len(asset_weekly) < 35:
             label = "완료 주봉 35개 미만 · 판정 보류"
             review_note = "완료된 주봉 35개 미만: 추세 판정에 필요한 이력 부족"
         result.update({
-            "completed_weekly_date": last["date"],
+            "completed_weekly_date": metrics["last_date"],
             "weekly_bars": len(asset_weekly),
-            "close": last["close"], "ma30": last["ma30"],
-            "ma30_slope_4w_pct": last["slope4_pct"],
+            "close": metrics["close"], "ma30": metrics["ma30"],
+            "ma30_slope_4w_pct": metrics["slope4_pct"],
             "market_rs_26w_pct": market_rs, "sector_rs_26w_pct": sector_rs,
-            "volume_context": volume_confirmation(last.get("vol_ratio", np.nan)),
+            "volume_context": metrics["volume_confirmation"],
             "provisional_stage_label": label,
+            "stage2_candidate": len(asset_weekly) >= 35 and metrics["stage2_candidate"],
             "data_status": freshness if market_benchmark and sector_benchmark else "benchmark_mapping_missing",
             "review_note": review_note,
         })

@@ -3,6 +3,9 @@ from html import escape
 
 import streamlit as st
 
+from analysis_controls import new_stage2_rows
+from stage_engine import STAGE_2A, advancing_stage_mask
+
 
 def analysis_heading(title, *, research=False, show_scope=True, data_source=None):
     source = '가상 데모 · 예시 데이터' if data_source == '가상 데모' else '업로드 데이터' if data_source == 'CSV 업로드' else '운영 유니버스'
@@ -15,11 +18,10 @@ def analysis_heading(title, *, research=False, show_scope=True, data_source=None
 
 
 def analysis_summary(rows, *, research=False, data_source=None):
-    counts = rows.stage_label.value_counts()
-    values = [('분석 자산', len(rows)), ('Stage 2', counts.get('Stage 2 후보', 0)),
-              ('Stage 2A', counts.get('Stage 2A 관찰 후보', 0))]
+    values = [('분석 자산', len(rows)), ('Stage 2', int(advancing_stage_mask(rows.stage_label).sum())),
+              ('Stage 2A', int(rows.stage_label.isin((STAGE_2A, 'Stage 2A 관찰 후보')).sum()))]
     if not research and 'stage2_new_entry' in rows:
-        values.append(('신규 Stage 2', int(rows.loc[rows.stage_label.eq('Stage 2 후보'), 'stage2_new_entry'].fillna(False).sum())))
+        values.append(('신규 Stage 2', len(new_stage2_rows(rows))))
     stats = ''.join(f'<span>{label}<b>{value:,}</b></span>' for label, value in values)
     source = '가상 데모 · 예시 데이터' if data_source == '가상 데모' else '업로드 데이터' if data_source == 'CSV 업로드' else '저장된 실제 데이터'
     note = '연구 판정 · 운영 승인·매수 신호와 분리' if research else source + ' · 신규 진입은 이전 완성 주봉과 비교'

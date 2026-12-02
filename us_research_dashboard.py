@@ -237,6 +237,11 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             "market_rs_26w_pct": rs[0], "sector_rs_26w_pct": rs[1],
             "volume_context": volume_confirmation(last.get("vol_ratio", np.nan)),
             "provisional_stage_label": run["review_only_stage_label"] if not reasons else "연구 판정 보류",
+            "stage2_candidate": not reasons and run["stage2_candidate"],
+            "previous_stage_label": run["previous_stage_label"] if not reasons else None,
+            "stage2_new_entry": not reasons and run["stage2_new_entry"],
+            "stage2_rs_new_qualification": not reasons and run["stage2_rs_new_qualification"],
+            "stage_weeks": run["stage_weeks"] if not reasons else None,
             "research_eligible": not reasons,
             "data_status": listing_end.status if listing_end else run["engine_freshness"],
             "review_note": ", ".join(dict.fromkeys(reasons)),
@@ -274,8 +279,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
 def comparison_rows(report):
     """Adapt eligible research rows to the existing comparison UI only.
 
-    No rows enter the operational screen, universe or favorite catalog. Prior
-    week classification is unavailable here, so never imply a new entry.
+    No rows enter the operational screen, universe or favorite catalog.
+    Stored reports without prior Stage evidence carry no transition signal.
     """
     rows = report[report.research_eligible.eq(True)].copy()
     rows = rows.rename(columns={
@@ -287,6 +292,8 @@ def comparison_rows(report):
     rows["market"] = "United States"
     rows["asset_type_norm"] = rows["asset_type"] = "stock"
     rows["provider"] = "KIS"
-    rows["previous_stage_label"] = "이전 주 데이터 부족"
-    rows["stage2_new_entry"] = False
+    if "previous_stage_label" not in rows:
+        rows["previous_stage_label"] = "이전 주 데이터 부족"
+    if "stage2_new_entry" not in rows:
+        rows["stage2_new_entry"] = False
     return rows

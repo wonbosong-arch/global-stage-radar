@@ -80,7 +80,7 @@ def entry_value(row):
     flag = row.get('stage2_new_entry')
     if pd.isna(flag):
         return None
-    return str(row.get('stage_label')) == 'Stage 2 후보' and str(flag).lower() == 'true'
+    return str(row.get('stage_label')) in ('Stage 2A', 'Stage 2 후보') and str(flag).lower() == 'true'
 
 
 def table_columns(frame):

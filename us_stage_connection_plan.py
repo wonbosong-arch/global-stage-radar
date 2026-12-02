@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from audit_us_stage_readiness import build_audit, numeric
-from stage_engine import (weekly_bars, relative_return_difference, classify_stage,
+from stage_engine import (weekly_bars, relative_return_difference, weekly_stage_metrics,
                           stage_data_freshness_status)
 from stock_mapping import proposed_stock_mapping
 from us_kis_evidence_readiness import assess_candidates
@@ -113,17 +113,24 @@ class OfflineStageReplay:
                 reasons.append("aligned_rs_missing")
             elif not np.isfinite(w.iloc[-1][["ma30", "slope4_pct"]].to_numpy(dtype=float)).all():
                 reasons.append("ma30_or_slope4_missing")
-        label = None
+        stage = {}
         if not reasons:
-            last = self.weekly[symbol].iloc[-1]
-            label = classify_stage(last.close, last.ma30, last.slope4_pct, *rs, "stock")
+            _, stage = weekly_stage_metrics(
+                symbol, "stock", *needed[1:], self.weekly[symbol], self.weekly,
+                self.latest, as_of_date=self.as_of,
+            )
         return {"inputs_ready": not reasons, "reasons": reasons,
                 "completed_weeks": counts, "weeks30": counts[symbol] >= 30,
                 "latest_sessions": {s: str(self.latest[s].date()) if s in self.latest else None for s in needed},
                 "bridge_fresh_through": str((min(self.latest[s] for s in needed) + pd.Timedelta(days=7)).date()) if all(s in self.latest for s in needed) else None,
                 "engine_freshness": freshness, "bridge_fresh7": bridge_fresh,
                 "rs_finite": bool(rs and np.isfinite(rs).all()),
-                "review_only_stage_label": label}
+                "review_only_stage_label": stage.get("stage_label"),
+                "stage2_candidate": stage.get("stage2_candidate", False),
+                "previous_stage_label": stage.get("previous_stage_label"),
+                "stage2_new_entry": stage.get("stage2_new_entry", False),
+                "stage2_rs_new_qualification": stage.get("stage2_rs_new_qualification", False),
+                "stage_weeks": stage.get("stage_weeks")}
 
 
 def prepare_connection_rows(registry, evidence, observations, prices, as_of):

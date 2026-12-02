@@ -28,7 +28,10 @@ from china_market_explorer import (
     sectors_for as china_sectors_for,
 )
 from market_etf_menu import GLOBAL_MARKET_ETFS, market_asset_name, market_menu_rows
-from stage_engine import is_stale_daily_data, weekly_bars, weekly_stage_metrics
+from stage_engine import (
+    DECLINING_STAGES, NEUTRAL_STAGE, STAGE_2A, STAGE_ORDER,
+    is_stale_daily_data, stage2_candidate_mask, weekly_bars, weekly_stage_metrics,
+)
 from unified_stock_explorer import stock_one_year_returns
 from operating_stage_snapshot import operating_stage, saved_price_versions
 from us_research_snapshot import cache_path
@@ -835,7 +838,7 @@ with data_management:
                             metrics[0].metric("예비 분석 후보", f"{len(provisional):,}")
                             metrics[1].metric(
                                 "Stage 2 후보 표시",
-                                f"{int(provisional['provisional_stage_label'].eq('Stage 2 후보').sum()):,}",
+                                f"{int(stage2_candidate_mask(provisional.rename(columns={'provisional_stage_label': 'stage_label'})).sum()):,}",
                             )
                             metrics[2].metric(
                                 "데이터/벤치마크 보류",
@@ -1594,7 +1597,7 @@ def render_pending_candidate_chart_explorer():
             with st.expander("미국 업종별 연구 현황"):
                 sector_summary = us_report.assign(
                     업종=us_report.proposed_sector.replace("", "미분류"),
-                    연구_Stage2=us_report.research_eligible & us_report.provisional_stage_label.eq("Stage 2 후보"))
+                    연구_Stage2=us_report.research_eligible & stage2_candidate_mask(us_report.rename(columns={"provisional_stage_label": "stage_label"})))
                 sector_summary = sector_summary.groupby("업종").agg(
                     가격_보유=("symbol", "size"), 연구_분석_가능=("research_eligible", "sum"),
                     연구_Stage2=("연구_Stage2", "sum"))
@@ -2518,9 +2521,9 @@ def render_asset_area(area_key, title, subset):
                                     label_counts = china_stage_report["provisional_trend_label"].value_counts()
                                     trend_cols = st.columns(3)
                                     trend_cols[0].metric("Stage 2 추세 후보", int(label_counts.get("Stage 2 추세 후보", 0)))
-                                    trend_cols[1].metric("하락 추세 관찰", int(label_counts.get("하락 추세 관찰", 0)))
+                                    trend_cols[1].metric("하락 추세 관찰", sum(label_counts.get(label, 0) for label in DECLINING_STAGES))
                                     trend_cols[2].metric("상승/중립·추가 확인", int(
-                                        label_counts.get("상승 추세 확인 필요", 0) + label_counts.get("중립 / 추가 확인", 0)
+                                        label_counts.get("상승 추세 확인 필요", 0) + label_counts.get(NEUTRAL_STAGE, 0)
                                     ))
                                     display_report = china_stage_report[[
                                         "symbol", "latest_date", "weekly_bars", "close", "ma30_weekly",
@@ -2558,8 +2561,8 @@ def render_asset_area(area_key, title, subset):
                 st.info("중국 본토 ETF 후보 가격 관측 파일이 없습니다. 가격 이력이 저장되기 전까지 활성 업종 분석에는 포함하지 않습니다.")
             metrics = st.columns(4)
             metrics[0].metric("업종 프록시", f"{len(subset):,}")
-            metrics[1].metric("Stage 2 후보", f"{int(subset['stage_label'].eq('Stage 2 후보').sum()):,}")
-            metrics[2].metric("Stage 2A 관찰", f"{int(subset['stage_label'].eq('Stage 2A 관찰 후보').sum()):,}")
+            metrics[1].metric("Stage 2 후보", f"{int(stage2_candidate_mask(subset).sum()):,}")
+            metrics[2].metric("Stage 2A 관찰", f"{int(subset['stage_label'].eq(STAGE_2A).sum()):,}")
             metrics[3].metric("데이터 판정 보류", f"{int(subset['stage_label'].astype(str).str.contains('판정 보류|데이터 부족', regex=True, na=False).sum()):,}")
 
     if area_key == "sectors" and mode == "KIS API · 미국·한국":
@@ -2946,19 +2949,12 @@ with data_management:
         )
 
     st.subheader("시장 레이더 요약")
-    stage_order = [
-        "Stage 2 후보",
-        "Stage 2A 관찰 후보",
-        "Stage 1 바닥 형성",
-        "Stage 3 천장 형성",
-        "Stage 4 하락 추세",
-        "판정 보류",
-    ]
+    stage_order = [*STAGE_ORDER, "판정 보류"]
     stage_counts = screen["stage_label"].astype(str).value_counts()
     summary_cols = st.columns(4)
     summary_cols[0].metric("분석 자산", f"{len(screen):,}")
-    summary_cols[1].metric("Stage 2 후보", f"{int(stage_counts.get('Stage 2 후보', 0)):,}")
-    summary_cols[2].metric("Stage 2A 관찰", f"{int(stage_counts.get('Stage 2A 관찰 후보', 0)):,}")
+    summary_cols[1].metric("Stage 2 후보", f"{int(stage2_candidate_mask(screen).sum()):,}")
+    summary_cols[2].metric("Stage 2A 관찰", f"{int(stage_counts.get(STAGE_2A, 0)):,}")
     data_hold_mask = (
         screen["data_stale"].fillna(False).astype(bool)
         | screen["benchmark_data_stale"].fillna(False).astype(bool)
@@ -2978,7 +2974,7 @@ with data_management:
     }
     stage_summary = screen.assign(
         영역=screen["asset_type_norm"].map(area_label_map).fillna("기타"),
-        Stage=screen["stage_label"].astype(str),
+        Stage=screen["stage_label"].where(screen["stage_label"].isin(STAGE_ORDER), "판정 보류"),
     ).pivot_table(index="영역", columns="Stage", values="symbol", aggfunc="count", fill_value=0)
     for stage_name in stage_order:
         if stage_name not in stage_summary.columns:
@@ -3019,8 +3015,8 @@ def render_stage2_comparison():
         return make_price_chart(symbol, daily_data=daily, weekly_data=weekly, **kwargs)
     render_stage2_scope(research_screen, price_bars=chart_prices, research=True, make_chart=make_research_chart)
     with st.container(key="stage2_research_data_footer"):
-        st.caption(f"미국 연구 분석 {len(research_screen):,}개 · Stage 2 {counts.get('Stage 2 후보', 0):,}개 · "
-                   f"Stage 2A {counts.get('Stage 2A 관찰 후보', 0):,}개 · 운영 승인·매수 신호와 분리")
+        st.caption(f"미국 연구 분석 {len(research_screen):,}개 · Stage 2 {sum(counts.get(stage, 0) for stage in STAGE_ORDER if stage.startswith('Stage 2')):,}개 · "
+                   f"Stage 2A {counts.get(STAGE_2A, 0):,}개 · 운영 승인·매수 신호와 분리")
         st.caption(status)
 
 
@@ -3038,8 +3034,7 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
     with st.container(key="stage2_analysis"):
         if view_key not in st.session_state:
             st.session_state[view_key] = "차트 고정 목록"
-        candidate_labels = ["Stage 2 후보", "Stage 2A 관찰 후보"]
-        candidates = analysis_metrics(screen[screen["stage_label"].astype(str).isin(candidate_labels)])
+        candidates = analysis_metrics(screen[stage2_candidate_mask(screen)])
         if research:
             sectors = ["전체"] + sorted(screen.sector.dropna().unique())
             sector_key = f"{prefix}_sector"
@@ -3058,7 +3053,7 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                 )
             with stage_slot:
                 candidate_stage = st.selectbox(
-                    "후보 유형", ["Stage 2 + 2A", "Stage 2만", "Stage 2A만"],
+                    "후보 유형", ["Stage 2 전체", *[stage for stage in STAGE_ORDER if stage.startswith("Stage 2")]],
                     key=f"{prefix}_stage", label_visibility="collapsed",
                 )
             with area_slot:
@@ -3073,7 +3068,9 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                     icon=":material/search:", label_visibility="collapsed",
                 )
             with new_slot:
-                new_only = st.checkbox('신규 Stage 2 진입만', key=f"{prefix}_new_only", disabled=research)
+                history_ready = screen["previous_stage_label"].dropna().ne("이전 주 데이터 부족").any()
+                new_only = st.checkbox('신규 Stage 2 진입만', key=f"{prefix}_new_only",
+                                       disabled=research and not history_ready)
             with favorites_slot:
                 favorites_only = st.checkbox('관심 목록만', key=f"{prefix}_favorites_only", disabled=research)
             with st.container(key=f"{prefix}_view_picker"):
@@ -3090,10 +3087,8 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                 candidates = candidates[favorite_mask(candidates)]
             if new_only:
                 candidates = new_stage2_rows(candidates)
-            if candidate_stage == "Stage 2만":
-                candidates = candidates[candidates["stage_label"].astype(str).eq("Stage 2 후보")]
-            elif candidate_stage == "Stage 2A만":
-                candidates = candidates[candidates["stage_label"].astype(str).eq("Stage 2A 관찰 후보")]
+            if candidate_stage != "Stage 2 전체":
+                candidates = candidates[candidates["stage_label"].eq(candidate_stage)]
             candidate_area_map = {
                 "종목": ["stock"], "업종": ["sector_etf"], "국가/시장 ETF": ["market_etf"],
                 "원자재 ETF": ["commodity_etf"], "원자재": ["commodity"],
@@ -3106,9 +3101,9 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                 if "name" in candidates:
                     mask |= candidates["name"].astype(str).str.casefold().str.contains(needle, regex=False, na=False)
                 candidates = candidates[mask]
-            new_stage2_count = 0 if research else len(new_stage2_rows(candidates))
+            new_stage2_count = len(new_stage2_rows(candidates))
             result_slot.caption(f"후보 {len(candidates):,}개" +
-                                ("" if research else f" · 신규 {new_stage2_count:,}개"))
+                                ("" if research and not history_ready else f" · 신규 {new_stage2_count:,}개"))
             if candidates.empty:
                 st.info("현재 조건에 맞는 후보가 없습니다.")
             else:
@@ -3117,7 +3112,6 @@ def render_stage2_scope(screen, *, price_bars, research=False, make_chart=None):
                 column, ascending = st.session_state.get(f"{prefix}_chart_symbol_table_sort", DEFAULT_RETURN_SORT)
                 favorite_ids = {asset_id(row) for _, row in candidates.iterrows() if is_favorite(row)} if column == "_favorite" else ()
                 candidates = sorted_rows(candidates, column, ascending, favorite_ids).reset_index(drop=True)
-                # Visually flag Stage 2 names that were not Stage 2 candidates in the prior completed week.
                 candidates["진입 구분"] = np.where(
                     candidates["stage2_new_entry"].fillna(False),
                     "🆕 신규 진입",
@@ -3368,7 +3362,7 @@ def render_briefing():
                     report, _, research_status = load_us_research()
                     research = comparison_rows(report)
                     counts = research.stage_label.value_counts()
-                    st.caption(f"연구 분석 {len(research):,}개 · Stage 2 {counts.get('Stage 2 후보', 0):,}개 · Stage 2A {counts.get('Stage 2A 관찰 후보', 0):,}개")
+                    st.caption(f"연구 분석 {len(research):,}개 · Stage 2 {sum(counts.get(stage, 0) for stage in STAGE_ORDER if stage.startswith('Stage 2')):,}개 · Stage 2A {counts.get(STAGE_2A, 0):,}개")
                     st.caption(research_status)
                 except (OSError, ValueError, requests.RequestException) as exc:
                     st.caption(f'연구 현황 확인 불가 · {type(exc).__name__}')
@@ -3630,8 +3624,8 @@ with data_management:
     with st.expander("시장 전체 요약"):
         a, b, c, d, e, f, g = st.columns(7)
         a.metric("표시 자산", len(screen))
-        b.metric("Stage 2 후보", int(screen["stage_label"].eq("Stage 2 후보").sum()))
-        c.metric("Stage 2A 관찰", int(screen["stage_label"].eq("Stage 2A 관찰 후보").sum()))
+        b.metric("Stage 2 후보", int(stage2_candidate_mask(screen).sum()))
+        c.metric("Stage 2A 관찰", int(screen["stage_label"].eq(STAGE_2A).sum()))
         d.metric("종목 데이터 오래됨 · 보류", int(screen["data_stale"].sum()))
         e.metric("기준 데이터 오래됨 · 보류", int(screen["benchmark_data_stale"].sum()))
         f.metric("벤치마크 부족 · 보류", int(screen["benchmark_data_missing"].sum()))
@@ -3642,8 +3636,8 @@ with data_management:
         st.write("유니버스 CSV 열: symbol, name, market, sector, asset_type, market_cap_usd, market_benchmark, sector_benchmark")
         st.write("asset_type 값: stock, market_etf, sector_etf, commodity_etf, commodity")
         st.write("벤치마크 심볼도 가격 CSV에 포함해야 시장 및 업종 대비 상대강도를 계산할 수 있습니다.")
-        st.write("Stage 2 후보: 종가가 30주선 위, 30주선의 4주 기울기 양수, 시장 및 업종 대비 26주 상대수익률 양수.")
-        st.write("Stage 2A 관찰 후보는 초기 스크리닝을 위한 내부 분류명이며 와인스타인의 공식 단계 명칭이 아닙니다.")
+        st.write("Stage 2 후보는 상승 국면 중 기존 26주 시장·업종 상대강도 조건을 통과한 자산입니다.")
+        st.write("Stage 2A는 직전 하락 국면 이후 처음 상승 돌파한 완료 주봉입니다.")
         st.write("이 로직은 초기 규칙이며, 수익성 검증 또는 투자 권고가 아닙니다.")
 
     analysis_download_button("현재 스크리닝 CSV 다운로드",screen.to_csv(index=False).encode("utf-8-sig"),file_name="stage_screen.csv",mime="text/csv")

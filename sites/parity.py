@@ -24,14 +24,15 @@ def compare(bundle):
     universe, prices = load_saved_inputs(data, now)
     source, _, _ = operating_stage(universe, prices, now.astimezone(timezone.utc).date().isoformat())
     cap = pd.to_numeric(source.market_cap_usd, errors="coerce")
-    source = source[(source.asset_type != "stock") | cap.isna() | cap.ge(1e9)].set_index("symbol")
+    source = mark_stale_closes(source[(source.asset_type != "stock") | cap.isna() | cap.ge(1e9)], now).set_index("symbol")
     operating = {row["symbol"]: row for row in catalog["rows"] if row["scope"] == "operating"}
     assert set(source.index) == set(operating)
-    source = mark_stale_closes(source, now)
     for symbol, baseline in source.iterrows():
         row = operating[symbol]
         assert row["stage_label"] == baseline.stage_label, symbol
-        assert row["stage2_new_entry"] == baseline.stage2_new_entry, symbol
+        for field in ("stage2_new_entry", "stage2_candidate", "stage2_rs_new_qualification", "stage_weeks"):
+            expected = baseline[field]
+            assert row[field] == (None if pd.isna(expected) else expected), (symbol, field)
         for field in ("ret26_pct", "ma30", "close", "slope4_pct"):
             expected = baseline[field]
             assert (pd.isna(expected) and row[field] is None

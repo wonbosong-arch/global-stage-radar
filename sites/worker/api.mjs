@@ -152,6 +152,7 @@ async function data(env) {
     const saved = await readGzip(env, inputKey(china.id, "catalog.json.gz"));
     const retained = new Map(chinaHistoryRows(saved).map(row => [row.id, {
       ...row, data_stale: true, stage_label: "저장 이력 · 갱신 미확인", stage_ready: false, stage2_new_entry: false,
+      stage2_candidate: false, stage2_rs_new_qualification: false, stage_weeks: null,
       stage_comparable: false, previous_stage_label: null, market_rs_26w_pct: null, hk_wide_rs_26w_pct: null,
     }]));
     catalog.rows = [...catalog.rows.filter(row => !retained.has(row.id)), ...retained.values()];

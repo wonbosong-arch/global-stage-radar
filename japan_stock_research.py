@@ -15,7 +15,7 @@ from japan_sector_research import (
 )
 from kis_provider import KISError, KISOverseasPrices
 from market_data import scheduled_session_date
-from stage_engine import weekly_stage_metrics
+from stage_engine import UNKNOWN_STAGE, weekly_stage_metrics
 from unified_stock_explorer import stock_one_year_returns
 
 JAPAN_STOCK_INPUT = "japan_stock_prices.csv"
@@ -158,11 +158,13 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff):
                                       for bench in (JAPAN_MARKET_BENCHMARK, sector_benchmark))
                 metrics["benchmark_data_stale"] |= stale_benchmark and not stage["benchmark_data_missing"]
                 if latest < cutoff or stale_benchmark or stage["benchmark_data_missing"]:
-                    metrics.update(stage_label="가격 또는 비교 기준 확인 · 연구 보류", stage2_new_entry=False)
+                    metrics.update(stage_label="가격 또는 비교 기준 확인 · 연구 보류", stage2_new_entry=False,
+                                   stage2_candidate=False, stage2_rs_new_qualification=False)
                 elif pd.isna(annual):
-                    metrics.update(stage_label="1년 이력 부족 · 연구 보류", stage2_new_entry=False)
+                    metrics.update(stage_label="1년 이력 부족 · 연구 보류", stage2_new_entry=False,
+                                   stage2_candidate=False, stage2_rs_new_qualification=False)
                 else:
-                    metrics["stage_ready"] = True
+                    metrics["stage_ready"] = stage["stage_label"] != UNKNOWN_STAGE
             charts[symbol] = (daily, weekly, latest)
         rows.append({
             "symbol": symbol, "name": name, "sector": JAPAN_RESEARCH_ETFS[sector_benchmark][1],

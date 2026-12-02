@@ -1,6 +1,8 @@
 """Analysis-only metrics and selection policy; no Stage/provider changes."""
 import pandas as pd
 
+from stage_engine import PREVIOUS_UNKNOWN, STAGE_2A
+
 
 def analysis_metrics(frame):
     result = frame.copy()
@@ -11,9 +13,9 @@ def analysis_metrics(frame):
 
 
 def new_stage2_rows(frame):
-    return frame[frame['stage_label'].eq('Stage 2 후보')
+    return frame[frame['stage_label'].isin((STAGE_2A, 'Stage 2 후보'))
                  & frame['stage2_new_entry'].fillna(False).astype(bool)
-                 & frame['previous_stage_label'].fillna('이전 주 데이터 부족').ne('이전 주 데이터 부족')]
+                 & frame['previous_stage_label'].fillna(PREVIOUS_UNKNOWN).ne(PREVIOUS_UNKNOWN)]
 
 
 def choose_analysis_symbol(current, visible, universe):

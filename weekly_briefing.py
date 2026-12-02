@@ -8,9 +8,10 @@ from math import isfinite
 import pandas as pd
 
 from favorite_assets import asset_id
+from stage_engine import STAGE_ORDER, advancing_stage_mask
 
 STAGE2 = 'Stage 2 후보'
-VALID_STAGES = {STAGE2, 'Stage 2A 관찰 후보', '중립 / 추가 확인', '하락 추세 관찰'}
+VALID_STAGES = {*STAGE_ORDER, STAGE2, 'Stage 2A 관찰 후보', '중립 / 추가 확인', '하락 추세 관찰'}
 UNAVAILABLE = '비교 불가'
 
 
@@ -63,16 +64,25 @@ def weekly_snapshot(screen, weekly_by_symbol):
     return rows, reference
 
 
+def stage_changes(rows):
+    current = advancing_stage_mask(rows.stage_label)
+    previous = advancing_stage_mask(rows.previous_stage_label)
+    legacy = ~rows.stage_label.isin(STAGE_ORDER)
+    confirmed = rows.get('stage2_new_entry', pd.Series(False, index=rows.index)).eq(True)
+    return confirmed | (legacy & current & ~previous), previous & ~current
+
+
 def stage_summary(rows):
-    """Conservation holds: delta == entries - exits, or every total is unknown."""
-    current = rows.stage_label.eq(STAGE2)
+    """Count the advancing family and report confirmed new trend entries."""
+    current = advancing_stage_mask(rows.stage_label)
     comparable = bool(len(rows) and rows.stage_comparable.all())
     result = dict(current=int(current.sum()), coverage=int(rows.stage_comparable.sum()),
                   total=len(rows), previous=None, delta=None, entries=None, exits=None)
     if comparable:
-        previous = rows.previous_stage_label.eq(STAGE2)
+        previous = advancing_stage_mask(rows.previous_stage_label)
+        entries, exits = stage_changes(rows)
         result.update(previous=int(previous.sum()), delta=int(current.sum() - previous.sum()),
-                      entries=int((current & ~previous).sum()), exits=int((previous & ~current).sum()))
+                      entries=int(entries.sum()), exits=int(exits.sum()))
     return result
 
 
@@ -229,14 +239,15 @@ def render_weekly_briefing(st, screen, weekly_by_symbol, bookmarks, open_asset, 
             summary = stage_summary(rows)
             event = st.radio('변화', ['신규 진입', '이탈'], horizontal=True, key='briefing_event', label_visibility='collapsed')
             eligible = rows[rows.stage_comparable]
-            mask = (eligible.stage_label.eq(STAGE2) & ~eligible.previous_stage_label.eq(STAGE2)) if event == '신규 진입' else (~eligible.stage_label.eq(STAGE2) & eligible.previous_stage_label.eq(STAGE2))
+            entries, exits = stage_changes(eligible)
+            mask = entries if event == '신규 진입' else exits
             changes = eligible[mask]
             with st.container(height=200, border=False, key='briefing_event_list'):
                 for _, row in changes.iterrows():
                     link(row, 'events', transition(row))
                 if changes.empty:
                     st.info('확인 가능한 ' + event + ' 자산이 없습니다.' if len(eligible) else UNAVAILABLE + ' · 전주 판정 데이터 없음')
-            st.caption('전주 후보 집합과 비교 · 판정 보류는 이탈에서 제외')
+            st.caption('신규는 확인된 상승 돌파 · 이탈은 상승 국면에서 벗어난 자산')
             if summary['delta'] is None:
                 st.caption(f"전체 합계 비교 불가 · 개별 전주 판정 {summary['coverage']}/{summary['total']}개 확인")
         strength, watch = st.columns([1.18, 1])

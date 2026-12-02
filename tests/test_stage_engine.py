@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from kis_provider import KISOverseasPrices
 
-from stage_engine import classify_stage, relative_return_difference, weekly_bars, volume_confirmation
+from stage_engine import classify_stage_history, relative_return_difference, weekly_bars, volume_confirmation
 
 
 def weekly_frame(closes):
@@ -143,30 +143,16 @@ class StageEngineTests(unittest.TestCase):
         self.assertGreater(relative.iloc[-1], 0)
         self.assertTrue(pd.isna(relative.iloc[0]))
 
-    def test_stock_requires_market_and_sector_outperformance(self):
-        label = classify_stage(120, 100, 2.0, 5.0, -1.0, "stock")
-        self.assertEqual(label, "Stage 2A 관찰 후보")
-
-    def test_etf_can_be_stage_two_without_sector_relative_series(self):
-        label = classify_stage(120, 100, 2.0, 5.0, np.nan, "sector_etf")
-        self.assertEqual(label, "Stage 2 후보")
-
-    def test_market_proxy_can_be_classified_without_self_relative_strength(self):
-        label = classify_stage(120, 100, 2.0, np.nan, np.nan, "market_etf")
-        self.assertEqual(label, "Stage 2 후보")
-
     def test_volume_confirmation_is_soft_context_not_a_stage_gate(self):
         # Low volume is a note for review, not a reason to reject a Stage 2 label.
         self.assertEqual(volume_confirmation(0.5), "거래량 약함 · 참고만")
         self.assertEqual(volume_confirmation(1.0), "거래량 보통")
         self.assertEqual(volume_confirmation(1.8), "거래량 동반 · 추세 보강")
         self.assertEqual(volume_confirmation(np.nan), "거래량 데이터 부족")
-        label = classify_stage(120, 100, 2.0, 5.0, 3.0, "stock")
-        self.assertEqual(label, "Stage 2 후보")
-
-    def test_declining_below_average_is_downtrend_watch(self):
-        label = classify_stage(80, 100, -1.0, -3.0, -2.0, "stock")
-        self.assertEqual(label, "하락 추세 관찰")
+    def test_observed_downtrend_without_onset_has_unknown_age(self):
+        stages = classify_stage_history(weekly_frame(np.linspace(200, 100, 90)))
+        self.assertEqual(stages.iloc[-1].stage_label, "Stage 4")
+        self.assertTrue(stages.stage_weeks.isna().all())
 
 
 if __name__ == "__main__":

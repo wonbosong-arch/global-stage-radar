@@ -54,16 +54,17 @@ def build_stage(universe, prices, latest_dates, as_of):
     }
     weekly = {}
     for symbol, daily in prices.groupby("symbol"):
-        bars = weekly_bars(daily, as_of_date=as_of, calendar_name=calendars.get(str(symbol)))
+        bars = weekly_bars(daily, as_of_date=as_of, calendar_name=calendars.get(str(symbol)), min_bars=1)
         if bars is not None:
             weekly[symbol] = bars
+    benchmarks = {symbol: bars for symbol, bars in weekly.items() if len(bars) >= 35}
     rows = []
     for _, item in universe.iterrows():
         symbol = item.symbol
         if symbol in weekly:
             weekly[symbol], metrics = weekly_stage_metrics(
                 symbol, item.asset_type, item.market_benchmark, item.sector_benchmark,
-                weekly[symbol], weekly, latest_dates, as_of_date=as_of,
+                weekly[symbol], benchmarks, latest_dates, as_of_date=as_of,
             )
             rows.append({**item.to_dict(), **metrics})
     return pd.DataFrame(rows), weekly

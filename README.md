@@ -29,12 +29,15 @@ CSV templates are in `data/`. Price history should include each stock and the be
 
 ## Screening logic
 
-- Exchange-listed assets use Friday-ending weekly bars; BTC/ETH use Sunday-ending weekly bars because crypto trades 24/7. The current incomplete week is excluded.
-- 30-week simple moving average (SMA) and its four-week percentage slope.
-- Relative performance is calculated as the asset's 26-week return minus the benchmark's 26-week return, in percentage points. This is **not** a full Mansfield RS calculation.
-- **Stocks** are Stage 2 candidates when close is above SMA30, the SMA slope is positive, and 26-week relative performance is positive versus both market and sector benchmarks.
-- **ETFs, commodity ETFs, commodity spot/futures series, and crypto assets** do not need a sector-relative series. BTC is trend-screened against its own 30-week trend; ETH relative performance is measured against BTC. Commodity ETFs and commodity price series are distinct instrument types.
-- Stage 2A watch is an internal screening label, not an official Weinstein stage label.
+- Stage uses completed weekly prices and moving averages. The common engine
+  remembers the last observed trend across Stage 1/3. Stage 2A and 4A mark
+  the first confirmed reversal week. The reversal week counts as the first
+  of the 39 weeks required for 2B and 4B. See [Stage rules and verification](docs/stage-analysis.md).
+- Candidate eligibility uses the existing 26-week return difference versus
+  the market and, for stocks, versus the sector. Market ETF proxies and BTC
+  retain their own-trend exceptions. ETH is compared with BTC. Volume remains
+  context. A change in relative strength can qualify a candidate independently
+  of a new price trend.
 
 ## Data operating policy
 
