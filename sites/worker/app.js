@@ -25,12 +25,25 @@ const sectorNames = {
   "Steel & Nonferrous Metals": "철강·비철금속", Machinery: "기계",
   "Electric Appliances & Precision Instruments": "전기기기·정밀기기",
   "IT & Services": "IT·서비스", "Transportation & Logistics": "운송·물류",
+  "Healthcare - pharmaceuticals": "제약", "Information Technology - semiconductors": "반도체",
+  "Information Technology - computers": "컴퓨터", "Financials - brokerage": "증권",
+  "Communication Services - media": "미디어", "Materials - nonferrous metals": "비철금속",
+  "Industrials - new energy vehicles": "신에너지차", "Environmental Protection": "환경보호",
+  Defense: "방산", "Food & Beverage - Alcoholic Drinks": "주류", Agriculture: "농업",
+  "Telecommunications - 5G": "5G 통신", "Energy - Coal": "석탄", "Healthcare - Innovative Drugs": "혁신신약",
+  "Artificial Intelligence": "인공지능", Steel: "철강", "Materials - Rare Earths": "희토류",
+  "Energy - New Energy": "신에너지", "Industrials - Construction Engineering": "건설 엔지니어링",
+  "Communication Services - Communications Equipment": "통신장비", "Healthcare - Biomedicine": "바이오의약",
+  "Consumer Staples - Food & Beverage": "식음료", "Consumer Discretionary - Consumer 50": "소비 50",
+  "Energy - Photovoltaics": "태양광",
 };
 
 function sectorCaption(row) {
-  const sector = sectorNames[row.sector] || row.sector;
+  let sector = sectorNames[row.sector] || row.sector;
   if (!sector) return "";
-  const market = sectorMarkets[row.market] || marketCaption(row.market);
+  const mainland = row.market === "China" && ["SHS", "SZS"].includes(row.exchange);
+  const market = mainland ? "중국 본토" : sectorMarkets[row.market] || marketCaption(row.market);
+  if (market === "홍콩" && sector.startsWith("홍콩 상장 ")) sector = sector.slice("홍콩 상장 ".length);
   if (!market || sector === market) return sector;
   const prefix = market + " · ";
   return sector.startsWith(prefix) ? sector : prefix + sector;
