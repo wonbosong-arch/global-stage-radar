@@ -49,7 +49,10 @@ def approved_symbols(value):
 def master_stock_symbols(payload):
     """Accept only unambiguous TSE common-stock rows in JPY for this roster."""
     with ZipFile(BytesIO(payload)) as archive:
-        raw = archive.read("TSEMST.COD")
+        members = [member for member in archive.namelist() if member.lower() == "tsemst.cod"]
+        if len(members) != 1:
+            raise ValueError("Expected one TSE master member")
+        raw = archive.read(members[0])
     rows = {symbol: [] for symbol in JAPAN_STOCKS}
     for line in raw.decode("cp949").splitlines():
         fields = line.split("\t")

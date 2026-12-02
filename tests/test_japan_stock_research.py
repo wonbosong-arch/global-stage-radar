@@ -22,10 +22,10 @@ NOW = datetime(2026, 11, 27, 16, 30, tzinfo=ZoneInfo("Asia/Seoul"))
 START = "2025-09-01"
 
 
-def master_zip(*rows):
+def master_zip(*rows, member="TSEMST.COD"):
     payload = BytesIO()
     with ZipFile(payload, "w") as archive:
-        archive.writestr("TSEMST.COD", "\n".join("\t".join(row) for row in rows).encode("cp949"))
+        archive.writestr(member, "\n".join("\t".join(row) for row in rows).encode("cp949"))
     return payload.getvalue()
 
 
@@ -41,6 +41,7 @@ class JapanStockResearchTests(TestCase):
                              master_row("7832", security_type="3"), master_row("6758", venue="NYS"),
                              master_row("1234"))
         assert master_stock_symbols(payload) == {"9766"}
+        assert master_stock_symbols(master_zip(master_row("9766"), member="tsemst.cod")) == {"9766"}
         assert approved_symbols("") == ()
         assert approved_symbols("9766, 4816") == ("9766", "4816")
         for bad in ("9766,9766", "9766,1234", "9766,"):
