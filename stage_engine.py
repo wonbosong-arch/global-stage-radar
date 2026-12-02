@@ -101,6 +101,22 @@ def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_ba
 
     if len(weekly) < max(1, int(min_bars)):
         return None
+    gaps = weekly["date"].diff().gt(pd.Timedelta(days=7))
+    if gaps.any() and calendar_name and not is_crypto:
+        try:
+            import exchange_calendars as xcals
+
+            calendar = xcals.get_calendar(calendar_name)
+            dates = weekly["date"].tolist()
+            for position in np.flatnonzero(gaps.to_numpy()):
+                start = dates[position - 1] + pd.Timedelta(days=3)
+                end = dates[position] - pd.Timedelta(days=7)
+                # A full exchange holiday has no expected candle to recover.
+                if calendar.sessions_in_range(start.date(), end.date()).empty:
+                    gaps.iloc[position] = False
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            pass  # Unknown calendar coverage leaves gaps in place.
+    weekly["stage_gap"] = gaps
     weekly["ma30"] = weekly["close"].rolling(30, min_periods=30).mean()
     weekly["slope4_pct"] = (weekly["ma30"] / weekly["ma30"].shift(4) - 1) * 100
     weekly["ret13_pct"] = weekly["close"].pct_change(13) * 100
@@ -148,7 +164,8 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
     w = weekly.sort_values("date").copy()
     dates = pd.to_datetime(w.date)
     # Preserve the existing RS/return windows. Stage's inputs must be consecutive.
-    segments = dates.diff().ne(pd.Timedelta(days=7)).cumsum()
+    gaps = w.get("stage_gap", dates.diff().ne(pd.Timedelta(days=7)))
+    segments = gaps.cumsum()
     close = w.close.groupby(segments)
     sma30 = close.transform(lambda prices: prices.rolling(30).mean())
     sma10 = close.transform(lambda prices: prices.rolling(10).mean())
@@ -251,7 +268,10 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     current_rs_ready = freshness_status == "fresh" and bool(rs_known.iloc[-1])
     label = "데이터 오래됨 · 판정 보류" if stale_data else last.stage_label
     previous_stage_label = PREVIOUS_UNKNOWN
-    if len(w) >= 2 and last.date - w.iloc[-2].date == pd.Timedelta(days=7):
+    if len(w) >= 2 and (
+        last.date - w.iloc[-2].date == pd.Timedelta(days=7)
+        or ("stage_gap" in w and not last.stage_gap)
+    ):
         prior_label = w.iloc[-2].stage_label
         if prior_label != UNKNOWN_STAGE:
             previous_stage_label = prior_label

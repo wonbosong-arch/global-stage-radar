@@ -96,6 +96,21 @@ class Stage2NewEntryRegressionTests(unittest.TestCase):
         short = metrics(prices.iloc[-30:], asset_type="market_etf")
         self.assertEqual(short["stage_label"], UNKNOWN_STAGE)
 
+    def test_exchange_holiday_preserves_history_but_missing_sessions_reset_it(self):
+        import exchange_calendars as xcals
+
+        calendar = xcals.get_calendar("XSHG")
+        self.assertTrue(calendar.sessions_in_range("2026-02-16", "2026-02-20").empty)
+        dates = calendar.sessions_in_range("2025-06-02", "2026-02-27").tz_localize(None)
+        close = np.linspace(100, 180, len(dates))
+        daily = pd.DataFrame(dict(date=dates, open=close, high=close + 1,
+                                  low=close - 1, close=close, volume=1000))
+        kept = weekly_bars(daily, as_of_date="2026-02-28", calendar_name="XSHG")
+        self.assertEqual(classify_stage_history(kept).iloc[-1].stage_label, "Stage 2")
+        missing = daily[~daily.date.between("2026-02-09", "2026-02-13")]
+        broken = weekly_bars(missing, as_of_date="2026-02-28", calendar_name="XSHG")
+        self.assertEqual(classify_stage_history(broken).iloc[-1].stage_label, UNKNOWN_STAGE)
+
     def test_future_rows_and_shuffled_input_do_not_change_past_weekly_signals(self):
         prices = weekly_frame(reversal())
         day = prices.date.iloc[75] + pd.Timedelta(days=1)

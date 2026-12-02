@@ -18,7 +18,8 @@ implementation details for the price tests.
   or above it in Stage 4. A reversal week has priority over the minus suffix.
   The confirmed reversal week counts as week 1 and 39 is the first B week.
   A trend already present at the start of usable history has unknown age.
-  An omitted weekly bar resets price evidence and requires fresh warm-up.
+  A missing expected weekly bar resets the price history used for Stage.
+  A verified full exchange holiday preserves the observed trend history.
 - Existing asset freshness checks can withhold a Stage. Existing benchmark
   freshness, alignment and outperformance conditions govern candidates. A new
   entry requires 2A on the latest completed week and valid current and prior
