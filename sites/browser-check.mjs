@@ -257,6 +257,9 @@ try {
           return rect.top + rect.height / 2;
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Market filters share one desktop row");
+    } else {
+      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
+        "The mobile market chart reserves space for the price and volume axes");
     }
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);

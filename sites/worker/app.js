@@ -1048,7 +1048,8 @@ function plot(canvas, output, rows, scale, period, axis) {
       context.fillStyle = "#485b76";
       context.fillText(label, 2, lineY + 4, left - 5);
     }
-    const [up, down] = active === "stage2" ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
+    const [up, down] = active === "stage2" || active === "markets"
+      ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
     for (const bar of data) {
       const at = x(bar), open = y(bar[1]), close = y(bar[4]);
       context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? up : down;
