@@ -527,7 +527,6 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   border:1px solid var(--border);
   border-radius:var(--panel-radius);
 }
-.candidate-filter-panel[hidden] { display:none; }
 .candidate-filter-panel > .joined-control {
   gap:5px;
   margin:0;
@@ -579,41 +578,16 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   margin:0;
   accent-color:var(--accent);
 }
-.candidate-toolbar {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-}
-.candidate-toolbar .joined-control { margin:0; }
-.candidate-toolbar .joined-control button,.chart-controls .joined-control button {
+.chart-controls .joined-control button {
   min-height:28px;
   min-width:2rem;
 }
-.filter-toggle {
-  display:inline-flex;
-  align-items:center;
-  gap:7px;
-  min-height:30px;
-  padding:3px 9px;
-  color:var(--secondary);
-  font-size:.8125rem;
-}
-.filter-chevron {
-  width:6px;
-  height:6px;
-  border:solid currentColor;
-  border-width:0 1px 1px 0;
-  transform:translateY(-2px) rotate(45deg);
-}
-.filter-toggle[aria-expanded=true] .filter-chevron { transform:translateY(2px) rotate(225deg); }
 .stage2-workspace .split-stage2 {
   --list-width:400px;
   --pane-height:max(465px,calc(100dvh - 292px));
   --favorite-width:36px;
   gap:8px;
 }
-.stage2-workspace.filters-collapsed .split-stage2 { --pane-height:max(465px,calc(100dvh - 173px)); }
 .candidate-list-panel {
   display:grid;
   grid-template-rows:minmax(0,1fr);
@@ -697,7 +671,6 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   }
   .candidate-list-panel { height:auto; }
   .candidate-list-panel > .table-wrap { max-height:350px; }
-  .stage2-workspace.filters-collapsed .split-stage2 > .chart { height:var(--pane-height); }
 }
 @media(max-width:640px) {
   .top {
@@ -757,8 +730,7 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   }
   .candidate-filter-panel .filters form,.candidate-checks { grid-column:1 / -1; }
   .candidate-filter-panel .filters select { padding-inline:4px; font-size:.6875rem; }
-  .stage2-workspace .split-stage2 > .chart,
-  .stage2-workspace.filters-collapsed .split-stage2 > .chart { height:470px; }
+  .stage2-workspace .split-stage2 > .chart { height:470px; }
   .chart-actions { gap:4px; }
   .chart-actions button { padding-inline:5px; font-size:.6875rem; }
 }

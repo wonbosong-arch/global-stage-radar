@@ -64,7 +64,6 @@ const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [k
   chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {},
 }]));
 views.stocks.market = us;
-views.stage2.filtersHidden = false;
 try {
   const saved = JSON.parse(localStorage.getItem("radar-sites-view-preferences") || "{}");
   for (const [key, state] of Object.entries(views)) {
@@ -720,23 +719,10 @@ function listPage() {
   if (active === "stocks" && (state.route || state.sectorRoute)) modes.append(button("← 업종 목록", () => openView("sectors")),
     button("전체 종목", () => { state.route = null; update("market", state.market); }));
   if (isStage2) {
-    filterBox.id = "stage2-filter-panel";
-    const toolbar = div("candidate-toolbar");
-    const caption = el("span");
-    const filterToggle = button(null, () => {
-      state.filtersHidden = !state.filtersHidden;
-      syncFilterVisibility();
-    }, { class: "filter-toggle", "aria-controls": filterBox.id });
-    filterToggle.append(caption, el("span", null, { "aria-hidden": "true", class: "filter-chevron" }));
-    function syncFilterVisibility() {
-      filterBox.hidden = Boolean(state.filtersHidden);
-      node.classList.toggle("filters-collapsed", filterBox.hidden);
-      filterToggle.setAttribute("aria-expanded", String(!filterBox.hidden));
-      caption.textContent = filterBox.hidden ? "필터 표시" : "필터 숨기기";
-    }
-    syncFilterVisibility();
-    toolbar.append(node.firstElementChild, modes, filterToggle);
-    node.append(toolbar);
+    modes.classList.add("list-view-controls");
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "보기 방식");
+    filterBox.append(modes);
   } else {
     node.append(modes);
   }
