@@ -613,7 +613,7 @@ function listPage() {
   const filterBox = isStage2 ? div("candidate-filter-panel") : node;
   if (isStage2) {
     node.classList.add("stage2-workspace");
-    node.firstElementChild.classList.add("visually-hidden");
+    node.firstElementChild.classList.add("workspace-heading");
     node.append(filterBox);
   }
   const filter = div("filters");
@@ -735,7 +735,7 @@ function listPage() {
       caption.textContent = filterBox.hidden ? "필터 표시" : "필터 숨기기";
     }
     syncFilterVisibility();
-    toolbar.append(modes, filterToggle);
+    toolbar.append(node.firstElementChild, modes, filterToggle);
     node.append(toolbar);
   } else {
     node.append(modes);
@@ -1068,9 +1068,10 @@ function plot(canvas, output, rows, scale, period, axis) {
       context.fillStyle = "#485b76";
       context.fillText(label, 2, lineY + 4, left - 5);
     }
+    const [up, down] = active === "stage2" ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
     for (const bar of data) {
       const at = x(bar), open = y(bar[1]), close = y(bar[4]);
-      context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? "#1aa894" : "#fb3f48";
+      context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? up : down;
       context.beginPath();
       context.moveTo(at, y(bar[2]));
       context.lineTo(at, y(bar[3]));
