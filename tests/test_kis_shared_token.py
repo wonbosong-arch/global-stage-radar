@@ -232,6 +232,21 @@ class SharedKISTokenTests(unittest.TestCase):
         self.assertEqual(self.session.get.call_count, 2)
         self.session.post.assert_called_once()
 
+    def test_transient_price_retry_cannot_reset_token_replay_budget(self):
+        self.store.write(TokenState(OLD_TOKEN, self.now + 3600), None)
+        self.session.post.return_value = issued(NEW_TOKEN, self.now + 3600)
+        self.session.get.side_effect = [
+            response({"rt_cd": "1", "msg_cd": "EGW00121"}, 401),
+            response({}, 503),
+            response({"rt_cd": "1", "msg_cd": "EGW00121"}, 401),
+        ]
+        client = self.provider()
+        with patch("kis_auth.time.sleep"), self.assertRaisesRegex(KISError, "replacement token rejected"):
+            client.daily_bars("AAPL", pause_seconds=0)
+        self.assertEqual(self.session.get.call_count, 3)
+        self.session.post.assert_called_once()
+        self.assertTrue(self.store.read()[0].rejected)
+
     def test_unconfirmed_auth_status_does_not_trigger_refresh_and_errors_are_safe(self):
         self.store.write(TokenState(OLD_TOKEN, self.now + 3600), None)
         leaked = " ".join((OLD_TOKEN, APP_KEY, APP_SECRET))

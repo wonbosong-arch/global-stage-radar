@@ -61,11 +61,13 @@ class KISDomesticPrices(KISOverseasPrices):
                 "FID_PERIOD_DIV_CODE": "D",
                 "FID_ORG_ADJ_PRC": "0",
             }
+            original_authorization = headers["authorization"]
             payload = None
             for attempt in range(4):
                 try:
                     response, payload = request_with_token_recovery(
-                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds)
+                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds),
+                        allow_refresh=headers["authorization"] == original_authorization,
                     )
                 except requests.RequestException:
                     if attempt < 3:

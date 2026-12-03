@@ -46,7 +46,7 @@ def _credential(name: str, explicit: str | None = None) -> str:
     return value
 
 
-def request_with_token_recovery(client, path, headers, params, pause_seconds):
+def request_with_token_recovery(client, path, headers, params, pause_seconds, *, allow_refresh):
     """Send a paced KIS read and replay it once on a confirmed token rejection."""
     for attempt in range(2):
         elapsed = time.monotonic() - client._last_request_at
@@ -65,7 +65,7 @@ def request_with_token_recovery(client, path, headers, params, pause_seconds):
         ):
             return response, payload
         rejected = headers["authorization"].removeprefix("Bearer ")
-        if attempt:
+        if attempt or not allow_refresh:
             client._auth.reject(rejected)
             raise KISError(f"KIS token request failed: replacement token rejected ({code}).")
         headers["authorization"] = f"Bearer {client._auth.get(rejected=rejected)}"
@@ -139,11 +139,13 @@ class KISOverseasPrices:
             }
             # KIS limits apply across requests, including consecutive symbols.
             # Retry only known transient/rate-limit failures, with bounded backoff.
+            original_authorization = headers["authorization"]
             payload = None
             for attempt in range(4):
                 try:
                     response, payload = request_with_token_recovery(
-                        self, DAILY_PATH, headers, params, max(0.0, pause_seconds)
+                        self, DAILY_PATH, headers, params, max(0.0, pause_seconds),
+                        allow_refresh=headers["authorization"] == original_authorization,
                     )
                 except requests.RequestException as exc:
                     if attempt < 3:
@@ -261,11 +263,13 @@ class KISDomesticPrices(KISOverseasPrices):
                 "FID_PERIOD_DIV_CODE": "D",
                 "FID_ORG_ADJ_PRC": "0",
             }
+            original_authorization = headers["authorization"]
             payload = None
             for attempt in range(4):
                 try:
                     response, payload = request_with_token_recovery(
-                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds)
+                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds),
+                        allow_refresh=headers["authorization"] == original_authorization,
                     )
                 except requests.RequestException:
                     if attempt < 3:

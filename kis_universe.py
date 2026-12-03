@@ -48,10 +48,14 @@ def _request_ranking(client, path, tr_id, params, continuation=False):
     }
     if continuation:
         headers["tr_cont"] = "N"
+    original_authorization = headers["authorization"]
     last_error = None
     for attempt in range(4):
         try:
-            response, payload = request_with_token_recovery(client, path, headers, params, 1.0)
+            response, payload = request_with_token_recovery(
+                client, path, headers, params, 1.0,
+                allow_refresh=headers["authorization"] == original_authorization,
+            )
         except requests.RequestException as exc:
             last_error = KISError(f"KIS ranking network request failed: {type(exc).__name__}")
             if attempt < 3:
