@@ -31,6 +31,7 @@ function syntheticSnapshot() {
     row("URTH", "market_etf", { display_name: "선진국", market_menu_group: "글로벌 시장" }),
     row("IEMG", "market_etf", { display_name: "신흥국", market_menu_group: "글로벌 시장" }),
     row("SPY", "market_etf", { display_name: "미국", market_menu_group: "국가", ret26_pct: 12 }),
+    row("EWJ", "market_etf", { market: "Japan", display_name: "일본", market_menu_group: "국가" }),
     row("QQQ", "benchmark", { market_menu_group: "국가" }),
     row("MCHI", "market_etf", { market: "China", display_name: "중국", market_menu_group: "국가" }),
     row("EWH", "market_etf", { market: "Hong Kong", display_name: "홍콩 자체 시장", market_menu_group: "국가" }),
@@ -48,7 +49,8 @@ function syntheticSnapshot() {
     row("XLF", "sector_etf", { sector: "Financials" }),
     row("SMH", "sector_etf", { sector: "Semiconductors" }),
     row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
-    row("2640", "research_sector_etf", { market_menu_group: "국가", scope: "japan-research", market: "Japan", exchange: "TSE", sector: "게임·애니메이션" }),
+    row("2640", "research_sector_etf", { market_menu_group: "국가", scope: "japan-research", market: "Japan",
+      exchange: "TSE", sector: "게임·애니메이션", stage2_research_comparable: true }),
     row("2646", "research_sector_etf", { scope: "japan-research", market: "Japan", sector: "금속·소재" }),
     row("512880", "sector_etf", { market: "China", exchange: "SHS", sector: "Financials - brokerage" }),
     row("512000", "research_sector_etf", { ...chinaMarket, sector: "Batteries",
@@ -65,7 +67,7 @@ function syntheticSnapshot() {
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
-  stocks.push(row("9766", "stock", { ...japan, stage2_research_comparable: true, stage_label: "Stage 2B" }),
+  stocks.push(row("9766", "stock", { ...japan, name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B" }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
@@ -74,9 +76,11 @@ function syntheticSnapshot() {
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
     us_research_histories: stocks.length - 2, us_research_stage_comparable: stocks.length - 2 }, status: {}, weekly_stage: {},
     rows: [...markets, ...sectors, ...stocks] };
-  const bars = (count, step, offset) => Array.from({ length: count }, (_, index) => {
+  const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
-    return [date, 100 + index, 102 + index, 99 + index, 101 + index, 1000 + index, 90 + index];
+    const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? 100 : 1;
+    return [date, (100 + index) * priceFactor, (102 + index) * priceFactor, (99 + index) * priceFactor,
+      (101 + index) * priceFactor, 1000 + index, (90 + index) * priceFactor];
   });
   const data = new Map();
   for (const { id, symbol, price_available } of catalog.rows) {
@@ -84,7 +88,7 @@ function syntheticSnapshot() {
     const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
-    data.get(name)[id] = { weekly: bars(180, 7, offset), daily: bars(250, 1, offset) };
+    data.get(name)[id] = { weekly: bars(symbol, 180, 7, offset), daily: bars(symbol, 250, 1, offset) };
   }
   data.set("catalog.json.gz", catalog);
   const files = new Map([...data].map(([name, body]) => [name, gzipSync(JSON.stringify(body))]));
@@ -156,11 +160,30 @@ const browser = await chromium.launch({
   ...(process.env.RADAR_CHROMIUM ? { executablePath: process.env.RADAR_CHROMIUM } : {}),
   args: ["--no-sandbox"],
 });
+
+async function assertDesktopTable(page, lastColumn) {
+  const pane = page.locator(".split .table-wrap");
+  assert.equal((await pane.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
+  const { columnRight, visibleWidth } = await pane.locator("thead th.col-" + lastColumn).evaluate(header => {
+    const table = header.closest(".table-wrap");
+    return { columnRight: header.getBoundingClientRect().right - table.getBoundingClientRect().left,
+      visibleWidth: table.clientWidth + 1 };
+  });
+  assert(columnRight <= visibleWidth, lastColumn + " ends at " + columnRight + "px of " + visibleWidth + "px");
+}
+
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
+    if (fixture) await page.addInitScript(() => {
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (label, x, ...args) {
+        if (x === 2) (this.canvas.axisLabels ??= []).push(label);
+        fillText.call(this, label, x, ...args);
+      };
+    });
     const startup = performance.now();
     await page.goto(origin);
     if (packagePath && width === 1440) {
@@ -180,6 +203,12 @@ try {
       await page.getByRole("heading", { name: label, exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
     };
+    const checkPriceTicks = async pattern => {
+      await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+      const ticks = await page.locator("canvas").evaluate(canvas => canvas.axisLabels.slice(-9, -4));
+      assert.equal(new Set(ticks).size, 5);
+      for (const tick of ticks) assert.match(tick, pattern);
+    };
     await navigate("국가 및 원자재");
     await page.getByRole("button", { name: "전세계", exact: true }).click();
     await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
@@ -190,10 +219,10 @@ try {
     await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);
-    const gridLogs = page.locator(".grid-card").getByRole("button", { name: "로그", exact: true });
+    const gridLogs = page.locator(".grid-card").getByRole("switch", { name: "로그", exact: true });
     await gridLogs.first().click();
-    assert.equal(await gridLogs.first().getAttribute("aria-pressed"), "false");
-    assert.equal(await gridLogs.nth(1).getAttribute("aria-pressed"), "true");
+    assert.equal(await gridLogs.first().getAttribute("aria-checked"), "false");
+    assert.equal(await gridLogs.nth(1).getAttribute("aria-checked"), "true");
     if (fixture) {
       const next = page.getByRole("button", { name: "다음", exact: true });
       const pagerTop = await next.evaluate(element => element.getBoundingClientRect().top);
@@ -204,9 +233,12 @@ try {
       await page.getByLabel("그룹", { exact: true }).selectOption("귀금속");
       await table.getByRole("button", { name: "금", exact: true }).waitFor();
       assert.equal(await table.locator("tbody .asset-name").count(), 1);
+      await checkPriceTicks(/^0\.000\d*[1-9]$/);
+      await page.getByRole("switch", { name: "로그" }).click();
+      await checkPriceTicks(/^0\.000\d*[1-9]$/);
       await page.getByLabel("그룹", { exact: true }).selectOption("");
       if (width === 1440) {
-        assert.equal((await table.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
+        await assertDesktopTable(page, "stage_label");
         const clipped = table.getByRole("button", { name: /긴 국가 이름 0$/ });
         await clipped.hover();
         await page.getByRole("tooltip").filter({ hasText: /긴 국가 이름 0$/ }).waitFor();
@@ -232,20 +264,23 @@ try {
       assert(marketOptions.includes("중국 본토") && marketOptions.includes("홍콩"));
       assert(!marketOptions.includes("홍콩 상장 대형주"));
       const names = await table.locator("tbody .asset-name").allTextContents();
-      const expected = ["미국", "중국 본토", "홍콩", "금", "Bitcoin",
+      const expected = ["미국", "일본", "중국 본토", "홍콩", "금", "비트코인",
         ...Array.from({ length: 22 }, (_, index) => "상세 지역명을 보여 주는 긴 국가 이름 " + index)];
       assert.deepEqual(names.sort(), expected.sort());
+      await table.getByRole("button", { name: "비트코인", exact: true }).click();
+      await checkPriceTicks(/^\d{1,3},\d{3}$/);
       await page.getByRole("button", { name: "히트맵", exact: true }).click();
       const heatNames = await page.locator(".heat-grid button").evaluateAll(buttons =>
         buttons.map(button => button.firstChild.textContent));
-      assert.deepEqual(heatNames.sort(), expected);
+      const tileNames = expected.map(name => name === "비트코인" ? "Bitcoin" : name);
+      assert.deepEqual(heatNames.sort(), tileNames.sort());
       await page.getByRole("button", { name: "3×3", exact: true }).click();
       const gridNames = await page.locator(".grid-card h2").allTextContents();
       while (await next.isEnabled()) {
         await next.click();
         gridNames.push(...await page.locator(".grid-card h2").allTextContents());
       }
-      assert.deepEqual(gridNames.sort(), [...expected, "전세계", "선진국", "신흥국"].sort());
+      assert.deepEqual(gridNames.sort(), [...tileNames, "전세계", "선진국", "신흥국"].sort());
 
       await page.getByRole("button", { name: "목록", exact: true }).click();
       for (const [marketName, symbol, sectorSymbol, benchmark, strength] of [
@@ -271,6 +306,7 @@ try {
       }
     }
     await navigate("업종");
+    if (width === 1440) await assertDesktopTable(page, "stage_label");
     if (fixture) {
       const marketFilter = page.getByLabel("국가 / 시장", { exact: true });
       const sectorFilter = page.getByRole("combobox", { name: "업종", exact: true });
@@ -321,6 +357,7 @@ try {
     assert.equal(await stockMarket.inputValue(), "United States");
     assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
       ["☆", "티커", "26주 수익률", "Stage", "시가총액($B)", "1년 수익률"]);
+    if (width === 1440) await assertDesktopTable(page, "market_cap_usd");
     if (fixture) {
       const sectorFilter = page.getByRole("combobox", { name: "업종", exact: true });
       assert.equal(await sectorFilter.locator('option[value="기술"]').textContent(), "미국 · 기술");
@@ -329,30 +366,80 @@ try {
       await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
       await page.getByRole("button", { name: "일봉", exact: true }).click();
-      await page.getByRole("button", { name: "로그", exact: true }).click();
+      await page.getByRole("switch", { name: "로그", checked: false }).click();
       await page.reload();
       await page.getByRole("button", { name: "일봉", exact: true, pressed: true }).waitFor();
-      await page.getByRole("button", { name: "로그", exact: true, pressed: true }).waitFor();
+      await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
       const search = page.getByRole("searchbox", { name: "이 목록에서 검색" });
       await search.fill("ST104");
       await search.press("Enter");
       assert.equal(await page.locator("tbody tr").count(), 1);
     }
     await navigate("Stage 2 후보");
+    const candidateGroups = page.getByRole("group", { name: "자산 구분" });
+    const candidateCount = async () => (await page.locator(".data-range").count())
+      ? Number((await page.locator(".data-range").textContent()).split("개")[0].replaceAll(",", "")) : 0;
+    const allCount = await candidateCount();
+    assert(allCount > 0);
+    assert.equal(await candidateGroups.getByRole("button", { name: "전체", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 5), ["☆", "이름", "신규", "Stage", "26주 수익률"]);
+    if (width === 1440) await assertDesktopTable(page, "ret26_pct");
+    let groupedCount = 0;
+    for (const group of ["국가 및 원자재", "업종", "종목"]) {
+      await candidateGroups.getByRole("button", { name: group, exact: true }).click();
+      groupedCount += await candidateCount();
+      assert.equal(await candidateGroups.getByRole("button", { pressed: true }).count(), 1);
+      assert.equal(await page.getByRole("combobox", { name: "업종", exact: true }).isDisabled(), group === "국가 및 원자재");
+      if (fixture && group !== "종목") {
+        const names = await page.locator("tbody .asset-name").allTextContents();
+        for (const name of group === "업종" ? ["미국 · 반도체", "일본 · 게임·애니메이션"] : ["일본", "금", "비트코인"]) {
+          assert(names.includes(name), name);
+        }
+      }
+    }
+    assert.equal(groupedCount, allCount);
+    const joinedPeriods = page.getByRole("group", { name: "차트 주기" });
+    assert(await joinedPeriods.evaluate(group => {
+      const [daily, weekly] = group.querySelectorAll("button");
+      return getComputedStyle(group).borderLeftWidth === "1px" && getComputedStyle(weekly).borderLeftWidth === "1px"
+        && getComputedStyle(daily).borderLeftWidth === "0px" && getComputedStyle(weekly).borderRightWidth === "0px"
+        && daily.getBoundingClientRect().right === weekly.getBoundingClientRect().left;
+    }));
     if (fixture) {
+      await page.goto(origin + "/?view=stage2&scope=japan-research&assetType=crypto_asset&benchmark=2640");
+      await candidateGroups.waitFor();
+      assert.equal(await candidateCount(), allCount);
+      assert.equal(await page.getByLabel("분석 범위").count(), 0);
+      assert.equal(await page.getByLabel("자산 영역").count(), 0);
+      const sector = page.getByRole("combobox", { name: "업종", exact: true });
+      await page.getByLabel("국가 / 시장").selectOption("South Korea");
+      await sector.selectOption("Semiconductors");
+      await candidateGroups.getByRole("button", { name: "국가 및 원자재", exact: true }).click();
+      assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "");
+      assert.equal(await sector.inputValue(), "");
+      assert(await candidateCount() > 1);
+      await candidateGroups.getByRole("button", { name: "종목", exact: true }).click();
       await page.getByLabel("국가 / 시장").selectOption("Japan");
-      await page.getByLabel("분석 범위").selectOption("japan-research");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
-      await page.getByLabel("후보 유형").selectOption("Stage 2A");
+      const stage = page.getByRole("combobox", { name: "Stage", exact: true });
+      await stage.selectOption("Stage 2A");
       assert.equal(await page.locator("tbody .asset-name").count(), 0);
-      await page.getByLabel("후보 유형").selectOption("Stage 2B");
+      await stage.selectOption("Stage 2B");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
+      const search = page.getByRole("searchbox", { name: "이름·티커 검색" });
+      for (const query of ["일본 테스트 종목", "9766"]) {
+        await search.fill(query);
+        await search.press("Enter");
+        assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
+      }
     }
     await navigate("차트 비교");
     await page.locator("canvas").first().waitFor();
     await page.locator(".readout").first().getByText(/거래량/).waitFor();
     assert.equal(await page.locator(".compare canvas").count(), 2);
+    await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
     await page.getByRole("button", { name: "일봉", exact: true }).click();
+    await page.getByRole("switch", { name: "로그", checked: false }).waitFor();
     if (fixture && width === 1440) {
       const top = page.locator(".compare canvas").first();
       const bottom = page.locator(".compare canvas").last();

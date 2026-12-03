@@ -206,10 +206,14 @@ h3 {
   font-size:.875rem;
 }
 .split {
+  --list-width:24rem;
   display:grid;
-  grid-template-columns:minmax(0,min(35%,390px)) minmax(0,1fr);
+  grid-template-columns:minmax(0,min(var(--list-width),calc(100% - 17rem))) minmax(0,1fr);
   gap:.75rem;
 }
+.split-markets,.split-sectors { --list-width:26rem; }
+.split-stage2 { --list-width:27rem; }
+.split-stocks { --list-width:31rem; }
 .table-wrap {
   overflow:auto;
   max-height:var(--pane-height);
@@ -267,6 +271,7 @@ table th.col-favorite,table th:is(.col-name,.col-ticker,.col-sector) { z-index:2
 .col-ret26_pct,.col-ret1y_pct,.col-market_cap_usd,.col-marketRS,.col-sectorRS,.col-slope4_pct,.col-ma30_distance_pct {
   text-align:right;
 }
+.col-ret26_pct { min-width:100px; }
 .asset-name { display:block; width:100%; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .favorite-star {
   font-size:1rem;
@@ -355,6 +360,51 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
 .filters select { max-width:min(14rem,82vw); }
 .segmented { display:flex; gap:.25rem; align-items:center; }
 .segmented button,.controls button,.drilldown { font-size:.8125rem; padding:.25rem .5rem; }
+.joined-control {
+  display:inline-flex;
+  width:fit-content;
+  flex-wrap:nowrap;
+  align-items:stretch;
+  gap:0;
+  border:1px solid #afc8ed;
+  border-radius:.5rem;
+  background:var(--white);
+}
+.joined-control button { border:0; border-radius:0; }
+.joined-control button:first-child { border-radius:.45rem 0 0 .45rem; }
+.joined-control button:last-child { border-radius:0 .45rem .45rem 0; }
+.joined-control button + button { border-left:1px solid #afc8ed; }
+.joined-control button:focus-visible { outline-offset:-2px; }
+.chart-controls { align-items:center; }
+.chart-controls .joined-control button { min-width:2rem; }
+.controls .log-switch {
+  display:inline-flex;
+  align-items:center;
+  gap:.35rem;
+  padding:.2rem;
+  background:transparent;
+  border:0;
+}
+.switch-track {
+  display:flex;
+  align-items:center;
+  width:2rem;
+  height:1.125rem;
+  padding:.125rem;
+  border-radius:1rem;
+  background:#65748b;
+}
+.switch-track::before {
+  content:"";
+  width:.875rem;
+  height:.875rem;
+  border-radius:50%;
+  background:var(--white);
+}
+.log-switch[aria-checked=true] .switch-track {
+  justify-content:flex-end;
+  background:var(--accent);
+}
 .global-markets,.briefing-grid {
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
