@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile, copyFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -6,7 +7,9 @@ const root = new URL("./", import.meta.url);
 const files = ["index.html", "app.js", "app.css"];
 const names = ["page", "script", "styles"];
 const assets = await Promise.all(files.map(file => readFile(new URL("worker/" + file, root), "utf8")));
-const branding = new URL("../briefing_assets/", root);
+// The Sites source repository mirrors this directory and carries the shared artwork alongside it.
+const standaloneBranding = new URL("briefing_assets/", root);
+const branding = existsSync(standaloneBranding) ? standaloneBranding : new URL("../briefing_assets/", root);
 const references = [...new Set(assets[2].match(/radar-asset:[A-Za-z-]+\.(?:png|svg)/g))];
 const artwork = await Promise.all(references.map(async ref => {
   const filename = ref.slice("radar-asset:".length);
