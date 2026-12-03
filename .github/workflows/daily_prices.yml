@@ -68,6 +68,7 @@ jobs:
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_daily_prices.py
       - name: Publish price-refresh summary and symbol-level warnings
         if: always() && steps.scheduled_collection.outputs.skip != 'true' && steps.refresh_prices.outputs.closed != 'true'

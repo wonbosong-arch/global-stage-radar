@@ -65,6 +65,7 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_sector_benchmark_prices.py
       - name: Fetch pending candidate history into isolated snapshot
         if: steps.scheduled_collection.outputs.skip != 'true'
@@ -76,6 +77,7 @@ jobs:
           CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '6300' || inputs.refresh_budget_seconds || '900' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_candidate_prices.py
       - name: Record failure details when candidate refresh fails
         if: always() && steps.scheduled_collection.outcome == 'success' && steps.scheduled_collection.outputs.skip != 'true'

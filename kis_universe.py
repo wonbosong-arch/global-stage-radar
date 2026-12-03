@@ -7,7 +7,8 @@ from io import BytesIO
 import zipfile
 import pandas as pd
 import requests
-from kis_provider import KISError
+from kis_auth import safe_kis_error_code
+from kis_provider import KISError, request_with_token_recovery
 
 
 def _ranking_response_structure(payload, headers):
@@ -47,36 +48,29 @@ def _request_ranking(client, path, tr_id, params, continuation=False):
     }
     if continuation:
         headers["tr_cont"] = "N"
+    original_authorization = headers["authorization"]
     last_error = None
     for attempt in range(4):
-        elapsed = time.monotonic() - client._last_request_at
-        if client._last_request_at and elapsed < 1.0:
-            time.sleep(1.0 - elapsed)
         try:
-            response = client.session.get(
-                client.base_url + path, headers=headers, params=params, timeout=client.timeout
+            response, payload = request_with_token_recovery(
+                client, path, headers, params, 1.0,
+                allow_refresh=headers["authorization"] == original_authorization,
             )
         except requests.RequestException as exc:
-            client._last_request_at = time.monotonic()
             last_error = KISError(f"KIS ranking network request failed: {type(exc).__name__}")
             if attempt < 3:
                 time.sleep(2 ** attempt)
                 continue
-            raise last_error from exc
-        client._last_request_at = time.monotonic()
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
+            raise last_error from None
+        payload = payload or {}
         code = str(payload.get("msg_cd", ""))
         if response.ok and str(payload.get("rt_cd", "")) == "0":
             client._last_ranking_response_structure = _ranking_response_structure(
                 payload, getattr(response, "headers", {})
             )
             return payload, str(getattr(response, "headers", {}).get("tr_cont", ""))
-        message = str(payload.get("msg1", response.text[:250]))
         last_error = KISError(
-            f"KIS market-cap ranking failed: {message} ({code or response.status_code}); "
+            f"KIS market-cap ranking failed: HTTP {response.status_code} ({safe_kis_error_code(code)}); "
             f"endpoint={path}; request_param_keys={sorted(str(key) for key in params)}"
         )
         # KIS can report rate limits as HTTP 500.

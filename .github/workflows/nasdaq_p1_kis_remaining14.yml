@@ -48,6 +48,7 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: |
           # Stable cohort slots 2..15 exclude the two symbols probed by #252.
           # The CLI verifies the source receipt and local master/SEC joins

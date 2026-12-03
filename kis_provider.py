@@ -14,9 +14,11 @@ from typing import Any
 import pandas as pd
 import requests
 
+from kis_auth import KISError, KISTokenAuth, TOKEN_REJECTION_CODES, response_payload, safe_kis_error_code
+from kis_token_store import configured_token_store
+
 LIVE_BASE_URL = "https://openapi.koreainvestment.com:9443"
 PAPER_BASE_URL = "https://openapivts.koreainvestment.com:29443"
-TOKEN_PATH = "/oauth2/tokenP"
 DAILY_PATH = "/uapi/overseas-price/v1/quotations/dailyprice"
 DAILY_TR_ID = "HHDFS76240000"
 
@@ -34,10 +36,6 @@ def _drop_invalid_ohlc_rows(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.loc[~invalid_ohlc].copy().reset_index(drop=True)
 
 
-class KISError(RuntimeError):
-    """Raised when KIS authentication or price retrieval fails."""
-
-
 def _credential(name: str, explicit: str | None = None) -> str:
     value = explicit or os.getenv(name, "")
     if not value:
@@ -46,6 +44,31 @@ def _credential(name: str, explicit: str | None = None) -> str:
             "do not paste API credentials into chat or commit them to GitHub."
         )
     return value
+
+
+def request_with_token_recovery(client, path, headers, params, pause_seconds, *, allow_refresh):
+    """Send a paced KIS read and replay it once on a confirmed token rejection."""
+    for attempt in range(2):
+        elapsed = time.monotonic() - client._last_request_at
+        if client._last_request_at and elapsed < pause_seconds:
+            time.sleep(pause_seconds - elapsed)
+        try:
+            response = client.session.get(
+                client.base_url + path, headers=headers.copy(), params=params, timeout=client.timeout
+            )
+        finally:
+            client._last_request_at = time.monotonic()
+        payload = response_payload(response, default=None)
+        code = (payload or {}).get("msg_cd")
+        if not isinstance(code, str) or code not in TOKEN_REJECTION_CODES or (
+            response.ok and str(payload.get("rt_cd")) == "0"
+        ):
+            return response, payload
+        rejected = headers["authorization"].removeprefix("Bearer ")
+        if attempt or not allow_refresh:
+            client._auth.reject(rejected)
+            raise KISError(f"KIS token request failed: replacement token rejected ({code}).")
+        headers["authorization"] = f"Bearer {client._auth.get(rejected=rejected)}"
 
 
 class KISOverseasPrices:
@@ -68,58 +91,13 @@ class KISOverseasPrices:
         self.base_url = PAPER_BASE_URL if paper else LIVE_BASE_URL
         self.timeout = timeout
         self.session = session or requests.Session()
-        self._token: str | None = None
-        self._token_expiry = 0.0
+        store = configured_token_store(self.base_url, self.app_key)
+        self._auth = KISTokenAuth(self.session, self.base_url, self.app_key, self.app_secret, timeout, store)
         # Throttle requests across symbols as well as pagination pages.
         self._last_request_at = 0.0
 
     def _get_token(self) -> str:
-        if self._token and time.time() < self._token_expiry:
-            return self._token
-        response = None
-        for attempt in range(2):
-            response = self.session.post(
-                self.base_url + TOKEN_PATH,
-                json={
-                    "grant_type": "client_credentials",
-                    "appkey": self.app_key,
-                    "appsecret": self.app_secret,
-                },
-                headers={"content-type": "application/json; charset=utf-8"},
-                timeout=self.timeout,
-            )
-            if response.ok:
-                break
-            detail = response.text[:400].replace("\\n", " ").replace("\\r", " ")
-            # KIS limits token issuance to one request per minute per app. Separate
-            # scheduled jobs can start together after a deployment and collide even
-            # when the credentials are valid. Retry this specific rate-limit response
-            # once after the provider's one-minute window; do not retry bad credentials.
-            if attempt == 0 and "EGW00133" in detail:
-                time.sleep(65)
-                continue
-            # Include the provider's diagnostic response (truncated) so hosted
-            # deployments can distinguish bad credentials from environment/permission issues.
-            # The request credentials are never included in this message.
-            raise KISError(
-                f"KIS token request failed (HTTP {response.status_code}). "
-                f"Provider response: {detail or 'empty response'}. "
-                "Verify that KIS_APP_KEY and KIS_APP_SECRET are the matching pair for the live-investment app."
-            )
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise KISError(
-                f"KIS token response was not valid JSON (HTTP {response.status_code}): "
-                f"{response.text[:300]}"
-            ) from exc
-        token = payload.get("access_token")
-        if not token:
-            raise KISError(f"KIS token response did not include access_token: {payload.get('msg1', 'unknown error')}")
-        expires_in = int(payload.get("expires_in", 86400))
-        self._token = str(token)
-        self._token_expiry = time.time() + max(60, expires_in - 120)
-        return self._token
+        return self._auth.get()
 
     def daily_bars(
         self,
@@ -161,42 +139,33 @@ class KISOverseasPrices:
             }
             # KIS limits apply across requests, including consecutive symbols.
             # Retry only known transient/rate-limit failures, with bounded backoff.
+            original_authorization = headers["authorization"]
             payload = None
             for attempt in range(4):
-                elapsed = time.monotonic() - self._last_request_at
-                if self._last_request_at and elapsed < max(0.0, pause_seconds):
-                    time.sleep(max(0.0, pause_seconds) - elapsed)
                 try:
-                    response = self.session.get(
-                        self.base_url + DAILY_PATH,
-                        headers=headers,
-                        params=params,
-                        timeout=self.timeout,
+                    response, payload = request_with_token_recovery(
+                        self, DAILY_PATH, headers, params, max(0.0, pause_seconds),
+                        allow_refresh=headers["authorization"] == original_authorization,
                     )
                 except requests.RequestException as exc:
-                    self._last_request_at = time.monotonic()
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS network request failed for {symbol} after retries: {type(exc).__name__}") from exc
-                self._last_request_at = time.monotonic()
-
-                body = response.text[:500]
+                    raise KISError(f"KIS network request failed for {symbol} after retries: {type(exc).__name__}") from None
                 retryable_http = response.status_code in {429, 500, 502, 503, 504}
                 if not response.ok:
                     if retryable_http and attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
                     raise KISError(
-                        f"KIS price request failed for {symbol} (HTTP {response.status_code}): {body}"
+                        f"KIS price request failed for {symbol} (HTTP {response.status_code}) "
+                        f"({safe_kis_error_code((payload or {}).get('msg_cd'))})"
                     )
-                try:
-                    payload = response.json()
-                except ValueError as exc:
+                if payload is None:
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS returned invalid JSON for {symbol} after retries.") from exc
+                    raise KISError(f"KIS returned invalid JSON for {symbol} after retries.")
 
                 # KIS documents rt_cd="0" as success. A missing code is
                 # an unknown response, not proof of success.
@@ -208,7 +177,7 @@ class KISOverseasPrices:
                     continue
                 raise KISError(
                     f"KIS price request failed for {symbol}: "
-                    f"{payload.get('msg1', 'unknown error')} ({msg_code or 'no error code'})"
+                    f"({safe_kis_error_code(msg_code)})"
                 )
             rows = payload.get("output2") or []
             if not rows:
@@ -294,40 +263,32 @@ class KISDomesticPrices(KISOverseasPrices):
                 "FID_PERIOD_DIV_CODE": "D",
                 "FID_ORG_ADJ_PRC": "0",
             }
+            original_authorization = headers["authorization"]
             payload = None
             for attempt in range(4):
-                elapsed = time.monotonic() - self._last_request_at
-                if self._last_request_at and elapsed < max(0.0, pause_seconds):
-                    time.sleep(max(0.0, pause_seconds) - elapsed)
                 try:
-                    response = self.session.get(
-                        self.base_url + self.DOMESTIC_DAILY_PATH,
-                        headers=headers,
-                        params=params,
-                        timeout=self.timeout,
+                    response, payload = request_with_token_recovery(
+                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds),
+                        allow_refresh=headers["authorization"] == original_authorization,
                     )
-                except requests.RequestException as exc:
-                    self._last_request_at = time.monotonic()
+                except requests.RequestException:
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS Korea network request failed for {symbol} after retries.") from exc
-                self._last_request_at = time.monotonic()
+                    raise KISError(f"KIS Korea network request failed for {symbol} after retries.") from None
                 if not response.ok:
                     if response.status_code in {429, 500, 502, 503, 504} and attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
                     raise KISError(
-                        f"KIS Korea price request failed for {symbol} (HTTP {response.status_code}): "
-                        f"{response.text[:300]}"
+                        f"KIS Korea price request failed for {symbol} (HTTP {response.status_code}) "
+                        f"({safe_kis_error_code((payload or {}).get('msg_cd'))})"
                     )
-                try:
-                    payload = response.json()
-                except ValueError as exc:
+                if payload is None:
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS Korea returned invalid JSON for {symbol}.") from exc
+                    raise KISError(f"KIS Korea returned invalid JSON for {symbol}.")
                 if str(payload.get("rt_cd", "")) == "0":
                     break
                 msg_code = str(payload.get("msg_cd", ""))
@@ -336,7 +297,7 @@ class KISDomesticPrices(KISOverseasPrices):
                     continue
                 raise KISError(
                     f"KIS Korea price request failed for {symbol}: "
-                    f"{payload.get('msg1', 'unknown error')} ({msg_code or 'no error code'})"
+                    f"({safe_kis_error_code(msg_code)})"
                 )
 
             rows = payload.get("output2") or []
