@@ -1,4 +1,4 @@
-import { page, script, styles } from "./assets.mjs";
+import { page, script, styles, fonts } from "./assets.mjs";
 
 const identity = "oai-authenticated-user-id";
 const verifiedEmail = "oai-authenticated-user-email";
@@ -48,7 +48,7 @@ function json(value, status = 200) {
 function staticResponse(body, type, pageRequest = false) {
   const headers = { ...noCache, "Content-Type": type };
   if (pageRequest) {
-    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
+    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
   }
   return new Response(body, { headers });
 }
@@ -416,6 +416,10 @@ async function handler(request, env) {
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");
   if (url.pathname === "/app.css") return staticResponse(styles, "text/css; charset=utf-8");
+  if (url.pathname.startsWith("/fonts/")) {
+    const filename = url.pathname.slice("/fonts/".length);
+    if (Object.hasOwn(fonts, filename)) return staticResponse(Uint8Array.from(atob(fonts[filename]), c => c.charCodeAt(0)), "font/woff2");
+  }
   if (url.pathname === "/api/catalog") return json(await data(env));
   if (url.pathname === "/api/runtime") return json(await runtime(env));
   if (url.pathname === "/api/history") {

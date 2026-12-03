@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = new URL("./", import.meta.url);
 const files = ["index.html", "app.js", "app.css"];
-const names = ["page", "script", "styles"];
+const names = ["page", "script", "styles", "fonts"];
 const assets = await Promise.all(files.map(file => readFile(new URL("worker/" + file, root), "utf8")));
 // The Sites source repository mirrors this directory and carries the shared artwork alongside it.
 const standaloneBranding = new URL("briefing_assets/", root);
@@ -18,9 +18,23 @@ const artwork = await Promise.all(references.map(async ref => {
   return [ref, "data:" + type + ";base64," + bytes.toString("base64")];
 }));
 for (const [ref, url] of artwork) assets[2] = assets[2].replaceAll(ref, url);
+const fontDirectory = new URL("fonts/", branding);
+const fontIndex = JSON.parse(await readFile(new URL("index.json", fontDirectory), "utf8"));
+const fontFaces = fontIndex.map(({ file, weight, unicode }) => [
+  "@font-face {",
+  '  font-family: "Radar Noto Sans KR";',
+  '  src: url("/fonts/' + file + '") format("woff2");',
+  "  font-weight: " + weight + ";",
+  "  font-display: swap;",
+  "  unicode-range: " + unicode + ";",
+  "}",
+].join("\n"));
+assets[2] += "\n" + fontFaces.join("\n") + "\n" + await readFile(new URL("worker/stage2.css", root), "utf8");
+assets.push(Object.fromEntries(await Promise.all(fontIndex.map(async ({ file }) =>
+  [file, (await readFile(new URL(file, fontDirectory))).toString("base64")]))));
 const manifest = JSON.parse(await readFile(new URL(".openai/hosting.json", root), "utf8"));
 const api = (await readFile(new URL("worker/api.mjs", root), "utf8"))
-  .replace('import { page, script, styles } from "./assets.mjs";', "");
+  .replace('import { page, script, styles, fonts } from "./assets.mjs";', "");
 const worker = assets.map((value, index) => "const " + names[index] + " = " + JSON.stringify(value) + ";").join("\n") + "\n" + api;
 const target = new URL("dist/", root);
 await rm(target, { recursive: true, force: true });

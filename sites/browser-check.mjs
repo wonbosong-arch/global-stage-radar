@@ -384,6 +384,18 @@ try {
     const chartCard = page.locator(".split-stage2 .chart");
     const candidateSearch = filters.getByRole("searchbox");
     const previousSearch = await candidateSearch.inputValue();
+    await page.evaluate(() => document.fonts.ready);
+    assert(await page.evaluate(() => Array.from(document.fonts).some(font =>
+      font.family.includes("Radar Noto Sans KR") && font.status === "loaded")));
+    assert(await page.locator(".candidate-toolbar h1").isVisible());
+    if (width === 1440) {
+      const centers = await filters.locator(":is(input,select,.joined-control)").evaluateAll(items =>
+        items.map(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        }));
+      assert(Math.max(...centers) - Math.min(...centers) < 2, "Stage 2 filters share one desktop row");
+    }
     const expanded = await chartCard.boundingBox();
     await candidateSearch.fill("XLK");
     await filterToggle.click();
@@ -403,11 +415,19 @@ try {
       lastVisible: pane.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
     }));
     assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
+    assert(await candidateTable.evaluate(pane => {
+      const right = pane.getBoundingClientRect().left + pane.clientWidth;
+      const header = pane.querySelector("th.col-ret26_pct button");
+      const value = document.createRange();
+      value.selectNodeContents(pane.querySelector("td.col-ret26_pct"));
+      return Math.min(right - header.getBoundingClientRect().right, right - value.getBoundingClientRect().right) >= 19;
+    }), "26-week returns clear the vertical scrollbar");
     await candidateTable.evaluate(pane => { pane.scrollLeft = pane.scrollWidth; });
     assert(await candidateTable.evaluate(pane => pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().right
       <= pane.getBoundingClientRect().left + pane.clientWidth + 1));
     await candidateTable.evaluate(pane => { pane.scrollLeft = 0; });
     if (fixture) {
+      assert.equal(await candidateTable.locator("tbody tr").count(), 100);
       const pager = page.locator(".candidate-list-panel .compact-pager");
       const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
       await newOnly.check();
