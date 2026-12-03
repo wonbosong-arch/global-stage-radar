@@ -378,16 +378,18 @@ try {
     }
     await navigate("Stage 2 후보");
     const candidateGroups = page.getByRole("group", { name: "자산 구분" });
-    const filters = page.locator("#stage2-filter-panel");
-    const filterToggle = page.locator('.filter-toggle[aria-controls="stage2-filter-panel"]');
+    const filters = page.locator(".candidate-filter-panel");
+    const viewModes = filters.getByRole("group", { name: "보기 방식" });
     const candidateTable = page.locator(".split-stage2 .table-wrap");
-    const chartCard = page.locator(".split-stage2 .chart");
-    const candidateSearch = filters.getByRole("searchbox");
-    const previousSearch = await candidateSearch.inputValue();
     await page.evaluate(() => document.fonts.ready);
     assert(await page.evaluate(() => Array.from(document.fonts).some(font =>
       font.family.includes("Radar Noto Sans KR") && font.status === "loaded")));
-    assert(await page.locator(".candidate-toolbar h1").isVisible());
+    const heading = page.getByRole("heading", { name: "Stage 2 후보" });
+    assert.equal(await heading.locator("..").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
+    assert.equal(await page.getByRole("button", { name: /필터 (숨기기|표시)/ }).count(), 0);
+    const scopes = await candidateGroups.boundingBox();
+    const modes = await viewModes.boundingBox();
+    assert(modes.x > scopes.x + scopes.width && Math.abs(modes.y - scopes.y) < 2);
     if (width === 1440) {
       const centers = await filters.locator(":is(input,select,.joined-control)").evaluateAll(items =>
         items.map(item => {
@@ -396,19 +398,6 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Stage 2 filters share one desktop row");
     }
-    const expanded = await chartCard.boundingBox();
-    await candidateSearch.fill("XLK");
-    await filterToggle.click();
-    assert.equal(await filterToggle.innerText(), "필터 표시");
-    assert.equal(await filterToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(await filters.isVisible(), false);
-    const collapsed = await chartCard.boundingBox();
-    assert(collapsed.y < expanded.y);
-    if (width === 1440) assert(collapsed.height > expanded.height);
-    await filterToggle.click();
-    assert.equal(await filterToggle.innerText(), "필터 숨기기");
-    assert.equal(await candidateSearch.inputValue(), "XLK");
-    await candidateSearch.fill(previousSearch);
     const edges = await candidateTable.evaluate(pane => ({
       viewport: pane.getBoundingClientRect().left + pane.clientWidth,
       firstExtra: pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().left,
@@ -431,17 +420,16 @@ try {
       const pager = page.locator(".candidate-list-panel .compact-pager");
       const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
       await newOnly.check();
-      await filterToggle.click();
-      assert.equal(await filters.isVisible(), false);
-      await filterToggle.click();
+      await viewModes.getByRole("button", { name: "3×3" }).click();
+      await page.locator(".grid-card").first().waitFor();
+      assert.equal(await newOnly.isChecked(), true);
+      await viewModes.getByRole("button", { name: "목록" }).click();
       assert.equal(await newOnly.isChecked(), true);
       await newOnly.uncheck();
-      await filterToggle.click();
       await pager.getByRole("button", { name: "다음 페이지" }).click();
       assert.match(await pager.innerText(), /2 \/ 2/);
-      assert.equal(await filters.isVisible(), false);
+      assert.equal(await filters.isVisible(), true);
       await pager.getByRole("button", { name: "이전 페이지" }).click();
-      await filterToggle.click();
     }
     const candidateCount = async () => (await page.locator(".data-range").count())
       ? Number((await page.locator(".data-range").textContent()).split("개")[0].replaceAll(",", "")) : 0;
