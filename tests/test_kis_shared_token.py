@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import io
-import multiprocessing
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import traceback
 import unittest
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from botocore.exceptions import ClientError
@@ -38,7 +40,7 @@ class FakeR2:
     def __init__(self, path):
         self.path = path
         with closing(sqlite3.connect(path)) as db:
-            db.execute("CREATE TABLE objects (bucket, key, body, version, PRIMARY KEY (bucket, key))")
+            db.execute("CREATE TABLE IF NOT EXISTS objects (bucket, key, body, version, PRIMARY KEY (bucket, key))")
 
     def get_object(self, *, Bucket, Key):
         with closing(sqlite3.connect(self.path)) as db:
@@ -81,22 +83,27 @@ def token_store(r2, app_key=APP_KEY, base_url=LIVE_BASE_URL):
     return R2TokenStore(r2, "synthetic-kis-bucket", ENCRYPTION_KEY, base_url, app_key)
 
 
-def collect_in_process(r2, barrier, issuance, results, domestic):
-    with patch("kis_provider.configured_token_store", return_value=token_store(r2)):
+def collect_in_process(store_path, domestic):
+    # A clean interpreter emulates a separate Actions job. A ready file from
+    # each collector ensures both jobs contend for the same cold store.
+    Path(f"{store_path}.{domestic}.ready").touch()
+    peer = Path(f"{store_path}.{not domestic}.ready")
+    deadline = time.monotonic() + 15
+    while not peer.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("The other mock collector failed to start.")
+        time.sleep(0.05)
+
+    with patch("kis_provider.configured_token_store", return_value=token_store(FakeR2(store_path))):
         session = Mock()
-
-        def issue(*args, **kwargs):
-            with issuance.get_lock():
-                issuance.value += 1
-            return issued(NEW_TOKEN, time.time() + 3600)
-
-        session.post.side_effect = issue
+        session.post.return_value = issued(NEW_TOKEN, time.time() + 3600)
         session.get.return_value = response({"rt_cd": "0", "output2": []})
         client_type = KISDomesticPrices if domestic else KISOverseasPrices
         client = client_type(APP_KEY, APP_SECRET, session=session)
-        barrier.wait(timeout=10)
         result = client.domestic_daily_bars("005930") if domestic else client.daily_bars("AAPL")
-        results.put((result.empty, session.get.call_args.kwargs["headers"]["authorization"]))
+        if not result.empty or session.get.call_args.kwargs["headers"]["authorization"] != f"Bearer {NEW_TOKEN}":
+            raise AssertionError("The mock collection did not use the shared token.")
+        print(session.post.call_count)
 
 
 class SharedKISTokenTests(unittest.TestCase):
@@ -115,27 +122,30 @@ class SharedKISTokenTests(unittest.TestCase):
             return kind(APP_KEY, APP_SECRET, session=self.session)
 
     def test_two_concurrent_collection_processes_use_one_issuance(self):
-        ctx = multiprocessing.get_context("spawn")
-        barrier, issuance, results = ctx.Barrier(2), ctx.Value("i", 0), ctx.Queue()
-        processes = [
-            ctx.Process(target=collect_in_process, args=(self.r2, barrier, issuance, results, domestic))
-            for domestic in (False, True)
-        ]
+        worker = (
+            "import runpy, sys; "
+            "runpy.run_path(sys.argv[1])['collect_in_process'](sys.argv[2], sys.argv[3] == 'domestic')"
+        )
+        test_file = Path(__file__).resolve()
+        processes = []
         try:
+            for market in ("domestic", "overseas"):
+                processes.append(subprocess.Popen(
+                    [sys.executable, "-c", worker, str(test_file), self.r2.path, market],
+                    cwd=test_file.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ))
+            issuance_counts = []
             for process in processes:
-                process.start()
-            for process in processes:
-                process.join(15)
-                self.assertEqual(process.exitcode, 0)
-            self.assertEqual([results.get(timeout=2) for _ in processes], [(True, f"Bearer {NEW_TOKEN}")] * 2)
-            self.assertEqual(issuance.value, 1)
+                stdout, stderr = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 0, stderr)
+                issuance_counts.append(int(stdout.strip()))
+            self.assertEqual(sorted(issuance_counts), [0, 1])
             self.assertEqual(self.store.read()[0].token, NEW_TOKEN)
         finally:
             for process in processes:
-                if process.is_alive():
-                    process.terminate()
-                    process.join()
-            results.close()
+                if process.poll() is None:
+                    process.kill()
+                process.communicate()
 
     def test_absolute_kst_expiry_overrides_relative_ttl_and_renews_only_at_expiry(self):
         expiry = self.now + 3600
