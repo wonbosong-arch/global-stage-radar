@@ -39,6 +39,7 @@ jobs:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}

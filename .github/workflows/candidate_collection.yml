@@ -50,6 +50,7 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
           USD_KRW_RATE: ${{ vars.USD_KRW_RATE }}
         run: python collect_stock_candidates.py
       - name: Add a bounded batch from the secondary large-cap review queue

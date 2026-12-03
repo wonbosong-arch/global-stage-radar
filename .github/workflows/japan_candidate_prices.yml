@@ -56,6 +56,7 @@ jobs:
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_japan_candidate_prices.py
       - name: Commit isolated observation files
         id: publish
@@ -95,6 +96,7 @@ jobs:
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
@@ -107,6 +109,7 @@ jobs:
           JAPAN_STOCK_RESEARCH_SYMBOLS: ${{ vars.JAPAN_STOCK_RESEARCH_SYMBOLS || '9766,7832,6758,9697,3659,7974,9602,9684,8136,4816,6460,3635' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}

@@ -64,7 +64,7 @@ class KISProviderTests(unittest.TestCase):
         class FakeSession:
             def __init__(self):
                 self.responses = [
-                    FakeResponse(403, text='{"error_code":"EGW00133","error_description":"one per minute"}'),
+                    FakeResponse(403, payload={"error_code": "EGW00133"}),
                     FakeResponse(200, payload={"access_token": "test-token", "expires_in": 3600}),
                 ]
                 self.calls = 0
@@ -88,7 +88,8 @@ class KISProviderTests(unittest.TestCase):
         class FakeResponse:
             ok = False
             status_code = 403
-            text = '{"error_code":"invalid_appkey","error_description":"bad credentials"}'
+            def json(self):
+                return {"error_code": "invalid_appkey", "error_description": "bad credentials"}
 
         class FakeSession:
             def __init__(self):

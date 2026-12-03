@@ -13,7 +13,8 @@ from typing import Any
 import pandas as pd
 import requests
 
-from kis_provider import KISOverseasPrices, KISError
+from kis_auth import safe_kis_error_code
+from kis_provider import KISOverseasPrices, KISError, request_with_token_recovery
 from market_data import normalize_ohlcv
 
 
@@ -62,38 +63,28 @@ class KISDomesticPrices(KISOverseasPrices):
             }
             payload = None
             for attempt in range(4):
-                elapsed = time.monotonic() - self._last_request_at
-                if self._last_request_at and elapsed < max(0.0, pause_seconds):
-                    time.sleep(max(0.0, pause_seconds) - elapsed)
                 try:
-                    response = self.session.get(
-                        self.base_url + self.DOMESTIC_DAILY_PATH,
-                        headers=headers,
-                        params=params,
-                        timeout=self.timeout,
+                    response, payload = request_with_token_recovery(
+                        self, self.DOMESTIC_DAILY_PATH, headers, params, max(0.0, pause_seconds)
                     )
-                except requests.RequestException as exc:
-                    self._last_request_at = time.monotonic()
+                except requests.RequestException:
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS Korea network request failed for {symbol} after retries.") from exc
-                self._last_request_at = time.monotonic()
+                    raise KISError(f"KIS Korea network request failed for {symbol} after retries.") from None
                 if not response.ok:
                     if response.status_code in {429, 500, 502, 503, 504} and attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
                     raise KISError(
-                        f"KIS Korea price request failed for {symbol} (HTTP {response.status_code}): "
-                        f"{response.text[:300]}"
+                        f"KIS Korea price request failed for {symbol} (HTTP {response.status_code}) "
+                        f"({safe_kis_error_code((payload or {}).get('msg_cd'))})"
                     )
-                try:
-                    payload = response.json()
-                except ValueError as exc:
+                if payload is None:
                     if attempt < 3:
                         time.sleep(2 ** attempt)
                         continue
-                    raise KISError(f"KIS Korea returned invalid JSON for {symbol}.") from exc
+                    raise KISError(f"KIS Korea returned invalid JSON for {symbol}.")
                 if str(payload.get("rt_cd", "")) == "0":
                     break
                 msg_code = str(payload.get("msg_cd", ""))
@@ -102,7 +93,7 @@ class KISDomesticPrices(KISOverseasPrices):
                     continue
                 raise KISError(
                     f"KIS Korea price request failed for {symbol}: "
-                    f"{payload.get('msg1', 'unknown error')} ({msg_code or 'no error code'})"
+                    f"({safe_kis_error_code(msg_code)})"
                 )
 
             rows = payload.get("output2") or []
