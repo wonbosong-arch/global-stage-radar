@@ -173,11 +173,35 @@ async function assertDesktopTable(page, lastColumn) {
   assert(columnRight <= visibleWidth, lastColumn + " ends at " + columnRight + "px of " + visibleWidth + "px");
 }
 
+async function assertCompactTable(pane) {
+  const edges = await pane.evaluate(element => ({
+    viewport: element.getBoundingClientRect().left + element.clientWidth,
+    firstExtra: element.querySelector("th.col-ret1y_pct").getBoundingClientRect().left,
+    lastVisible: element.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
+  }));
+  assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
+  assert(await pane.evaluate(element => {
+    const right = element.getBoundingClientRect().left + element.clientWidth;
+    const header = element.querySelector("th.col-ret26_pct button");
+    const value = document.createRange();
+    value.selectNodeContents(element.querySelector("td.col-ret26_pct"));
+    return Math.min(right - header.getBoundingClientRect().right, right - value.getBoundingClientRect().right) >= 19;
+  }), "26-week returns clear the vertical scrollbar");
+  await pane.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  assert(await pane.evaluate(element => element.querySelector("th.col-ret1y_pct").getBoundingClientRect().right
+    <= element.getBoundingClientRect().left + element.clientWidth + 1));
+  await pane.evaluate(element => { element.scrollLeft = 0; });
+}
+
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
+    await page.addInitScript(() => {
+      const key = "radar-sites-view-preferences";
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ markets: { display: "heat" } }));
+    });
     if (fixture) await page.addInitScript(() => {
       const fillText = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function (label, x, ...args) {
@@ -211,13 +235,32 @@ try {
       for (const tick of ticks) assert.match(tick, pattern);
     };
     await navigate("국가 및 원자재");
+    const markets = page.locator(".markets-workspace");
+    const marketToolbar = markets.locator(".candidate-filter-panel");
+    assert.equal(await markets.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
+    assert.deepEqual(await markets.locator(".global-markets > .global-quote button").allTextContents(),
+      ["전세계", "선진국", "신흥국"]);
+    assert.equal(await markets.locator(".global-markets > *").count(), 3);
+    assert.deepEqual(await marketToolbar.getByRole("group", { name: "보기 방식" }).getByRole("button").allTextContents(),
+      ["목록", "3×3"]);
+    await marketToolbar.getByRole("button", { name: "목록", exact: true, pressed: true }).waitFor();
     await page.getByRole("button", { name: "전세계", exact: true }).click();
     await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
-    assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
-      ["☆", "이름", "신규", "26주 수익률", "Stage", "1년 수익률"]);
-    await page.getByRole("button", { name: "히트맵", exact: true }).click();
-    await page.locator(".heat-grid button").first().waitFor();
-    await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
+    assert.deepEqual((await markets.locator("thead th").allTextContents()).slice(0, 6),
+      ["☆", "이름", "신규", "Stage", "26주 수익률", "1년 수익률"]);
+    await assertCompactTable(markets.locator(".table-wrap"));
+    if (width === 1440) {
+      await assertDesktopTable(page, "ret26_pct");
+      const centers = await marketToolbar.locator(":is(input,select,.list-view-controls)").evaluateAll(items =>
+        items.map(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        }));
+      assert(Math.max(...centers) - Math.min(...centers) < 2, "Market filters share one desktop row");
+    } else {
+      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
+        "The mobile market chart reserves space for the price and volume axes");
+    }
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);
     const gridLogs = page.locator(".grid-card").getByRole("switch", { name: "로그", exact: true });
@@ -225,10 +268,10 @@ try {
     assert.equal(await gridLogs.first().getAttribute("aria-checked"), "false");
     assert.equal(await gridLogs.nth(1).getAttribute("aria-checked"), "true");
     if (fixture) {
-      const next = page.getByRole("button", { name: "다음", exact: true });
-      const pagerTop = await next.evaluate(element => element.getBoundingClientRect().top);
+      const next = page.getByRole("button", { name: "다음 페이지", exact: true });
+      const toolbarTop = await marketToolbar.evaluate(element => element.offsetTop);
       await next.click();
-      assert.equal(await next.evaluate(element => element.getBoundingClientRect().top), pagerTop);
+      assert.equal(await marketToolbar.evaluate(element => element.offsetTop), toolbarTop);
       await page.getByRole("button", { name: "목록", exact: true }).click();
       const table = page.locator(".split .table-wrap");
       await page.getByLabel("그룹", { exact: true }).selectOption("귀금속");
@@ -239,7 +282,6 @@ try {
       await checkPriceTicks(/^0\.000\d*[1-9]$/);
       await page.getByLabel("그룹", { exact: true }).selectOption("");
       if (width === 1440) {
-        await assertDesktopTable(page, "stage_label");
         const clipped = table.getByRole("button", { name: /긴 국가 이름 0$/ });
         await clipped.hover();
         await page.getByRole("tooltip").filter({ hasText: /긴 국가 이름 0$/ }).waitFor();
@@ -249,7 +291,7 @@ try {
         assert(scrollLeft > 0);
         const sticky = table.locator("thead th.col-name");
         assert.equal(await sticky.evaluate(element => Math.round(element.getBoundingClientRect().left -
-          element.closest(".table-wrap").getBoundingClientRect().left)), 41);
+          element.closest(".table-wrap").getBoundingClientRect().left)), 36);
         await table.evaluate(element => element.scrollTo(0, 0));
       }
       await table.getByRole("button", { name: "미국", exact: true }).click();
@@ -270,11 +312,7 @@ try {
       assert.deepEqual(names.sort(), expected.sort());
       await table.getByRole("button", { name: "비트코인", exact: true }).click();
       await checkPriceTicks(/^\d{1,3},\d{3}$/);
-      await page.getByRole("button", { name: "히트맵", exact: true }).click();
-      const heatNames = await page.locator(".heat-grid button").evaluateAll(buttons =>
-        buttons.map(button => button.firstChild.textContent));
       const tileNames = expected.map(name => name === "비트코인" ? "Bitcoin" : name);
-      assert.deepEqual(heatNames.sort(), tileNames.sort());
       await page.getByRole("button", { name: "3×3", exact: true }).click();
       const gridNames = await page.locator(".grid-card h2").allTextContents();
       while (await next.isEnabled()) {
@@ -398,23 +436,7 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Stage 2 filters share one desktop row");
     }
-    const edges = await candidateTable.evaluate(pane => ({
-      viewport: pane.getBoundingClientRect().left + pane.clientWidth,
-      firstExtra: pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().left,
-      lastVisible: pane.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
-    }));
-    assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
-    assert(await candidateTable.evaluate(pane => {
-      const right = pane.getBoundingClientRect().left + pane.clientWidth;
-      const header = pane.querySelector("th.col-ret26_pct button");
-      const value = document.createRange();
-      value.selectNodeContents(pane.querySelector("td.col-ret26_pct"));
-      return Math.min(right - header.getBoundingClientRect().right, right - value.getBoundingClientRect().right) >= 19;
-    }), "26-week returns clear the vertical scrollbar");
-    await candidateTable.evaluate(pane => { pane.scrollLeft = pane.scrollWidth; });
-    assert(await candidateTable.evaluate(pane => pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().right
-      <= pane.getBoundingClientRect().left + pane.clientWidth + 1));
-    await candidateTable.evaluate(pane => { pane.scrollLeft = 0; });
+    await assertCompactTable(candidateTable);
     if (fixture) {
       assert.equal(await candidateTable.locator("tbody tr").count(), 100);
       const pager = page.locator(".candidate-list-panel .compact-pager");

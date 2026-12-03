@@ -464,14 +464,13 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   gap:.65rem;
 }
 .global-markets {
-  grid-template-columns:minmax(104px,.7fr) repeat(3,minmax(0,1fr));
   padding:.55rem;
   border:1px solid var(--border);
   background:var(--white);
   border-radius:.55rem;
 }
-.global-caption,.global-quote { display:flex; gap:.5rem; align-items:center; min-width:0; }
-.global-quote { border-left:1px solid var(--border); padding-left:.45rem; }
+.global-quote { display:flex; gap:.5rem; align-items:center; min-width:0; }
+.global-quote + .global-quote { border-left:1px solid var(--border); padding-left:.45rem; }
 .global-quote button { text-align:left; padding:.15rem .35rem; font-weight:700; border-color:transparent; white-space:nowrap; }
 .global-quote-values { min-width:0; flex:1; display:flex; align-items:center; gap:.4rem; padding:0 .35rem; font-size:.875rem; }
 .global-quote-values small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -512,11 +511,6 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
 }
 .heat-flat {
   background:#f0f3f8;
-}
-.stage2-workspace {
-  display:grid;
-  gap:12px;
-  font-size:.875rem;
 }
 .candidate-filter-panel {
   display:grid;
@@ -712,8 +706,6 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   .split > .chart { height:390px; }
   .split > .table-wrap { height:auto; max-height:20rem; }
   .global-markets,.briefing-grid,.secondary-briefing { grid-template-columns:1fr; }
-  .global-quote { border-left:0; padding-left:0; }
-  .global-caption { display:flex; align-items:center; gap:.6rem; }
   .asset-heading span:nth-of-type(n+2) { display:none; }
   h1 {
     font-size:1.4rem;
@@ -730,7 +722,7 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   }
   .candidate-filter-panel .filters form,.candidate-checks { grid-column:1 / -1; }
   .candidate-filter-panel .filters select { padding-inline:4px; font-size:.6875rem; }
-  .stage2-workspace .split-stage2 > .chart { height:470px; }
+  .compact-workspace .split > .chart { height:470px; }
   .chart-actions { gap:4px; }
   .chart-actions button { padding-inline:5px; font-size:.6875rem; }
 }

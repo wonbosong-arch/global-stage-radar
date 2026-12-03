@@ -7,10 +7,12 @@ and D1 migration. It contains no market files, user identifiers or credentials.
 
 ## Market navigation
 
-Radar Sites shares the same asset filter across the country and commodity list,
-heatmap, and 3×3 charts. The menu shows country and global index proxies,
-commodity assets, and cryptocurrencies. Sector and industry ETFs remain in
-the sector menu, and individual stocks remain in the stock menu.
+Radar Sites shares the same asset filters across the country and commodity
+list and 3×3 charts. The top strip shows world, developed and emerging market
+proxies with Stage and 26-week returns. The list shows countries, commodities
+and cryptocurrencies, with one-year returns available by scrolling horizontally.
+Sector and industry ETFs remain in the sector menu, and individual stocks
+remain in the stock menu.
 
 Mainland China uses CSI 300 ETF `510300` and Hong Kong uses Hang Seng Index ETF
 `02800` (shown as 2800). MCHI, 02828 and EWH remain in the catalog and can
