@@ -163,7 +163,8 @@ const browser = await chromium.launch({
 
 async function assertDesktopTable(page, lastColumn) {
   const pane = page.locator(".split .table-wrap");
-  assert.equal((await pane.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
+  const panel = page.locator(".split").locator(":scope > :is(.candidate-list-panel,.table-wrap)");
+  assert.equal((await panel.boundingBox()).height, (await page.locator(".split .chart").boundingBox()).height);
   const { columnRight, visibleWidth } = await pane.locator("thead th.col-" + lastColumn).evaluate(header => {
     const table = header.closest(".table-wrap");
     return { columnRight: header.getBoundingClientRect().right - table.getBoundingClientRect().left,
@@ -377,6 +378,51 @@ try {
     }
     await navigate("Stage 2 후보");
     const candidateGroups = page.getByRole("group", { name: "자산 구분" });
+    const filters = page.locator("#stage2-filter-panel");
+    const filterToggle = page.locator('.filter-toggle[aria-controls="stage2-filter-panel"]');
+    const candidateTable = page.locator(".split-stage2 .table-wrap");
+    const chartCard = page.locator(".split-stage2 .chart");
+    const candidateSearch = filters.getByRole("searchbox");
+    const previousSearch = await candidateSearch.inputValue();
+    const expanded = await chartCard.boundingBox();
+    await candidateSearch.fill("XLK");
+    await filterToggle.click();
+    assert.equal(await filterToggle.innerText(), "필터 표시");
+    assert.equal(await filterToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await filters.isVisible(), false);
+    const collapsed = await chartCard.boundingBox();
+    assert(collapsed.y < expanded.y);
+    if (width === 1440) assert(collapsed.height > expanded.height);
+    await filterToggle.click();
+    assert.equal(await filterToggle.innerText(), "필터 숨기기");
+    assert.equal(await candidateSearch.inputValue(), "XLK");
+    await candidateSearch.fill(previousSearch);
+    const edges = await candidateTable.evaluate(pane => ({
+      viewport: pane.getBoundingClientRect().left + pane.clientWidth,
+      firstExtra: pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().left,
+      lastVisible: pane.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
+    }));
+    assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
+    await candidateTable.evaluate(pane => { pane.scrollLeft = pane.scrollWidth; });
+    assert(await candidateTable.evaluate(pane => pane.querySelector("th.col-ret1y_pct").getBoundingClientRect().right
+      <= pane.getBoundingClientRect().left + pane.clientWidth + 1));
+    await candidateTable.evaluate(pane => { pane.scrollLeft = 0; });
+    if (fixture) {
+      const pager = page.locator(".candidate-list-panel .compact-pager");
+      const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
+      await newOnly.check();
+      await filterToggle.click();
+      assert.equal(await filters.isVisible(), false);
+      await filterToggle.click();
+      assert.equal(await newOnly.isChecked(), true);
+      await newOnly.uncheck();
+      await filterToggle.click();
+      await pager.getByRole("button", { name: "다음 페이지" }).click();
+      assert.match(await pager.innerText(), /2 \/ 2/);
+      assert.equal(await filters.isVisible(), false);
+      await pager.getByRole("button", { name: "이전 페이지" }).click();
+      await filterToggle.click();
+    }
     const candidateCount = async () => (await page.locator(".data-range").count())
       ? Number((await page.locator(".data-range").textContent()).split("개")[0].replaceAll(",", "")) : 0;
     const allCount = await candidateCount();
@@ -389,7 +435,8 @@ try {
       await candidateGroups.getByRole("button", { name: group, exact: true }).click();
       groupedCount += await candidateCount();
       assert.equal(await candidateGroups.getByRole("button", { pressed: true }).count(), 1);
-      assert.equal(await page.getByRole("combobox", { name: "업종", exact: true }).isDisabled(), group === "국가 및 원자재");
+      assert.equal(await page.getByRole("combobox", { name: "업종", exact: true }).count(),
+        group === "국가 및 원자재" ? 0 : 1);
       if (fixture && group !== "종목") {
         const names = await page.locator("tbody .asset-name").allTextContents();
         for (const name of group === "업종" ? ["미국 · 반도체", "일본 · 게임·애니메이션"] : ["일본", "금", "비트코인"]) {
@@ -416,7 +463,7 @@ try {
       await sector.selectOption("Semiconductors");
       await candidateGroups.getByRole("button", { name: "국가 및 원자재", exact: true }).click();
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "");
-      assert.equal(await sector.inputValue(), "");
+      assert.equal(await sector.count(), 0);
       assert(await candidateCount() > 1);
       await candidateGroups.getByRole("button", { name: "종목", exact: true }).click();
       await page.getByLabel("국가 / 시장").selectOption("Japan");
