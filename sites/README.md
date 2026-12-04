@@ -14,6 +14,17 @@ and cryptocurrencies, with one-year returns available by scrolling horizontally.
 Sector and industry ETFs remain in the sector menu, and individual stocks
 remain in the stock menu.
 
+The sector workspace uses list and 3×3 charts, with a compact pager below the
+list. Its label for mainland sectors is `중국 · 업종명`, and the country menu
+keeps `중국 본토`. The CSI Banks ETF comparison is recorded in the [China sector
+representative review](../data/china_sector_representative_review.csv). The
+sector list uses `512800` as the representative when available, preferring the
+current price series for that ticker. The sector workspace also selects one
+price series when the same mainland listing appears in the operating and
+research scopes. The alternative `512700` remains
+searchable and its chart remains available. Confirmed distinct indexes within
+the same sector use a short index qualifier in the table label.
+
 Mainland China uses CSI 300 ETF `510300` and Hong Kong uses Hang Seng Index ETF
 `02800` (shown as 2800). MCHI, 02828 and EWH remain in the catalog and can
 be found through asset search. Country-to-sector navigation uses the existing
