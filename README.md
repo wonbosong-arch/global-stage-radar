@@ -120,6 +120,32 @@ Sites는 이 저장본을 사용하고 Streamlit 일본 업종 화면은 기존 
 
 읽기 전용 `Japan stock read-only KIS research probe`는 기존 KIS 공유 큐에서 종목 마스터와 가격 이력을 확인한다. 실행 로그에는 지원 여부와 이력 건수만 남긴다. [12월 1일 종가 검증](https://github.com/wonbosong-arch/global-stage-radar/actions/runs/46821758774)을 통과한 최초 12개 종목은 승인 범위에 따라 기존 16:30 작업의 종목 수집에 포함한다. Actions 변수 `JAPAN_STOCK_RESEARCH_SYMBOLS`에 승인 목록의 일부만 지정하거나 `disabled`로 종목 수집을 일시 중지할 수 있다. 가격은 Sites의 별도 비공개 객체에 저장하며, 연구 종목은 운영 유니버스에 편입하지 않는다.
 
+### TOPIX 500 종목 연구
+
+개인·비상업 연구용 TOPIX 500은 JPX 공식 상장종목 목록의 Core30, Large70,
+Mid400을 사용한다. 공식 파일의 기준일과 원본 SHA-256을 비공개 저장본에 기록하고,
+KIS의 TSE·JPY 보통주 마스터로 종목코드와 시세 경로를 대조한다. 33업종의
+공식 TOPIX-17 대응과 일치하는 종목은 기존 1617~1633 ETF를 업종 상대강도
+기준으로 사용한다. 시장 기준은 1306이다. 기존 2640 연구 종목은 같은 종목 ID와
+게임·애니메이션 연결을 유지한다. 새 세부업종 연결에는 사용이 허용된 공식
+ETF 보유 근거가 필요하다.
+
+공식 목록 반영과 초기 가격 수집에는 기존 일본 Actions 작업의 수동 입력을 사용한다.
+`topix500_import_date`에 승인된 월말 기준일을 지정해 검증된 목록을 가져오고,
+`topix500_action`의 1~7로 초기 수집을 분할한다. 같은 번호를 다시 실행하면 저장된
+완료 거래일은 건너뛴다. 초기 이력이 확인되면 승인에 따라 `enable`로 기존 16:30
+수집에서 이력이 있는 종목의 누락 거래일 갱신을 시작한다. `disable`은 TOPIX 500
+정기 갱신만 중지한다. 입력은 하나씩 사용한다. 재수집과 초기 수집은 기존 공유
+KIS 큐, 인증, 호출 간격 및 재시도를 사용한다. 정기 갱신은 실행 예산 내에서 오래된
+저장본을 먼저 처리한다.
+
+JPX 목록과 KIS 가격은 인증된 Sites 비공개 저장 경로를 사용한다. 특화 업종
+매핑과 연구 목록은 소유자 전용 Sites에서 조회한다. 운영 지수의 시계열 대신 ETF
+시계열을 비교에 사용한다. [JPX 상장종목 목록](https://www.jpx.co.jp/english/markets/statistics-equities/misc/01.html),
+[JPX 이용 조건](https://www.jpx.co.jp/english/term-of-use/index.html),
+[JPX 지수 라이선스](https://www.jpx.co.jp/english/markets/indices/licence/index.html),
+[Global X Japan 사이트 이용 조건](https://globalxetfs.co.jp/notice/index.html).
+
 ## Tests
 
 Pure Stage calculations are in `stage_engine.py`; universe validation is in `universe.py`; normalized OHLCV checks are in `market_data.py`. Tests are under `tests/`. GitHub Actions runs unit tests and Python syntax checks on relevant pushes and pull requests.

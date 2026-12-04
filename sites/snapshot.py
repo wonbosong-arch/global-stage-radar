@@ -26,6 +26,9 @@ from japan_sector_research import (
     read_private_japan_prices,
 )
 from japan_stock_research import JAPAN_STOCK_INPUT, JAPAN_STOCKS, japan_research_stocks
+from japan_topix500 import (
+    ETF_BENCHMARKS, JPX_TAXONOMY, TOPIX_PRICES, merge_stock_prices, read_topix_prices, stored_roster,
+)
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
@@ -47,7 +50,7 @@ FIELDS = (
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
-    "stage_ready", "hk_wide_rs_26w_pct",
+    "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
 )
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
@@ -194,7 +197,8 @@ def china_snapshot_rows(rows, histories, operating_symbols):
     return result.loc[private_chart | ~result.symbol.isin(operating_symbols)].copy()
 
 
-def build(data, now, revision, *, classification=None, china_root=None, japan_private=None, japan_stocks=None):
+def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
+          japan_stocks=None, topix=None, japan_legacy=None):
     statuses = read_status(data)
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
@@ -249,9 +253,27 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     japan["market_rs_26w_pct"] = japan.get("rs_market_26w_pct")
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
     japan_stock_rows = []
-    if japan_stocks is not None and not japan_stocks.empty:
+    japan_baseline = None
+    if topix or (japan_stocks is not None and not japan_stocks.empty):
+        stock_benchmarks = japan_data
+        if topix:
+            tse = set(operating.loc[operating.exchange.eq("TSE"), "symbol"])
+            benchmarks = ETF_BENCHMARKS | {"1306"}
+            stock_benchmarks = overlay_private_japan_prices(
+                prices.loc[prices.symbol.isin(tse & benchmarks)], japan_data,
+            )
+            if japan_legacy is not None:
+                previous, previous_charts = japan_research_stocks(
+                    japan_legacy, japan_data, now.date(), scheduled_session_date("TSE", now),
+                )
+                japan_baseline = {
+                    "rows": len(previous), "histories": len(previous_charts),
+                    "stage_ready": int(previous.stage_ready.sum()),
+                    "stage2_candidates": int(previous.get("stage2_candidate", pd.Series(dtype=bool)).eq(True).sum()),
+                    "theme_linked": len(previous),
+                }
         stock_rows, stock_charts = japan_research_stocks(
-            japan_stocks, japan_data, now.date(), scheduled_session_date("TSE", now),
+            japan_stocks, stock_benchmarks, now.date(), scheduled_session_date("TSE", now), topix=topix,
         )
         stock_rows = add_histories(buckets, "japan-research", analysis_metrics(stock_rows), stock_charts)
         stock_rows = mark_stale_closes(stock_rows, now)
@@ -289,6 +311,19 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
             japan_stock_research_rows=len(japan_stock_rows),
             japan_stock_research_histories=sum(row["price_available"] for row in japan_stock_rows),
             japan_stock_research_stage_ready=sum(row["stage_ready"] for row in japan_stock_rows),
+            japan_stock_research_stage2_candidates=sum(bool(row["stage2_candidate"]) for row in japan_stock_rows),
+        )
+    if topix:
+        members = [row for row in japan_stock_rows if row["topix_size"]]
+        summaries.update(
+            japan_topix500_members=len(members),
+            japan_topix500_kis_master_verified=sum(row["kis_master_verified"] for row in members),
+            japan_topix500_sector_mapped=sum(bool(row["sector33_code"]) for row in members),
+            japan_topix500_histories=sum(row["price_available"] for row in members),
+            japan_topix500_stale_histories=sum(row["data_stale"] for row in members),
+            japan_topix500_stage_ready=sum(row["stage_ready"] for row in members),
+            japan_topix500_stage2_candidates=sum(bool(row["stage2_candidate"]) for row in members),
+            japan_topix500_theme_linked=sum(bool(row["theme_etfs"]) for row in members),
         )
     catalog = {
         "source_commit": revision,
@@ -305,6 +340,11 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         },
         "rows": [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china)],
     }
+    if topix:
+        catalog["sources"]["japan_topix500"] = {
+            "as_of": topix["as_of"], "workbook": topix["source"], "taxonomy": JPX_TAXONOMY,
+            "price_session": scheduled_session_date("TSE", now), "legacy_baseline": japan_baseline,
+        }
     return catalog, buckets
 
 
@@ -399,7 +439,7 @@ def main():
     os.umask(0o077)
     with TemporaryDirectory(prefix="radar-china-inputs-") as cache:
         china_root = resolve_site_china_root(Path(cache), now) if args.china_from_site else args.china_root
-        japan_private = japan_stocks = None
+        japan_private = japan_stocks = japan_legacy = topix = None
         if args.japan_from_site:
             store = SiteInputStore(os.environ, "japan")
             cutoff = completed_bar_cutoff_date("TSE", now)
@@ -407,8 +447,15 @@ def main():
             japan_private = read_private_japan_prices(payload, now.date(), cutoff)
             payload, _ = store.get(JAPAN_STOCK_INPUT, missing_ok=True, legacy_path_ok=True)
             japan_stocks = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
+            topix = stored_roster(store, now.date())
+            if topix:
+                payload, _ = store.get(TOPIX_PRICES, missing_ok=True)
+                topix_prices = read_topix_prices(payload, now.date(), cutoff)
+                japan_legacy = japan_stocks
+                japan_stocks = merge_stock_prices(topix_prices, japan_stocks)
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
-                                 china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks)
+                                 china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks,
+                                 topix=topix, japan_legacy=japan_legacy)
         if args.require_china_hk:
             require_china_hk_histories(catalog)
         write_bundle(output, catalog, buckets)

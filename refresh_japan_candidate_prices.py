@@ -5,9 +5,13 @@ to the active monitoring-universe price snapshot.
 """
 from __future__ import annotations
 
+from collections import Counter
+from gzip import compress
+from io import BytesIO
 import json
 import os
 import sys
+from time import monotonic
 from datetime import datetime, timezone
 
 import exchange_calendars as xcals
@@ -15,6 +19,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import requests
 
 from automation.check_scheduled_daily_prices import write_step_outputs
 from candidate_refresh_state import classify_failure
@@ -25,6 +30,10 @@ from japan_sector_research import (
 )
 from japan_stock_research import (
     BACKFILL_PAGES, JAPAN_STOCK_INPUT, JAPAN_STOCKS, approved_symbols, fetch_master_symbols, history_evidence,
+)
+from japan_topix500 import (
+    BATCH_SIZE, JPX_FILE, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_roster,
+    read_topix_prices, sector_mapping, stored_roster,
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_provider import KISError, KISOverseasPrices
@@ -84,11 +93,22 @@ def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISO
 
 
 def refresh_private_stocks(store, now, cutoff, target, symbols, *,
-                           client_factory=KISOverseasPrices, master_loader=fetch_master_symbols):
-    payload, previous = store.get(JAPAN_STOCK_INPUT, missing_ok=True)
-    saved = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
-    latest = saved.groupby("symbol").date.max().to_dict()
-    pending = [symbol for symbol in symbols if latest.get(symbol, "") < target]
+                           client_factory=KISOverseasPrices, master_loader=fetch_master_symbols,
+                           topix=False, legacy=None, deadline=None, admitted_only=False):
+    key = TOPIX_PRICES if topix else JAPAN_STOCK_INPUT
+    payload, previous = store.get(key, missing_ok=True)
+    if topix:
+        saved = read_topix_prices(payload, now.date(), cutoff)
+    else:
+        saved = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
+    available = merge_stock_prices(saved, legacy) if legacy is not None else saved
+    histories = {symbol: series for symbol, series in available.groupby("symbol", sort=False)}
+    latest = {symbol: series.date.max() for symbol, series in histories.items()}
+    pending = sorted(
+        (symbol for symbol in symbols if (symbol in latest or not admitted_only)
+         and latest.get(symbol, "") < target),
+        key=lambda symbol: latest.get(symbol, ""),
+    )
     if not pending:
         return {}
     # Saved histories already passed the master gate at admission.
@@ -97,7 +117,10 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
     updates = {}
     client = None
     for index, symbol in enumerate(pending):
-        old = saved.loc[saved.symbol.eq(symbol)]
+        if deadline is not None and monotonic() >= deadline:
+            results.update(dict.fromkeys(pending[index:], "time_budget_deferred"))
+            break
+        old = histories.get(symbol, available.iloc[:0])
         if old.empty and symbol not in master:
             results[symbol] = "master_unverified"
             continue
@@ -110,23 +133,30 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
             )
         except KISError as error:
             category = classify_failure(error)
-            if category in {"authentication_failed", "validation_error"}:
+            if not topix and category in {"authentication_failed", "validation_error"}:
                 raise
             results[symbol] = category
-            if category == "rate_limited":
+            if category in {"authentication_failed", "rate_limited"}:
                 results.update(dict.fromkeys(pending[index + 1:], "not_attempted"))
                 break
             continue
         if fresh.empty:
             results[symbol] = "empty_response"
             continue
-        compared = old.merge(fresh.assign(date=pd.to_datetime(fresh.date).dt.strftime("%Y-%m-%d")),
-                             on="date", suffixes=("_saved", "_new"))
-        if not compared.close_saved.eq(compared.close_new).all():
-            results[symbol] = "retained_adjustment_conflict"
+        try:
+            compared = old.merge(fresh.assign(date=pd.to_datetime(fresh.date).dt.strftime("%Y-%m-%d")),
+                                 on="date", suffixes=("_saved", "_new"))
+            if not compared.close_saved.eq(compared.close_new).all():
+                results[symbol] = "retained_adjustment_conflict"
+                continue
+            combined = append_japan_prices(old, fresh, symbol, now.date(), target)
+        except (ValueError, KeyError, AttributeError, TypeError):
+            if not topix:
+                raise
+            results[symbol] = "invalid_history"
             continue
-        combined = append_japan_prices(old, fresh, symbol, now.date(), target)
-        evidence = history_evidence(japan_etf_history(combined, symbol, now.date(), target), symbol, target)
+        observed = fresh if old.empty and combined.empty else combined
+        evidence = history_evidence(japan_etf_history(observed, symbol, now.date(), target), symbol, target)
         if evidence["status"] != "history_ready":
             results[symbol] = evidence["status"]
         # Keep valid incremental progress. Initial admissions need full history.
@@ -135,8 +165,12 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
     if updates:
         combined = pd.concat([saved.loc[~saved.symbol.isin(updates)], *updates.values()], ignore_index=True)
         output = combined.loc[:, COLUMNS].to_csv(index=False).encode()
-        read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
-        store.put(JAPAN_STOCK_INPUT, output, previous=previous)
+        if topix:
+            output = compress(output, mtime=0)
+            read_topix_prices(output, now.date(), cutoff)
+        else:
+            read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
+        store.put(key, output, previous=previous)
     return results
 
 
@@ -165,6 +199,98 @@ def main_private_stocks():
         return 1
     if pending:
         print("::warning::Japan stock review pending: " + json.dumps(pending, sort_keys=True))
+    return 0
+
+
+def prepare_topix(store, today, expected_date):
+    """Import a single explicitly dated official list and KIS master match."""
+    payload, previous = store.get(TOPIX_ROSTER, missing_ok=True)
+    existing = read_roster(payload, today)
+    response = requests.get(JPX_FILE, timeout=30, allow_redirects=False)
+    if response.status_code != 200:
+        raise ValueError("Official JPX workbook unavailable")
+    frame = pd.read_excel(BytesIO(response.content), dtype=str, engine="openpyxl")
+    roster = build_roster(frame, response.content, JPX_FILE, fetch_master_symbols(None), today)
+    if roster["as_of"] != expected_date or (existing and roster["as_of"] < existing["as_of"]):
+        raise ValueError("Unexpected JPX roster date")
+    if existing and roster["as_of"] == existing["as_of"]:
+        roster["scheduled"] = existing["scheduled"]
+    if roster != existing:
+        store.put(TOPIX_ROSTER, json.dumps(roster).encode(), previous=previous)
+    members = roster["members"]
+    print(json.dumps({
+        "as_of": roster["as_of"], "members": len(members),
+        "kis_master_verified": sum(row["kis_master"] for row in members),
+        "official_sector_mapped": sum(bool(sector_mapping(row)) for row in members),
+    }))
+
+
+def set_topix_schedule(store, today, enabled):
+    payload, previous = store.get(TOPIX_ROSTER)
+    roster = read_roster(payload, today)
+    if roster["scheduled"] != enabled:
+        roster["scheduled"] = enabled
+        store.put(TOPIX_ROSTER, json.dumps(roster).encode(), previous=previous)
+    print(json.dumps({"jpx_as_of": roster["as_of"], "scheduled_collection_enabled": enabled}))
+
+
+def refresh_topix(store, now, cutoff, target, batch, deadline):
+    roster = stored_roster(store, now.date())
+    if roster is None and batch:
+        raise ValueError("JPX roster has not been prepared")
+    if roster is None or (not batch and not roster["scheduled"]):
+        return
+    payload, _ = store.get(JAPAN_STOCK_INPUT, missing_ok=True)
+    legacy = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
+    members = roster["members"]
+    if batch:
+        offset = (batch - 1) * BATCH_SIZE
+        if offset < 0 or offset >= len(members):
+            raise ValueError("Invalid TOPIX backfill batch")
+        members = members[offset:offset + BATCH_SIZE]
+    else:
+        legacy_setting = os.environ.get("JAPAN_STOCK_RESEARCH_SYMBOLS", "")
+        legacy_active = approved_symbols(legacy_setting) if legacy_setting != "disabled" else ()
+        members = [row for row in members if row["symbol"] not in legacy_active]
+    eligible = {row["symbol"] for row in members if row["kis_master"]}
+    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible), topix=True,
+                                     legacy=legacy, master_loader=lambda: eligible, deadline=deadline,
+                                     admitted_only=not batch)
+    print(json.dumps({
+        "jpx_as_of": roster["as_of"], "session": target, "batch": batch,
+        "selected": len(members), "master_unverified": len(members) - len(eligible),
+        "outcomes": Counter(outcome.values()),
+    }))
+    if "authentication_failed" in outcome.values():
+        raise ValueError("KIS authentication failed during TOPIX collection")
+
+
+def main_topix():
+    started = monotonic()
+    try:
+        now = datetime.now(ZoneInfo("Asia/Seoul"))
+        store = SiteInputStore(os.environ, "japan")
+        expected_date = os.environ.get("JAPAN_TOPIX500_IMPORT_DATE")
+        if expected_date:
+            prepare_topix(store, now.date(), expected_date)
+            return 0
+        action = os.environ.get("JAPAN_TOPIX500_ACTION", "")
+        if action in {"enable", "disable"}:
+            set_topix_schedule(store, now.date(), action == "enable")
+            return 0
+        cutoff, target = private_target(now)
+        if not xcals.get_calendar("XTKS").is_session(target):
+            return 0
+        if target > cutoff:
+            raise ValueError("Japan private collection requires a completed session")
+        if action and action not in {"1", "2", "3", "4", "5", "6", "7"}:
+            raise ValueError("Invalid TOPIX action")
+        batch = int(action or 0)
+        refresh_topix(store, now, cutoff, target, batch, started + (660 if batch else 500))
+    except Exception as error:
+        print(f"::error::Private TOPIX 500 operation failed ({type(error).__name__})")
+        return 1
+    print(json.dumps({"elapsed_seconds": round(monotonic() - started, 1)}))
     return 0
 
 
@@ -306,4 +432,6 @@ if __name__ == "__main__":
     command = main_private if sys.argv[1:] == ["--private"] else main
     if sys.argv[1:] == ["--private-stocks"]:
         command = main_private_stocks
+    if sys.argv[1:] == ["--topix500"]:
+        command = main_topix
     raise SystemExit(command())
