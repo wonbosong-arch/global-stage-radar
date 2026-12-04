@@ -695,8 +695,13 @@ function listPage() {
   const search = el("form", null, { role: "search" });
   const textSearch = el("input", null, { type: "search", value: state.query, placeholder,
     "aria-label": isStage2 ? placeholder : "이 목록에서 검색" });
-  search.addEventListener("submit", event => { event.preventDefault(); update("query", textSearch.value); });
-  textSearch.addEventListener("search", () => update("query", textSearch.value));
+  search.addEventListener("submit", event => {
+    event.preventDefault();
+    if (search.isConnected && state.query !== textSearch.value) update("query", textSearch.value);
+  });
+  textSearch.addEventListener("search", () => {
+    if (textSearch.isConnected && !textSearch.value && state.query) update("query", "");
+  });
   search.append(textSearch);
   const market = options(rows, "market").map(([key]) => [key,
     active === "stocks" && key === us ? "미국 · 전체 가격 차트"
