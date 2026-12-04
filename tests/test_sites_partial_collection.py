@@ -12,7 +12,7 @@ from automation.check_scheduled_daily_prices import candidate_retry_pending
 from automation.check_sites_collection import INCOMPLETE, SAVED_COLLECTIONS, only_incomplete_saved_closes
 from candidate_refresh_state import classify_failure
 from kis_provider import KISError
-from sites.snapshot import add_histories, mark_stale_closes, validate_collection_status
+from sites.snapshot import add_histories, breakout_watch_count, mark_stale_closes, validate_collection_status
 
 
 class SitesPartialCollectionTests(unittest.TestCase):
@@ -156,3 +156,16 @@ class SitesPartialCollectionTests(unittest.TestCase):
         self.assertEqual(list(marked.stage_label), ["Stage 1/3", "Stage 1/3"])
         self.assertEqual(list(marked.breakout_watch_status), ["already_broken", "stale"])
         self.assertTrue(marked.breakout_price.isna().all())
+
+    def test_watch_count_excludes_research_without_comparison_eligibility(self):
+        watch = {"breakout_watch_status": "watch", "price_available": True}
+        rows = [
+            {**watch, "scope": "operating"},
+            {**watch, "scope": "japan-research", "stage2_research_comparable": True},
+            {**watch, "scope": "japan-research", "stage2_research_comparable": None},
+            {**watch, "scope": "china-research"},
+            {**watch, "scope": "us-research", "stage2_research_comparable": False},
+            {**watch, "scope": "operating", "price_available": False},
+            {**watch, "scope": "operating", "breakout_watch_status": "stale"},
+        ]
+        self.assertEqual(breakout_watch_count(rows), 2)

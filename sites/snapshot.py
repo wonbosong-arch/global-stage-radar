@@ -63,6 +63,14 @@ def wire_rows(frame):
     ))
 
 
+def breakout_watch_count(rows):
+    return sum(
+        1 for row in rows
+        if row["breakout_watch_status"] == "watch" and row["price_available"]
+        and (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+    )
+
+
 def bars(frame):
     if frame is None:
         return []
@@ -309,11 +317,6 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
-    watch_count = sum(
-        row["breakout_watch_status"] == "watch" and row["price_available"]
-        and (row["scope"] == "operating" or row.get("stage2_research_comparable"))
-        for row in rows
-    )
     summaries = {
         "operating_assets": len(operating),
         "us_operating_stocks": int((operating.asset_type_norm.eq("stock") & operating.exchange.isin(["NAS", "NYS", "AMS"])).sum()),
@@ -323,7 +326,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         "japan_research_histories": int(japan.price_available.sum()),
         "china_hk_research_histories": int(china.price_available.sum()),
         "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
-        "stage2_breakout_watch": watch_count,
+        "stage2_breakout_watch": breakout_watch_count(rows),
     }
     summaries["operating_stage_ready"] = len(operating) - int(
         operating.stage_label.str.contains("판정 보류|데이터 부족", na=True).sum()
