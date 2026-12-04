@@ -18,6 +18,11 @@ TOPIX_ROSTER = "topix500.json"
 TOPIX_PRICES = "topix500_prices.csv.gz"
 BATCH_SIZE = 75
 TIERS = {"Core30": 30, "Large70": 70, "Mid400": 400}
+SIZE_CODES = {"1": "Core30", "2": "Large70", "4": "Mid400"}
+SIZE_LABELS = {f"topix{tier.lower()}": tier for tier in TIERS}
+# JPX's 2026-11-30 workbook lists 401 Mid400 members under both the code and name.
+# The index name is retained and every verified listing is included.
+OBSERVED_TIER_COUNTS = {"2026-11-30": {**TIERS, "Mid400": 401}}
 LOCAL_CODE = re.compile(r"[0-9][0-9A-Z]{3}")
 # JPX taxonomy referenced in research PR #234. Group 01 uses ETF 1617, through 17 / 1633.
 TOPIX17 = {
@@ -31,6 +36,10 @@ TOPIX17 = {
     for code in codes.split()
 }
 ETF_BENCHMARKS = {str(1616 + group) for group in TOPIX17.values()}
+
+
+class RosterError(ValueError):
+    """Validation error whose message contains only safe aggregate evidence."""
 
 
 def normalized_date(value):
@@ -54,20 +63,22 @@ def build_roster(frame, payload, source, master, today):
         for label in labels:
             if label.casefold() in names:
                 return names[label.casefold()]
-        raise ValueError("JPX roster column missing")
+        raise RosterError("JPX roster column missing")
 
     relevant = frame.loc[:, [
         column("Date", "Effective Date"), column("Code", "Local Code"),
         column("Company Name", "Name (English)"), column("33 Sector(Code)"),
-        column("33 Sector(name)"), column("17 Sector(Code)"), column("Size (New Index Series)"),
+        column("33 Sector(name)"), column("17 Sector(Code)"), column("Size Code (New Index Series)"),
+        column("Size (New Index Series)"),
     ]].fillna("")
     records = []
     dates = set()
-    for raw_date, symbol, name, sector33, sector_name, group, size in relevant.itertuples(index=False, name=None):
-        match = re.search(r"\b(Core\s*30|Large\s*70|Mid\s*400)\b", str(size), re.I)
-        if not match:
+    for raw_date, symbol, name, sector33, sector_name, group, size_code, size in relevant.itertuples(index=False, name=None):
+        tier = SIZE_LABELS.get(re.sub(r"\s+", "", str(size)).lower())
+        if tier != SIZE_CODES.get(numeric_code(size_code, 1).lstrip("0")):
+            raise RosterError("JPX size code and label disagree")
+        if tier is None:
             continue
-        tier = next(tier for tier in TIERS if tier.lower() == re.sub(r"\s+", "", match[0]).lower())
         dates.add(normalized_date(raw_date))
         symbol = str(symbol).strip().upper().removesuffix(".0")
         records.append({
@@ -76,7 +87,7 @@ def build_roster(frame, payload, source, master, today):
             "sector17": numeric_code(group, 2), "kis_master": symbol in master,
         })
     if len(dates) != 1:
-        raise ValueError("JPX TOPIX 500 dates disagree")
+        raise RosterError("JPX TOPIX 500 dates disagree")
     result = {"as_of": dates.pop(), "source": source, "sha256": sha256(payload).hexdigest(),
               "scheduled": False, "members": sorted(records, key=lambda row: row["symbol"])}
     return read_roster(json.dumps(result).encode(), today)
@@ -92,13 +103,16 @@ def read_roster(payload, today):
             or not source.startswith("https://www.jpx.co.jp/english/markets/statistics-equities/misc/")
             or not re.fullmatch(r"[a-f0-9]{64}", roster["sha256"])
             or type(roster["scheduled"]) is not bool):
-        raise ValueError("Invalid JPX TOPIX 500 source evidence")
+        raise RosterError("Invalid JPX TOPIX 500 source evidence")
     members = roster["members"]
-    if (Counter(row["tier"] for row in members) != TIERS
-            or len({row["symbol"] for row in members}) != sum(TIERS.values())
+    expected = OBSERVED_TIER_COUNTS.get(as_of, TIERS)
+    counts = Counter(row["tier"] for row in members)
+    if counts != expected:
+        raise RosterError("JPX TOPIX size counts differ from the verified totals")
+    if (len({row["symbol"] for row in members}) != len(members)
             or any(not LOCAL_CODE.fullmatch(row["symbol"]) or row["name"] in {"", "-", "N/A"}
                    or type(row["kis_master"]) is not bool for row in members)):
-        raise ValueError("Invalid JPX TOPIX 500 membership")
+        raise RosterError("JPX TOPIX membership has a duplicate or invalid listing identity")
     return roster
 
 

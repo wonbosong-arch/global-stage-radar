@@ -32,7 +32,7 @@ from japan_stock_research import (
     BACKFILL_PAGES, JAPAN_STOCK_INPUT, JAPAN_STOCKS, approved_symbols, fetch_master_symbols, history_evidence,
 )
 from japan_topix500 import (
-    BATCH_SIZE, JPX_FILE, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_roster,
+    BATCH_SIZE, JPX_FILE, RosterError, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_roster,
     read_topix_prices, sector_mapping, stored_roster,
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
@@ -208,11 +208,11 @@ def prepare_topix(store, today, expected_date):
     existing = read_roster(payload, today)
     response = requests.get(JPX_FILE, timeout=30, allow_redirects=False)
     if response.status_code != 200:
-        raise ValueError("Official JPX workbook unavailable")
+        raise RosterError(f"Official JPX workbook unavailable (HTTP {response.status_code})")
     frame = pd.read_excel(BytesIO(response.content), dtype=str, engine="openpyxl")
     roster = build_roster(frame, response.content, JPX_FILE, fetch_master_symbols(None), today)
     if roster["as_of"] != expected_date or (existing and roster["as_of"] < existing["as_of"]):
-        raise ValueError("Unexpected JPX roster date")
+        raise RosterError("Official JPX roster date differs from the requested date")
     if existing and roster["as_of"] == existing["as_of"]:
         roster["scheduled"] = existing["scheduled"]
     if roster != existing:
@@ -220,6 +220,7 @@ def prepare_topix(store, today, expected_date):
     members = roster["members"]
     print(json.dumps({
         "as_of": roster["as_of"], "members": len(members),
+        "size_counts": Counter(row["tier"] for row in members),
         "kis_master_verified": sum(row["kis_master"] for row in members),
         "official_sector_mapped": sum(bool(sector_mapping(row)) for row in members),
     }))
@@ -287,6 +288,9 @@ def main_topix():
             raise ValueError("Invalid TOPIX action")
         batch = int(action or 0)
         refresh_topix(store, now, cutoff, target, batch, started + (660 if batch else 500))
+    except RosterError as error:
+        print(f"::error::{error}")
+        return 1
     except Exception as error:
         print(f"::error::Private TOPIX 500 operation failed ({type(error).__name__})")
         return 1
