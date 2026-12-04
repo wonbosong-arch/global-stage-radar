@@ -14,6 +14,12 @@ and cryptocurrencies, with one-year returns available by scrolling horizontally.
 Sector and industry ETFs remain in the sector menu, and individual stocks
 remain in the stock menu.
 
+The stock workspace keeps its page controls below the list. Its initial columns
+show the ticker, Stage and 26-week return. Market capitalization, one-year
+returns and available relative-strength columns stay available on horizontal
+scroll. The Stage cell shows the full classification through `Stage 4B-` and
+uses a short label with a tooltip for deferred classifications.
+
 The sector workspace uses list and 3×3 charts, with a compact pager below the
 list. Its label for mainland sectors is `중국 · 업종명`, and the country menu
 keeps `중국 본토`. The CSI Banks ETF comparison is recorded in the [China sector

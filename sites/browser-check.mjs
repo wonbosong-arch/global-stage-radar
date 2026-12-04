@@ -74,8 +74,9 @@ function syntheticSnapshot() {
     scope: "us-research", market_cap_usd: 2e9 + index * 1e8, sector: "기술", proposed_sector_benchmark: "XLK",
     stage2_research_comparable: true, stage2_new_entry: index === 0, ret26_pct: 105 - index,
     previous_stage_label: index === 0 ? "Stage 1/3" : stage,
-    stage_label: index === 0 ? "Stage 2A" : index === 1 ? "Stage 2B-" : stage,
-    stage2_candidate: index !== 1,
+    stage_label: index === 0 ? "Stage 2A" : index === 1 ? "Stage 2B-"
+      : index === 102 ? "Stage 4B-" : index === 103 ? "가격 이력 부족 · 연구 판정 보류" : stage,
+    stage2_candidate: index !== 1 && index !== 102 && index !== 103,
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
@@ -185,12 +186,12 @@ async function assertDesktopTable(page, lastColumn) {
   assert(columnRight <= visibleWidth, lastColumn + " ends at " + columnRight + "px of " + visibleWidth + "px");
 }
 
-async function assertCompactTable(pane) {
-  const edges = await pane.evaluate(element => ({
+async function assertCompactTable(pane, firstExtraColumn = "ret1y_pct") {
+  const edges = await pane.evaluate((element, extra) => ({
     viewport: element.getBoundingClientRect().left + element.clientWidth,
-    firstExtra: element.querySelector("th.col-ret1y_pct").getBoundingClientRect().left,
+    firstExtra: element.querySelector("th.col-" + extra).getBoundingClientRect().left,
     lastVisible: element.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
-  }));
+  }), firstExtraColumn);
   assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
   assert(await pane.evaluate(element => {
     const right = element.getBoundingClientRect().left + element.clientWidth;
@@ -450,6 +451,7 @@ try {
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
       await table.getByRole("button", { name: "4816", exact: true }).click();
       await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
+      assert.equal(await table.locator('[aria-selected="true"] td.col-stage_label').textContent(), "보류");
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       await chart.filter({ hasText: /^2640$/ }).waitFor();
     }
@@ -457,10 +459,33 @@ try {
     const stockMarket = page.getByLabel("국가 / 시장");
     if (fixture) await stockMarket.selectOption("United States");
     assert.equal(await stockMarket.inputValue(), "United States");
-    assert.deepEqual(await page.locator("thead th").allTextContents().then(values => values.slice(0, 6)),
-      ["☆", "티커", "26주 수익률", "Stage", "시가총액($B)", "1년 수익률"]);
-    if (width === 1440) await assertDesktopTable(page, "market_cap_usd");
+    const stockWorkspace = page.locator(".stocks-workspace");
+    const stockToolbar = stockWorkspace.locator(".candidate-filter-panel");
+    const stockPane = stockWorkspace.locator(".table-wrap");
+    assert.equal(await stockWorkspace.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
+    assert.deepEqual(await stockToolbar.getByRole("group", { name: "보기 방식" }).getByRole("button").allTextContents(), ["목록", "3×3"]);
+    assert.deepEqual((await stockPane.locator("thead th").allTextContents()).slice(0, 6),
+      ["☆", "티커", "Stage", "26주 수익률", "시가총액($B)", "1년 수익률"]);
+    await assertCompactTable(stockPane, "market_cap_usd");
+    if (width === 1440) {
+      await assertDesktopTable(page, "ret26_pct");
+      const centers = await stockToolbar.locator(":is(input,select,.list-view-controls)").evaluateAll(items =>
+        items.map(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        }));
+      assert(Math.max(...centers) - Math.min(...centers) < 2, "Stock filters share one desktop row");
+    }
     if (fixture) {
+      const stockPager = stockWorkspace.locator(".candidate-list-panel .compact-pager");
+      assert.equal(await stockPager.locator("span").textContent(), "1 / 2");
+      await stockPager.getByRole("button", { name: "다음 페이지" }).click();
+      assert.equal(await stockPager.locator("span").textContent(), "2 / 2");
+      const classified = stockPane.locator("td.col-stage_label").filter({ hasText: /^Stage 4B-$/ });
+      assert(await classified.evaluate(cell => cell.scrollWidth <= cell.clientWidth));
+      const deferred = stockPane.locator("td.col-stage_label").filter({ hasText: /^보류$/ });
+      assert.equal(await deferred.getAttribute("title"), "가격 이력 부족 · 연구 판정 보류");
+      await stockPager.getByRole("button", { name: "이전 페이지" }).click();
       const sectorFilter = page.getByRole("combobox", { name: "업종", exact: true });
       assert.equal(await sectorFilter.locator('option[value="기술"]').textContent(), "미국 · 기술");
       await sectorFilter.selectOption("기술");
