@@ -4,7 +4,9 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from stage_engine import UNKNOWN_STAGE, classify_stage_history, weekly_bars, weekly_stage_metrics
+from stage_engine import (
+    UNKNOWN_STAGE, breakout_watch_history, classify_stage_history, weekly_bars, weekly_stage_metrics,
+)
 from tests.test_stage_engine import weekly_frame
 
 
@@ -31,6 +33,27 @@ def metrics(prices, benchmark=None, *, asset_type="stock", as_of=None):
 
 
 class Stage2NewEntryRegressionTests(unittest.TestCase):
+    def test_breakout_watch_uses_next_weeks_ceiling_without_future_prices(self):
+        base = [*np.linspace(180, 80, 48), *[80] * 34]
+        prices = weekly_frame([*base, 95, 98])
+        history = classify_stage_history(prices)
+        watch = breakout_watch_history(history, market_required=False, is_stock=False)
+        expected = metrics(prices.iloc[:len(base)], asset_type="market_etf")
+        self.assertEqual(expected["stage_label"], "Stage 1/3")
+        self.assertEqual(expected["breakout_watch_status"], "watch")
+        self.assertAlmostEqual(expected["breakout_price"], 80.8)
+        self.assertAlmostEqual(expected["breakout_gap_pct"], 1.0)
+        self.assertEqual(watch.iloc[len(base) - 1].to_dict(), {
+            key: expected[key] for key in ("breakout_watch_status", "breakout_price", "breakout_gap_pct")
+        })
+        self.assertEqual(watch.iloc[len(base)].breakout_watch_status, "already_broken")
+        self.assertEqual(metrics(prices, asset_type="market_etf",
+                                 as_of=prices.date.max() + pd.Timedelta(days=11))
+                         ["breakout_watch_status"], "stale")
+        top = metrics(weekly_frame([*np.linspace(80, 180, 48), *[180] * 34]), asset_type="market_etf")
+        self.assertEqual(top["breakout_watch_status"], "stage3")
+        self.assertTrue(pd.isna(top["breakout_price"]))
+
     def test_first_reversals_and_39_week_boundary_in_both_directions(self):
         for down_first, direction, pullback in ((True, "2", 197), (False, "4", 83)):
             with self.subTest(direction=direction):

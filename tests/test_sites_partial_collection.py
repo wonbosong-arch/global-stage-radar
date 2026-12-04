@@ -139,3 +139,20 @@ class SitesPartialCollectionTests(unittest.TestCase):
         marked = mark_stale_closes(rows, now)
         self.assertEqual(list(marked.data_stale), [True, False, False, True])
         self.assertEqual(list(marked.stage2_new_entry), [False, True, True, False])
+
+    def test_a_daily_cross_and_stale_close_remove_watch_without_changing_stage(self):
+        common = {"exchange": "NYS", "stage_label": "Stage 1/3", "breakout_watch_status": "watch",
+                  "breakout_price": 100.0, "breakout_gap_pct": 2.0}
+        rows = pd.DataFrame([
+            {**common, "symbol": "CROSS", "last_daily_date": "2026-11-30"},
+            {**common, "symbol": "OLD", "last_daily_date": "2026-11-27"},
+        ])
+        charts = {
+            symbol: (pd.DataFrame({"date": pd.to_datetime([day]), "close": [close]}), None)
+            for symbol, day, close in (("CROSS", "2026-11-30", 101.0), ("OLD", "2026-11-27", 98.0))
+        }
+        with_charts = add_histories(defaultdict(dict), "operating", rows, charts)
+        marked = mark_stale_closes(with_charts, datetime(2026, 11, 30, 23, tzinfo=timezone.utc))
+        self.assertEqual(list(marked.stage_label), ["Stage 1/3", "Stage 1/3"])
+        self.assertEqual(list(marked.breakout_watch_status), ["already_broken", "stale"])
+        self.assertTrue(marked.breakout_price.isna().all())

@@ -33,6 +33,48 @@ ARCStage applies its prior-range test to the end of a contraction. Radar uses
 the same prior range for transitions with an observed opposite trend. The
 published Screener labels and these local price rules define the Radar results.
 
+## Stage 2A breakout watch
+
+Radar Sites offers a breakout watch alongside the existing confirmed candidate
+screen. A watch starts from Stage 1/3 with a remembered downward trend. The
+expected breakout price is the highest high of the latest 15 completed weeks.
+It becomes the existing engine's prior resistance for the next completed week.
+The table measures the distance from the latest completed weekly close to
+that price. Stage 2A still requires a completed close above resistance and the
+existing upward trend test.
+
+The initial watch range is 0–5%. The latest eight weeks' high/low range can
+span at most 20%, the close must be at least 95% of the 30-week average, and
+the average's four-week slope must be at least −0.5%. Where required, the
+26-week market and sector return differences must each be positive or have
+improved from four weeks earlier. For stocks, a sector trailing the market
+requires the stock to outperform its sector. Volume stays in the snapshot as
+context. Freshness, price validation and research eligibility still apply.
+
+The snapshot distinguishes neutral formations after an uptrend, established
+advances or closes already above resistance, stale data and insufficient
+evidence. A saved daily close above the expected level also removes the watch
+while the confirmed Stage continues to use only completed weekly bars. Both
+the list and the 3×3 charts support the same filters and favorites. The chart
+marks the expected price in the asset's quote currency.
+
+The initial saved-data replay used the latest 104 observed weeks per chart
+as of 2026-12-04 19:00 KST, covering 106 operating assets and a deterministic
+sample of 120 eligible US research stocks. A watch appeared 1–4 weeks before
+22 of 63 Stage 2A transitions (34.9%). The counts at each exact lead were
+15, 13, 9 and 13, respectively, with overlapping detections. Of 187 watch
+weeks with four subsequent bars, 138 (73.8%) had no Stage 2A within four
+weeks and 91 (48.7%) never closed above the original watched price in that
+window. Common misses were prices remaining below resistance and closes above
+the original level without a Stage 2A transition.
+
+The replay used only completed bars and aligned benchmark returns available
+at the signal week. Its sample uses today's approved mappings and surviving
+histories. It does not reconstruct historical membership or test private
+Japan, China or Hong Kong histories. The corresponding local snapshot found
+31 watches. Review of WEC, ES, IDA and RMD covered both near tests of
+resistance and candidates near the 5% boundary.
+
 ## ARCStage attribution
 
 ```text

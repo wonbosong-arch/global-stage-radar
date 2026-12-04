@@ -82,12 +82,16 @@ function syntheticSnapshot() {
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
   stocks.push(row("9766", "stock", { ...japan, name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B" }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
+  const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
+    breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
+  stocks.push(row("WATCH", "stock", { ...waiting, name: "돌파 대기 테스트" }),
+    row("STALE", "stock", { ...waiting, data_stale: true }));
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
-    us_research_histories: stocks.length - 2, us_research_stage_comparable: stocks.length - 2 }, status: {}, weekly_stage: {},
+    us_research_histories: 105, us_research_stage_comparable: 105 }, status: {}, weekly_stage: {},
     rows: [...markets, ...sectors, ...stocks] };
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
@@ -445,7 +449,7 @@ try {
       await page.getByRole("button", { name: "종목 보기 →" }).click();
       assert.equal(await marketFilter.inputValue(), "Japan");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "2640");
-      assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["4816", "9766"]);
+      assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["4816", "9766", "STALE", "WATCH"]);
       await table.getByRole("button", { name: "9766", exact: true }).click();
       await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
@@ -597,6 +601,25 @@ try {
         await search.press("Enter");
         assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
       }
+      await page.goto(origin + "/?view=stage2&candidateMode=watch&market=Japan");
+      await candidateTable.waitFor();
+      const breakoutModes = page.getByRole("group", { name: "돌파 상태" });
+      assert.deepEqual(await page.locator("thead th").allTextContents(),
+        ["☆", "이름", "Stage", "예상 돌파 가격", "남은 상승률", "26주 수익률"]);
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트"]);
+      assert.match(await page.locator("td.col-breakout_price").textContent(), /254\.5 JPY/);
+      await page.getByRole("img", { name: /WATCH.*예상 돌파 가격/ }).waitFor();
+      const star = candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목" });
+      await star.click();
+      await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: true }).waitFor();
+      await viewModes.getByRole("button", { name: "3×3" }).click();
+      await page.locator(".grid-card").getByRole("img", { name: /WATCH.*예상 돌파 가격/ }).waitFor();
+      await viewModes.getByRole("button", { name: "목록" }).click();
+      await star.click();
+      await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: false }).waitFor();
+      await breakoutModes.getByRole("button", { name: "돌파 확인" }).click();
+      assert((await page.locator("tbody .asset-name").allTextContents()).includes("9766"));
+      assert.equal(await page.getByText("돌파 대기 테스트", { exact: true }).count(), 0);
     }
     await navigate("차트 비교");
     const compare = page.locator(".compare-workspace");

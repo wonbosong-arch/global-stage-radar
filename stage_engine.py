@@ -186,7 +186,7 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
         index_in_segment = range(len(w))
     uptrend = w.close.gt(sma30) & slope.gt(0.5)
     downtrend = w.close.lt(sma30) & slope.lt(-0.5)
-    labels, ages = [], []
+    labels, ages, directions = [], [], []
     direction, entered, previous_segment = 0, None, None
     for week, segment, count, price, fast, slow, gradient, up, down, ceiling, floor in zip(
         dates, segments, index_in_segment, w.close, sma10, sma30,
@@ -197,6 +197,7 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
         if not np.isfinite((price, fast, slow, gradient)).all():
             labels.append(UNKNOWN_STAGE)
             ages.append(None)
+            directions.append(direction)
             continue
 
         trend = 2 if up else 4 if down else 0
@@ -207,6 +208,7 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
             direction, entered = trend, week
         elif trend and not direction:
             direction = trend
+        directions.append(direction)
 
         if count < 34:
             labels.append(UNKNOWN_STAGE)
@@ -229,7 +231,54 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
         ages.append(age)
     w["stage_label"] = labels
     w["stage_weeks"] = pd.array(ages, dtype="Int64")
+    w["trend_direction"] = directions
+    w["prior_resistance"] = resistance
+    w["next_resistance"] = w.high.groupby(segments).transform(lambda bars: bars.rolling(15).max())
+    w["stage_ma30"] = sma30
+    w["stage_slope4_pct"] = slope
     return w
+
+
+def breakout_watch_history(w, *, market_required, is_stock):
+    """Score each completed week using only prices and RS known by that week."""
+    gap_pct = (w.next_resistance / w.close - 1) * 100
+    high = w.high.rolling(8).max()
+    low = w.low.rolling(8).min()
+    base_range = (high / low - 1) * 100
+    missing_rs = pd.Series(np.nan, index=w.index)
+    market_rs = w.get("rs_market_26w_pct", missing_rs)
+    sector_rs = w.get("rs_sector_26w_pct", missing_rs)
+    market_change = market_rs - market_rs.shift(4)
+    sector_change = sector_rs - sector_rs.shift(4)
+    aligned = w.date.diff(4).eq(pd.Timedelta(weeks=4))
+    market_ready = (market_rs.notna() & market_change.notna() & aligned) if market_required else True
+    sector_ready = (sector_rs.notna() & sector_change.notna() & aligned) if is_stock else True
+    market_support = (market_rs.gt(0) | market_change.gt(0)) if market_required else True
+    # With aligned 26-week returns, the difference is sector minus market.
+    sector_support = (
+        (sector_rs.gt(0) | sector_change.gt(0))
+        & ((market_rs - sector_rs).ge(0) | sector_rs.gt(0))
+    ) if is_stock else True
+    status = np.select(
+        [
+            w.stage_label.eq(UNKNOWN_STAGE),
+            w.stage_label.isin(ADVANCING_STAGES) | w.close.gt(w.prior_resistance),
+            w.stage_label.eq(NEUTRAL_STAGE) & w.trend_direction.eq(2),
+            ~w.stage_label.eq(NEUTRAL_STAGE) | ~w.trend_direction.eq(4),
+            ~(market_ready & sector_ready & base_range.notna()),
+            gap_pct.gt(5 + 1e-9),
+            base_range.gt(20) | w.close.lt(w.stage_ma30 * .95) | w.stage_slope4_pct.lt(-.5),
+            ~(market_support & sector_support & base_range.notna()),
+        ],
+        ["insufficient", "already_broken", "stage3", "no_base", "insufficient",
+         "too_far", "loose_base", "weak_rs"],
+        default="watch",
+    )
+    return pd.DataFrame({
+        "breakout_watch_status": status,
+        "breakout_price": w.next_resistance.where(status == "watch"),
+        "breakout_gap_pct": gap_pct.where(status == "watch"),
+    }, index=w.index)
 
 
 def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: str, sector_benchmark: str, latest_dates: dict, as_of_date=None) -> str:
@@ -302,7 +351,11 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     stage2_rs_new_qualification = (
         signal_ready and stage2_candidate and not bool(rs_pass.iloc[-2])
     )
+    watch = breakout_watch_history(w, market_required=market_required, is_stock=is_stock).iloc[-1].to_dict()
+    if freshness_status != "fresh" or last.date != latest_completed_week:
+        watch.update(breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None)
     return w, {
+        **watch,
         "last_date": last.date,
         "last_daily_date": latest_daily_dates.get(str(symbol)),
         "data_stale": stale_data,
