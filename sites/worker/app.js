@@ -69,13 +69,14 @@ const listModes = { list: "목록", grid: "3×3" };
 // Both funds track CSI Banks (399986). The representative review favors 512800.
 const chinaBankAlternative = "china-research/SHS:512700";
 const candidateGroups = [["", "전체"], ["markets", "국가 및 원자재"], ["sectors", "업종"], ["stocks", "종목"]];
+const candidateModes = [["confirmed", "돌파 확인"], ["watch", "돌파 대기"]];
 const currentTable = () => main.querySelector(".split .table-wrap");
 const cache = new Map();
 let catalog, favorites = new Set(), favoritesError = "", generation = 0;
 const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [key, {
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
-  chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {},
+  chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {}, candidateMode: "confirmed",
 }]));
 views.stocks.market = us;
 try {
@@ -97,6 +98,7 @@ const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
 function readLocation(params) {
   const state = views[active];
+  if (active === "stage2") setCandidateMode(state, params.get("candidateMode") === "watch" ? "watch" : "confirmed");
   state.chosen = params.get("id");
   if (active === "stage2") {
     state.market = params.get("market") || "";
@@ -171,6 +173,7 @@ function locationState(replace = false) {
   if (views[active].chosen) url.searchParams.set("id", views[active].chosen);
   if (["markets", "sectors", "stocks", "stage2"].includes(active)) url.searchParams.set("market", views[active].market);
   if (active === "stage2" && views.stage2.assetGroup) url.searchParams.set("assetGroup", views.stage2.assetGroup);
+  if (active === "stage2" && views.stage2.candidateMode === "watch") url.searchParams.set("candidateMode", "watch");
   if (views[active].route) url.searchParams.set("benchmark", views[active].route);
   if (views[active].sector) url.searchParams.set("sector", views[active].sector);
   if (active === "compare") {
@@ -305,6 +308,8 @@ const tableFields = {
   sector: ["업종", listAssetName],
   entry: ["신규", row => row.stage2_new_entry && !row.data_stale ? 1 : 0],
   ret26_pct: ["26주 수익률", row => row.ret26_pct],
+  breakout_price: ["예상 돌파 가격", row => row.breakout_price],
+  breakout_gap_pct: ["남은 상승률", row => row.breakout_gap_pct],
   stage_label: ["Stage", row => row.stage_label],
   market_cap_usd: ["시가총액($B)", row => row.market_cap_usd],
   ret1y_pct: ["1년 수익률", row => row.ret1y_pct],
@@ -319,7 +324,9 @@ function tableColumns(view, rows) {
     markets: ["name", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
     sectors: ["sector", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
     stocks: ["ticker", "stage_label", "ret26_pct", "market_cap_usd", "ret1y_pct", "entry"],
-    stage2: ["name", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
+    stage2: views.stage2.candidateMode === "watch"
+      ? ["name", "stage_label", "breakout_price", "breakout_gap_pct", "ret26_pct"]
+      : ["name", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
   };
   return ["favorite", ...(layout[view] || ["name", "ret26_pct", "stage_label", "ret1y_pct"]),
     ...["marketRS", "sectorRS", "slope4_pct", "ma30_distance_pct"].filter(key =>
@@ -378,12 +385,15 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
   rows.forEach((row, index) => {
     const tr = el("tr", null, { "aria-selected": String(chosen === row.id) });
     for (const key of columns) {
-      const value = tableFields[key][1](row);
+      const watchName = key === "name" && view === "stage2" && state.candidateMode === "watch"
+        && category(row) === "stocks";
+      const value = watchName ? row.name || row.symbol : tableFields[key][1](row);
       const td = cell("td", key);
       if (key === "favorite") {
         td.append(favoriteButton(row));
       } else if (["name", "ticker", "sector"].includes(key)) {
         const name = button(value, () => click(row, { focus: true }), { class: "asset-name" });
+        if (watchName) name.title = row.symbol;
         name.addEventListener("pointerenter", () => showCellTooltip(name, container));
         name.addEventListener("pointerleave", clearCellTooltip);
         if (state) name.addEventListener("keydown", event => {
@@ -407,6 +417,7 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
         }
       } else if (key === "market_cap_usd") td.textContent = numeric(value) && value > 0
         ? new Intl.NumberFormat("ko", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1e9) : "—";
+      else if (key === "breakout_price") td.textContent = breakoutPrice(value, row.currency);
       else {
         td.textContent = pct(value);
         td.classList.add(tone(value) || "neutral");
@@ -562,7 +573,10 @@ function runtimeStatus() {
 function sourceRows() {
   if (active === "stage2") return catalog.rows.filter(row =>
     (row.scope === "operating" || row.stage2_research_comparable)
-    && !row.data_stale && advancing(row.stage_label) && (row.stage2_candidate ?? legacyStages2.includes(row.stage_label)));
+    && !row.data_stale && (views.stage2.candidateMode === "watch"
+      ? row.stage_label === "Stage 1/3" && row.price_available && !row.benchmark_data_stale
+        && row.breakout_watch_status === "watch" && numeric(row.breakout_price) && numeric(row.breakout_gap_pct)
+      : advancing(row.stage_label) && (row.stage2_candidate ?? legacyStages2.includes(row.stage_label))));
   if (active === "favorites") return catalog.rows.filter(row => favorites.has(row.id));
   if (active === "search") return catalog.rows;
   if (active === "markets") return catalog.rows.filter(isMarketMenuAsset);
@@ -620,9 +634,22 @@ function matchesSectorBenchmark(row, symbol) {
     .includes(symbol) || Boolean(row.theme_etfs?.includes(symbol));
 }
 
+function setCandidateMode(state, mode) {
+  if (state.candidateMode === mode) return;
+  state.candidateMode = mode;
+  state.stage = "";
+  state.fresh = false;
+  state.order = mode === "watch" ? "breakout_gap_pct" : "ret26_pct";
+  state.ascending = mode === "watch";
+  state.chosen = null;
+  state.page = state.listPage = 0;
+  state.scroll = [0, 0];
+}
+
 function listPage() {
   const state = views[active];
   const isStage2 = active === "stage2";
+  const isWatch = isStage2 && state.candidateMode === "watch";
   const rows = sourceRows().filter(row => !isStage2 || !state.assetGroup || category(row) === state.assetGroup);
   const isMarket = active === "markets";
   const isSector = active === "sectors";
@@ -666,6 +693,19 @@ function listPage() {
     if (key === "market" || key === "sector" || key === "assetGroup") locationState(true);
   };
   if (isStage2) {
+    const candidateMode = div("controls joined-control breakout-modes");
+    candidateMode.setAttribute("role", "group");
+    candidateMode.setAttribute("aria-label", "돌파 상태");
+    for (const [mode, caption] of candidateModes) {
+      candidateMode.append(button(caption, () => {
+        if (state.candidateMode === mode) return;
+        setCandidateMode(state, mode);
+        render();
+        locationState();
+        main.querySelector('.breakout-modes [aria-pressed="true"]').focus();
+      }, { "aria-pressed": String(state.candidateMode === mode) }));
+    }
+    node.append(candidateMode);
     const groups = div("controls joined-control");
     groups.setAttribute("role", "group");
     groups.setAttribute("aria-label", "자산 구분");
@@ -742,15 +782,15 @@ function listPage() {
   }
   if (active === "search") filter.append(select("분석 범위", state.scope,
     [["", "전체"], ...options(rows, "scope").map(([key]) => [key, scopes[key]])], value => update("scope", value)));
-  if (isStage2) {
+  if (isStage2 && !isWatch) {
     filter.append(select("Stage", state.stage, [["", "Stage 2 전체"], ...stages2.map(stage => [stage, stage])],
       value => update("stage", value), false));
-  } else filter.append(select("Stage", state.stage, [["", compactWorkspace ? "전체 Stage" : "전체"], ...options(rows, "stage_label")],
+  } else if (!isWatch) filter.append(select("Stage", state.stage, [["", compactWorkspace ? "전체 Stage" : "전체"], ...options(rows, "stage_label")],
     value => update("stage", value), !compactWorkspace));
   if (!isFavorites) {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
-    checks.append(check(isStage2 ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)),
-      check("관심 목록만", state.favorite, value => update("favorite", value)));
+    if (!isWatch) checks.append(check(isStage2 ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
+    checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
     if (compactWorkspace) filter.append(checks);
   }
   filterBox.append(filter);
@@ -811,11 +851,11 @@ function listPage() {
       };
       addPager(pagerTarget, state.listPage, listPageCount, move, compactWorkspace);
     }
-    const split = div("split split-" + active);
+    const split = div("split split-" + active + (isWatch ? " split-breakout-watch" : ""));
     const list = isMarket ? marketLists(matches, chosen.id, state) : makeTable(visible, chosen.id, selectAsset, state);
     if (compactWorkspace) {
       const table = list.querySelector("table");
-      table.style.setProperty("--extra-columns", table.tHead.rows[0].cells.length - (isStock ? 4 : 5));
+      table.style.setProperty("--extra-columns", table.tHead.rows[0].cells.length - (isStock ? 4 : isWatch ? 6 : 5));
       pagerTarget.prepend(list);
     }
     split.append(compactWorkspace ? pagerTarget : list, chartCard(chosen, state));
@@ -975,6 +1015,10 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   const benchmark = active === "sectors" && views.sectors.market === hkLarge && row.exchange === "HKS"
     ? "02800" : row.market_benchmark;
   const details = ["기준일 " + date(row.last_daily_date)];
+  const breakout = row.breakout_watch_status === "watch" && !row.data_stale && numeric(row.breakout_price)
+    ? row.breakout_price : null;
+  const breakoutLabel = breakout === null ? "" : "예상 돌파 가격 " + breakoutPrice(breakout, row.currency);
+  if (breakoutLabel) details.push(breakoutLabel);
   if (active === "markets" && isHongKongIndex(row) && (numeric(row.ret26_pct) || numeric(row.ret1y_pct))) {
     details.push("수익률 HKD 기준");
   }
@@ -990,7 +1034,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     node.append(notice("저장된 차트 이력이 없습니다."), footer);
     return node;
   }
-  const canvas = el("canvas", null, { role: "img", "aria-label": row.symbol + " 가격과 거래량", tabindex: "0" });
+  const canvas = el("canvas", null, { role: "img",
+    "aria-label": [row.symbol + " 가격과 거래량", breakoutLabel].filter(Boolean).join(" · "), tabindex: "0" });
   const readout = el("p", "차트를 불러오는 중입니다.", { class: "readout" });
   node.append(canvas, readout, footer);
   const requestGeneration = generation;
@@ -1002,7 +1047,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis);
+    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
   });
@@ -1038,7 +1083,13 @@ function priceTickLabels(prices) {
   return prices.map(value => value.toExponential());
 }
 
-function plot(canvas, output, rows, scale, period, axis) {
+function breakoutPrice(value, currency) {
+  if (!numeric(value)) return "—";
+  const label = new Intl.NumberFormat("ko", { maximumFractionDigits: value < 1 ? 8 : 4 }).format(value);
+  return currency ? label + " " + currency : label;
+}
+
+function plot(canvas, output, rows, scale, period, axis, breakout) {
   const weekly = period === "weekly";
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
   const priceAverage = weekly ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), 50);
@@ -1071,6 +1122,7 @@ function plot(canvas, output, rows, scale, period, axis) {
     }
     const values = data.flatMap(bar => [bar[2], bar[3], priceAverage[indexFor.get(bar)]]).filter(value => numeric(value) && value > 0);
     if (!values.length) return;
+    if (breakout > 0) values.push(breakout);
     const transform = scale === "log" ? Math.log : value => value;
     const min = transform(Math.min(...values)), max = transform(Math.max(...values));
     const y = value => bottom - (transform(value) - min) / (max - min || 1) * (bottom - top);
@@ -1127,6 +1179,15 @@ function plot(canvas, output, rows, scale, period, axis) {
     }
     drawAverage(priceAverage, "#63b0fa", y);
     drawAverage(volumeAverage, "#d97706", volumeY);
+    if (breakout > 0) {
+      context.strokeStyle = "#1d5aac";
+      context.setLineDash([5, 4]);
+      context.beginPath();
+      context.moveTo(left, y(breakout));
+      context.lineTo(right, y(breakout));
+      context.stroke();
+      context.setLineDash([]);
+    }
     context.fillStyle = "#485b76";
     const compactVolume = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
     for (let step = 0; step <= 3; step++) {

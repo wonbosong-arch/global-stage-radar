@@ -52,6 +52,7 @@ FIELDS = (
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
+    "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio",
 )
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
 
@@ -92,6 +93,14 @@ def add_histories(buckets, scope, frame, histories):
         rows.at[index, "price_available"] = True
         rows.at[index, "history_rows"] = len(daily)
         rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
+        if row.get("breakout_watch_status") == "watch":
+            if row.stage_label != "Stage 1/3":
+                status = "insufficient"
+            elif daily.loc[daily.date.idxmax(), "close"] > row.breakout_price:
+                status = "already_broken"
+            else:
+                continue
+            rows.loc[index, ["breakout_watch_status", "breakout_price", "breakout_gap_pct"]] = [status, None, None]
     return rows
 
 
@@ -145,6 +154,9 @@ def mark_stale_closes(rows, now):
     for column in ("stage2_new_entry", "stage2_candidate", "stage2_rs_new_qualification"):
         if column in rows:
             rows.loc[stale | benchmark_stale, column] = False
+    if "breakout_watch_status" in rows:
+        blocked = stale | benchmark_stale | rows.get("benchmark_data_stale", False)
+        rows.loc[blocked, ["breakout_watch_status", "breakout_price", "breakout_gap_pct"]] = ["stale", None, None]
     return rows
 
 
@@ -293,6 +305,15 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     stage2_symbols = set(candidate.index)
     for row in research_rows:
         row["stage2_research_comparable"] = row["symbol"] in stage2_symbols
+    rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china)]
+    for row in rows:
+        if not row["breakout_watch_status"]:
+            row["breakout_watch_status"] = "insufficient"
+    watch_count = sum(
+        row["breakout_watch_status"] == "watch" and row["price_available"]
+        and (row["scope"] == "operating" or row.get("stage2_research_comparable"))
+        for row in rows
+    )
     summaries = {
         "operating_assets": len(operating),
         "us_operating_stocks": int((operating.asset_type_norm.eq("stock") & operating.exchange.isin(["NAS", "NYS", "AMS"])).sum()),
@@ -302,6 +323,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         "japan_research_histories": int(japan.price_available.sum()),
         "china_hk_research_histories": int(china.price_available.sum()),
         "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
+        "stage2_breakout_watch": watch_count,
     }
     summaries["operating_stage_ready"] = len(operating) - int(
         operating.stage_label.str.contains("판정 보류|데이터 부족", na=True).sum()
@@ -338,7 +360,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
             "china_hong_kong": bool(china_root and china.price_available.any()),
             "china_notes": china_notes,
         },
-        "rows": [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china)],
+        "rows": rows,
     }
     if topix:
         catalog["sources"]["japan_topix500"] = {
