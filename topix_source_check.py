@@ -2,13 +2,12 @@ from collections import Counter
 from datetime import date
 from io import BytesIO
 import json
-import re
 
 import pandas as pd
 import requests
 
 from japan_stock_research import fetch_master_symbols
-from japan_topix500 import JPX_FILE, LOCAL_CODE, build_roster, sector_mapping
+from japan_topix500 import JPX_FILE, RosterError, build_roster, sector_mapping
 
 response = requests.get(JPX_FILE, timeout=20, allow_redirects=False)
 print(json.dumps({"jpx_status": response.status_code, "bytes": len(response.content)}))
@@ -29,11 +28,10 @@ try:
     print(json.dumps({"kis_public_master_rows": len(master)}))
     roster = build_roster(frame, response.content, JPX_FILE, master, date.today())
 except ValueError as exc:
-    known = {"JPX roster column missing", "JPX TOPIX 500 dates disagree", "Invalid JPX TOPIX 500 membership",
-             "Invalid JPX TOPIX 500 source evidence"}
-    print(json.dumps({"validation_error": str(exc) if str(exc) in known else type(exc).__name__}))
+    print(json.dumps({"validation_error": str(exc) if isinstance(exc, RosterError) else type(exc).__name__}))
     raise SystemExit(1) from None
 print(json.dumps({"jpx_reference_date": roster["as_of"],
                   "members": len(roster["members"]),
+                  "jpx_sha256": roster["sha256"],
                   "kis_master_verified": sum(item["kis_master"] for item in roster["members"]),
                   "sector_mapped": sum(bool(sector_mapping(item)) for item in roster["members"])}))
