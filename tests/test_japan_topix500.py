@@ -1,7 +1,7 @@
 from datetime import date
 import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -109,6 +109,15 @@ class JapanTopixResearchTests(TestCase):
         current = make_prices("9766", START, "2026-11-30")
         pd.testing.assert_frame_equal(merge_stock_prices(current, legacy), current)
         pd.testing.assert_frame_equal(merge_stock_prices(legacy, current), current)
+
+    def test_initial_batch_leaves_existing_history_to_the_regular_japan_collection(self):
+        store = Mock()
+        roster = roster_for(workbook(), {"9766"})
+        legacy = make_prices("9766", START, "2026-11-26")
+        store.get.side_effect = [(json.dumps(roster).encode(), '"roster"'), (legacy.to_csv(index=False).encode(), '"legacy"')]
+        with patch("refresh_japan_candidate_prices.refresh_private_stocks", return_value={}) as refresh:
+            refresh_topix(store, NOW, TARGET, TARGET, 7, 0)
+        self.assertEqual(refresh.call_args.args[4], [])
 
     def test_schedule_requires_private_activation(self):
         roster = roster_for(workbook())

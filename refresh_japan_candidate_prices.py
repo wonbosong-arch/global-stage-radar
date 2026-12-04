@@ -254,12 +254,14 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         legacy_active = approved_symbols(legacy_setting) if legacy_setting != "disabled" else ()
         members = [row for row in members if row["symbol"] not in legacy_active]
     eligible = {row["symbol"] for row in members if row["kis_master"]}
-    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible), topix=True,
+    reused = eligible.intersection(legacy.symbol) if batch else set()
+    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused), topix=True,
                                      legacy=legacy, master_loader=lambda: eligible, deadline=deadline,
                                      admitted_only=not batch)
     print(json.dumps({
         "jpx_as_of": roster["as_of"], "session": target, "batch": batch,
         "selected": len(members), "master_unverified": len(members) - len(eligible),
+        "reused_legacy": len(reused),
         "outcomes": Counter(outcome.values()),
     }))
     if "authentication_failed" in outcome.values():
