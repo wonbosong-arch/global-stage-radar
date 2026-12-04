@@ -20,6 +20,10 @@ returns and available relative-strength columns stay available on horizontal
 scroll. The Stage cell shows the full classification through `Stage 4B-` and
 uses a short label with a tooltip for deferred classifications.
 
+In chart comparison, use the search button in each chart header to replace
+that asset by ticker or name. The charts share the period and log controls,
+visible date range, and crosshair. Saved comparison links retain both assets.
+
 The sector workspace uses list and 3×3 charts, with a compact pager below the
 list. Its label for mainland sectors is `중국 · 업종명`, and the country menu
 keeps `중국 본토`. The CSI Banks ETF comparison is recorded in the [China sector

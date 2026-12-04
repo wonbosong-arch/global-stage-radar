@@ -918,7 +918,7 @@ function getHistory(row) {
   return cache.get(row.id);
 }
 
-function chartCard(row, state, compact = false, shared = null) {
+function chartCard(row, state, compact = false, shared = null, picker = null) {
   const node = div("card chart" + (compact ? " grid-card" : ""));
   const head = div("chart-title");
   const marketAsset = category(row) === "markets";
@@ -932,7 +932,9 @@ function chartCard(row, state, compact = false, shared = null) {
   heading.append(el("h2", label));
   for (const field of fields) heading.append(el("span", field));
   heading.append(el("strong", stage));
-  head.append(favoriteButton(row), heading);
+  head.append(favoriteButton(row));
+  if (picker) head.append(picker);
+  head.append(heading);
   if (marketAsset && (row.asset_type_norm === "market_etf" || isHongKongIndex(row))) {
     head.append(button("업종 보기 →", () => {
       const market = isHongKongIndex(row) ? hkLarge : row.market;
@@ -1222,25 +1224,108 @@ function chartAxis(bounds, initialRange) {
   };
 }
 
+function comparisonPicker(available, index) {
+  const label = index === 0 ? "상단 자산 검색" : "하단 자산 검색";
+  const id = "compare-picker-" + index;
+  const picker = div("compare-picker");
+  const panel = div("compare-picker-panel");
+  panel.id = id;
+  panel.hidden = true;
+  const input = el("input", null, { type: "search", role: "combobox", placeholder: "티커·자산 이름 검색",
+    "aria-label": label, "aria-autocomplete": "list", "aria-controls": id + "-results", "aria-expanded": "false" });
+  const list = el("div", null, { id: id + "-results", class: "compare-options", role: "listbox", "aria-label": "검색 결과" });
+  const message = el("p", "티커나 자산 이름을 입력하세요.", { role: "status", class: "compare-picker-message" });
+  panel.append(input, list, message);
+  let matches = [], selected = 0;
+  const open = button(null, () => {
+    if (!panel.hidden) return close(true);
+    panel.hidden = false;
+    open.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-expanded", "true");
+    input.focus({ preventScroll: true });
+    input.select();
+  }, { class: "compare-picker-toggle", "aria-label": label, title: label,
+    "aria-controls": id, "aria-expanded": "false", "data-compare-slot": index });
+  picker.append(open, panel);
+
+  function close(restoreFocus) {
+    panel.hidden = true;
+    open.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-expanded", "false");
+    if (restoreFocus) open.focus({ preventScroll: true });
+  }
+
+  function choose(row) {
+    if (comparison[index] === row.id) return close(true);
+    comparison[index] = row.id;
+    locationState();
+    render();
+    main.querySelector(`[data-compare-slot="${index}"]`)?.focus({ preventScroll: true });
+  }
+
+  function highlight(index) {
+    selected = index;
+    const option = list.children[selected];
+    for (const child of list.children) child.setAttribute("aria-selected", String(child === option));
+    if (option) input.setAttribute("aria-activedescendant", option.id);
+    else input.removeAttribute("aria-activedescendant");
+    return option;
+  }
+
+  input.addEventListener("input", () => {
+    const query = input.value.trim().toLocaleLowerCase();
+    const exact = [], related = [];
+    if (query) for (const row of available) {
+      const symbol = row.symbol.toLocaleLowerCase();
+      if (symbol === query) exact.push(row);
+      else if ([symbol, row.name, assetName(row)].some(value => value?.toLocaleLowerCase().includes(query))) related.push(row);
+    }
+    matches = [...exact, ...related].slice(0, 8);
+    list.replaceChildren(...matches.map((row, index) => {
+      const option = button(row.symbol, () => choose(row), { id: id + "-option-" + index, role: "option", tabindex: "-1" });
+      const name = [...new Set([assetName(row), row.name])].filter(value => value && value !== row.symbol).join(" · ");
+      option.append(el("span", name), el("small", [marketCaption(row.market), showScope(row)].filter(Boolean).join(" · ")));
+      return option;
+    }));
+    message.textContent = query ? (matches.length ? "" : "검색 결과가 없습니다.") : "티커나 자산 이름을 입력하세요.";
+    highlight(0);
+  });
+  picker.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) {
+      event.preventDefault();
+      close(true);
+    } else if (event.target === input && matches.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      highlight(Math.max(0, Math.min(matches.length - 1, selected + step)))?.scrollIntoView({ block: "nearest" });
+    } else if (event.target === input && event.key === "Enter" && matches[selected]) {
+      event.preventDefault();
+      choose(matches[selected]);
+    }
+  });
+  picker.addEventListener("focusout", event => {
+    if (!picker.contains(event.relatedTarget)) close(false);
+  });
+  return picker;
+}
+
 function comparisonPage() {
-  const node = div("section");
+  const node = div("section compact-workspace compare-workspace");
   const state = views.compare;
   const available = sorted(catalog.rows.filter(row => row.price_available), "symbol");
-  node.append(heading("차트 비교"));
-  if (!available.length) return node;
+  const title = heading("차트 비교");
+  title.classList.add("workspace-heading");
+  node.append(title);
+  if (!available.length) {
+    node.append(notice("비교할 수 있는 차트가 없습니다."));
+    return node;
+  }
   for (const [index, symbol] of ["SPY", "QQQ"].entries()) {
     if (!available.some(row => row.id === comparison[index])) {
       comparison[index] = available.find(row => row.symbol === symbol)?.id || available[index]?.id || available[0].id;
     }
   }
-  const menu = div("controls");
-  const choices = available.map(row => [row.id, row.symbol + " · " + assetName(row) + " · " + showScope(row)]);
-  comparison.forEach((id, index) => menu.append(select(index === 0 ? "상단 자산" : "하단 자산", id, choices, value => {
-    comparison[index] = value;
-    locationState();
-    render();
-  })));
-  node.append(menu, controls(state));
+  node.append(controls(state));
   const rows = comparison.map(id => available.find(row => row.id === id)).filter(Boolean);
   const shared = Promise.all(rows.map(row => getHistory(row))).then(histories => {
     const result = Object.fromEntries(rows.map((row, index) => [row.id, histories[index][state.period]]));
@@ -1254,7 +1339,7 @@ function comparisonPage() {
     return result;
   });
   const charts = div("compare");
-  for (const row of rows) charts.append(chartCard(row, state, false, shared));
+  rows.forEach((row, index) => charts.append(chartCard(row, state, false, shared, comparisonPicker(available, index))));
   node.append(charts);
   return node;
 }
