@@ -24,13 +24,13 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt 'openpyxl>=3.1,<4'
       - name: Check TSE master identity and completed history
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
-        run: python japan_stock_research.py
+        run: python topix_source_check.py
       - name: Verify repository data files were untouched
         if: always()
         run: git diff --exit-code HEAD -- data/
