@@ -1,13 +1,13 @@
 from datetime import date
 import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
 from japan_stock_research import JAPAN_STOCKS, japan_research_stocks, master_stock_symbols
 from japan_topix500 import (
-    JPX_FILE, TIERS, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_topix_prices, sector_mapping,
+    JPX_FILE, SIZE_CODES, TIERS, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_topix_prices, sector_mapping,
 )
 from refresh_japan_candidate_prices import refresh_private_stocks, refresh_topix, set_topix_schedule
 from test_japan_sector_research import make_prices
@@ -15,15 +15,15 @@ from test_japan_stock_research import NOW, START, TARGET, master_row, master_zip
 
 COLUMNS = (
     "Effective Date", "Local Code", "Name (English)", "33 Sector(Code)",
-    "33 Sector(name)", "17 Sector(Code)", "Size (New Index Series)",
+    "33 Sector(name)", "17 Sector(Code)", "Size Code (New Index Series)", "Size (New Index Series)",
 )
 
 
 def workbook():
     codes = iter(["9766", "110A", *(str(code) for code in range(1001, 1499))])
     return pd.DataFrame([
-        ("20261126", next(codes), "Synthetic company", "3650", "Electric Appliances", "9", f"TOPIX {tier}")
-        for tier, count in TIERS.items() for _ in range(count)
+        ("20261126", next(codes), "Synthetic company", "3650", "Electric Appliances", "9", code, f"TOPIX {tier}")
+        for code, tier in SIZE_CODES.items() for _ in range(TIERS[tier])
     ], columns=COLUMNS)
 
 
@@ -51,6 +51,19 @@ class JapanTopixResearchTests(TestCase):
         frame.loc[1, "Local Code"] = "9766"
         with self.assertRaises(ValueError):
             roster_for(frame)
+
+    def test_verified_november_snapshot_keeps_the_additional_mid400_member(self):
+        frame = workbook()
+        frame["Effective Date"] = "20261130"
+        frame.loc[len(frame)] = ("20261130", "1499", "Synthetic company", "3650",
+                                 "Electric Appliances", "9", "4", "TOPIX Mid400")
+        roster = build_roster(frame, b"synthetic-only", JPX_FILE, set(), date(2026, 12, 4))
+        self.assertEqual(len(roster["members"]), 501)
+        with self.assertRaisesRegex(ValueError, "size counts"):
+            build_roster(frame.iloc[:-1], b"synthetic-only", JPX_FILE, set(), date(2026, 12, 4))
+        frame.loc[0, "Size Code (New Index Series)"] = "4"
+        with self.assertRaisesRegex(ValueError, "size code and label"):
+            build_roster(frame, b"synthetic-only", JPX_FILE, set(), date(2026, 12, 4))
 
     def test_stock_scope_preserves_legacy_and_uses_primary_benchmark_alongside_theme(self):
         roster = roster_for(workbook(), {"9766"})
@@ -96,6 +109,15 @@ class JapanTopixResearchTests(TestCase):
         current = make_prices("9766", START, "2026-11-30")
         pd.testing.assert_frame_equal(merge_stock_prices(current, legacy), current)
         pd.testing.assert_frame_equal(merge_stock_prices(legacy, current), current)
+
+    def test_initial_batch_leaves_existing_history_to_the_regular_japan_collection(self):
+        store = Mock()
+        roster = roster_for(workbook(), {"9766"})
+        legacy = make_prices("9766", START, "2026-11-26")
+        store.get.side_effect = [(json.dumps(roster).encode(), '"roster"'), (legacy.to_csv(index=False).encode(), '"legacy"')]
+        with patch("refresh_japan_candidate_prices.refresh_private_stocks", return_value={}) as refresh:
+            refresh_topix(store, NOW, TARGET, TARGET, 7, 0)
+        self.assertEqual(refresh.call_args.args[4], [])
 
     def test_schedule_requires_private_activation(self):
         roster = roster_for(workbook())
