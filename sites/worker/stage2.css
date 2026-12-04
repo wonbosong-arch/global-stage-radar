@@ -189,6 +189,71 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 .compact-workspace :is(.readout,.chart-footer,.data-range) { font-size: 11px; color: #4f6072; }
 .compact-workspace .readout { font-size: 12px; }
 .compact-workspace .data-range { padding: 0 1px; }
+.compare-workspace > .chart-controls { margin: 0; }
+.compare-workspace .chart-title .drilldown {
+  background: #e6effa;
+  color: #174981;
+  font-size: 12px;
+}
+.compare-picker { position: relative; flex: none; }
+.compare-picker-toggle {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  color: var(--blueink);
+}
+.compare-picker-toggle::before {
+  content: "";
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  transform: translate(-1px,-1px);
+}
+.compare-picker-toggle::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 1.5px;
+  background: currentColor;
+  transform: translate(5px,5px) rotate(45deg);
+}
+.compare-picker-panel {
+  position: absolute;
+  z-index: 3;
+  inset: calc(100% + 6px) auto auto 0;
+  width: min(380px,calc(100vw - 85px));
+  padding: 7px;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  box-shadow: 0 5px 14px #17243524;
+}
+.compare-picker-panel input { width: 100%; min-height: 34px; }
+.compare-options { max-height: min(275px,42vh); overflow: auto; }
+.compare-options button {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  width: 100%;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border-color: transparent;
+  text-align: left;
+  font-weight: 600;
+}
+.compare-options button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.compare-options button small { grid-column: 2; font-size: 11px; font-weight: 400; }
+.compare-options button:is(:hover,[aria-selected=true]) { background: #e9f1fa; }
+.compare-picker-message { margin: 6px 4px 0; color: var(--secondary); }
+.compare-picker-message:empty { display: none; }
 @media (max-width: 1199px) {
   .stage2-workspace .candidate-filter-panel {
     display: grid;
