@@ -6,7 +6,9 @@ from unittest.mock import Mock
 import pandas as pd
 
 from japan_stock_research import JAPAN_STOCKS, japan_research_stocks, master_stock_symbols
-from japan_topix500 import JPX_FILE, TIERS, TOPIX_PRICES, TOPIX_ROSTER, build_roster, read_topix_prices, sector_mapping
+from japan_topix500 import (
+    JPX_FILE, TIERS, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_topix_prices, sector_mapping,
+)
 from refresh_japan_candidate_prices import refresh_private_stocks, refresh_topix, set_topix_schedule
 from test_japan_sector_research import make_prices
 from test_japan_stock_research import NOW, START, TARGET, master_row, master_zip
@@ -88,6 +90,12 @@ class JapanTopixResearchTests(TestCase):
         self.assertEqual(refresh_private_stocks(store, NOW, TARGET, TARGET, ("9766", "110A"), **options), {})
         client.daily_bars.assert_not_called()
         store.put.assert_not_called()
+
+    def test_newest_history_wins_when_existing_research_collection_is_paused(self):
+        legacy = make_prices("9766", START, TARGET)
+        current = make_prices("9766", START, "2026-11-30")
+        pd.testing.assert_frame_equal(merge_stock_prices(current, legacy), current)
+        pd.testing.assert_frame_equal(merge_stock_prices(legacy, current), current)
 
     def test_schedule_requires_private_activation(self):
         roster = roster_for(workbook())

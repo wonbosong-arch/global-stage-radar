@@ -26,7 +26,9 @@ from japan_sector_research import (
     read_private_japan_prices,
 )
 from japan_stock_research import JAPAN_STOCK_INPUT, JAPAN_STOCKS, japan_research_stocks
-from japan_topix500 import ETF_BENCHMARKS, JPX_TAXONOMY, TOPIX_PRICES, read_topix_prices, stored_roster
+from japan_topix500 import (
+    ETF_BENCHMARKS, JPX_TAXONOMY, TOPIX_PRICES, merge_stock_prices, read_topix_prices, stored_roster,
+)
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
@@ -450,7 +452,7 @@ def main():
                 payload, _ = store.get(TOPIX_PRICES, missing_ok=True)
                 topix_prices = read_topix_prices(payload, now.date(), cutoff)
                 japan_legacy = japan_stocks
-                japan_stocks = overlay_private_japan_prices(topix_prices, japan_stocks)
+                japan_stocks = merge_stock_prices(topix_prices, japan_stocks)
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
                                  china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks,
                                  topix=topix, japan_legacy=japan_legacy)

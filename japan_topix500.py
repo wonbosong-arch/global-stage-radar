@@ -9,7 +9,7 @@ import re
 
 import pandas as pd
 
-from japan_sector_research import read_private_japan_prices
+from japan_sector_research import overlay_private_japan_prices, read_private_japan_prices
 
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/01.html"
 JPX_FILE = JPX_LIST.rsplit("/", 1)[0] + "/tvdivq0000001vg2-att/data_e.xlsx"
@@ -114,6 +114,16 @@ def sector_mapping(member):
 def stored_roster(store, today):
     payload, _ = store.get(TOPIX_ROSTER, missing_ok=True, legacy_path_ok=True)
     return read_roster(payload, today)
+
+
+def merge_stock_prices(topix, legacy):
+    """Prefer the newest entire history and keep the legacy series on a tie."""
+    if legacy.empty:
+        return topix
+    topix_dates = topix.groupby("symbol").date.max()
+    legacy_dates = legacy.groupby("symbol").date.max().reindex(topix_dates.index).fillna("")
+    newer = topix_dates[topix_dates.gt(legacy_dates)].index
+    return overlay_private_japan_prices(legacy, topix.loc[topix.symbol.isin(newer)])
 
 
 def read_topix_prices(payload, as_of_date, cutoff):

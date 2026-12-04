@@ -32,7 +32,7 @@ from japan_stock_research import (
     BACKFILL_PAGES, JAPAN_STOCK_INPUT, JAPAN_STOCKS, approved_symbols, fetch_master_symbols, history_evidence,
 )
 from japan_topix500 import (
-    BATCH_SIZE, JPX_FILE, TOPIX_PRICES, TOPIX_ROSTER, build_roster, read_roster,
+    BATCH_SIZE, JPX_FILE, TOPIX_PRICES, TOPIX_ROSTER, build_roster, merge_stock_prices, read_roster,
     read_topix_prices, sector_mapping, stored_roster,
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
@@ -101,7 +101,7 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         saved = read_topix_prices(payload, now.date(), cutoff)
     else:
         saved = read_private_japan_prices(payload, now.date(), cutoff, symbols=JAPAN_STOCKS)
-    available = overlay_private_japan_prices(saved, legacy) if legacy is not None else saved
+    available = merge_stock_prices(saved, legacy) if legacy is not None else saved
     histories = {symbol: series for symbol, series in available.groupby("symbol", sort=False)}
     latest = {symbol: series.date.max() for symbol, series in histories.items()}
     pending = sorted(
