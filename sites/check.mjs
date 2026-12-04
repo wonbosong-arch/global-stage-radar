@@ -133,6 +133,16 @@ assert.equal(await stockInput.text(), "synthetic stock");
 assert.equal(stockInput.headers.get("Cache-Control"), "private, no-store");
 assert.equal((await writeSource(japanStocks, "replacement", { "If-Match": '"stale"' })).status, 409);
 assert.equal(await (await invoke(japanSource, { headers: writer })).text(), "next");
+for (const name of ["topix500.json", "topix500_prices.csv.gz"]) {
+  const topixSource = "/api/ingest/japan-source/" + name;
+  assert.equal((await invoke(topixSource, { headers })).status, 403);
+  assert.equal((await invoke(topixSource, { headers: writer })).status, 404);
+  assert.equal((await writeSource(topixSource, "synthetic topix", { "If-None-Match": "*" })).status, 200);
+  const stored = await invoke(topixSource, { headers: writer });
+  assert.equal(stored.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(await stored.text(), "synthetic topix");
+  assert.equal((await writeSource(topixSource, "replacement", { "If-Match": '"stale"' })).status, 409);
+}
 const activeId = async () => (await (await invoke("/api/ingest/current", { headers: writer })).json()).id;
 assert.equal(await activeId(), null);
 assert.equal((await invoke("/", { headers: { "oai-authenticated-user-id": "foreign-user" } })).status, 401);

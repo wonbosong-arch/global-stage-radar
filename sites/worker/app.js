@@ -615,6 +615,11 @@ function mainlandSectorSeries(rows, candidates) {
   });
 }
 
+function matchesSectorBenchmark(row, symbol) {
+  return [row.sector_benchmark, row.proposed_sector_benchmark, row.suggested_sector_benchmark]
+    .includes(symbol) || Boolean(row.theme_etfs?.includes(symbol));
+}
+
 function listPage() {
   const state = views[active];
   const isStage2 = active === "stage2";
@@ -631,8 +636,7 @@ function listPage() {
   const query = state.query.trim().toLocaleLowerCase();
   const filtered = rows.filter(row => (!state.market || inMarket(row, state.market))
     && (!state.sector || (isFavorites ? category(row) : row.sector) === state.sector)
-    && (!state.route || row.sector_benchmark === state.route || row.proposed_sector_benchmark === state.route
-      || row.suggested_sector_benchmark === state.route)
+    && (!state.route || matchesSectorBenchmark(row, state.route))
     && (active !== "search" || !state.scope || row.scope === state.scope)
     && (!state.stage || (isStage2 ? normalizedStage(row.stage_label) : row.stage_label) === state.stage)
     && (!state.fresh || row.stage2_new_entry && !row.data_stale) && (!state.favorite || favorites.has(row.id))
@@ -946,7 +950,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (category(row) === "sectors") {
     head.append(button("종목 보기 →", () => {
       const exact = catalog.rows.some(item => category(item) === "stocks" && item.market === row.market
-        && [item.sector_benchmark, item.proposed_sector_benchmark, item.suggested_sector_benchmark].includes(row.symbol));
+        && matchesSectorBenchmark(item, row.symbol));
       openView("stocks", { market: row.market, route: exact ? row.symbol : null, sectorRoute: true,
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
         chosen: null, page: 0, listPage: 0, scroll: [0, 0] });

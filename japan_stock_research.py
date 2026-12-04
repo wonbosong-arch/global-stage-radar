@@ -13,6 +13,7 @@ from candidate_refresh_state import classify_failure
 from japan_sector_research import (
     JAPAN_MARKET_BENCHMARK, JAPAN_RESEARCH_ETFS, japan_etf_history,
 )
+from japan_topix500 import LOCAL_CODE, sector_mapping
 from kis_provider import KISError, KISOverseasPrices
 from market_data import scheduled_session_date
 from stage_engine import UNKNOWN_STAGE, weekly_stage_metrics
@@ -46,18 +47,21 @@ def approved_symbols(value):
     return symbols
 
 
-def master_stock_symbols(payload):
+def master_stock_symbols(payload, symbols=JAPAN_STOCKS):
     """Accept only unambiguous TSE common-stock rows in JPY for this roster."""
     with ZipFile(BytesIO(payload)) as archive:
         members = [member for member in archive.namelist() if member.lower() == "tsemst.cod"]
         if len(members) != 1:
             raise ValueError("Expected one TSE master member")
         raw = archive.read(members[0])
-    rows = {symbol: [] for symbol in JAPAN_STOCKS}
+    rows = {} if symbols is None else {symbol: [] for symbol in symbols}
     for line in raw.decode("cp949").splitlines():
         fields = line.split("\t")
-        if len(fields) > 4 and fields[4] in rows:
-            rows[fields[4]].append(fields)
+        if len(fields) <= 4:
+            continue
+        symbol = fields[4]
+        if (symbols is None and LOCAL_CODE.fullmatch(symbol)) or symbol in rows:
+            rows.setdefault(symbol, []).append(fields)
 
     return {
         symbol for symbol, records in rows.items()
@@ -67,10 +71,10 @@ def master_stock_symbols(payload):
     }
 
 
-def fetch_master_symbols():
+def fetch_master_symbols(symbols=JAPAN_STOCKS):
     response = requests.get(TSE_MASTER_URL, timeout=25)
     response.raise_for_status()
-    return master_stock_symbols(response.content)
+    return master_stock_symbols(response.content, symbols)
 
 
 def history_evidence(history, symbol, target):
@@ -120,9 +124,24 @@ def observe_stock_histories(client, as_of, target, master):
     return report
 
 
-def japan_research_stocks(prices, benchmarks, as_of, cutoff):
+def japan_research_stocks(prices, benchmarks, as_of, cutoff, *, topix=None):
     """Compute Stage using the same stock rules as the rest of the dashboard."""
-    benchmark_symbols = {JAPAN_MARKET_BENCHMARK, *(sector for _, sector in JAPAN_STOCKS.values())}
+    roster = {
+        symbol: {"name": name, "sector": JAPAN_RESEARCH_ETFS[etf][1], "sector_benchmark": etf,
+                 "research_mapping_source": "2640 ETF research roster"}
+        for symbol, (name, etf) in JAPAN_STOCKS.items()
+    }
+    if topix:
+        for member in topix["members"]:
+            symbol = member["symbol"]
+            theme_etfs = [JAPAN_STOCKS[symbol][1]] if symbol in JAPAN_STOCKS else []
+            roster[symbol] = {
+                "name": member["name"], "topix_size": member["tier"],
+                "kis_master_verified": member["kis_master"], "theme_etfs": theme_etfs,
+                "research_mapping_source": "JPX listed issues",
+                **sector_mapping(member),
+            }
+    benchmark_symbols = {JAPAN_MARKET_BENCHMARK, *(row.get("sector_benchmark") for row in roster.values())}
     benchmark_histories = {
         symbol: japan_etf_history(raw, symbol, as_of, cutoff)
         for symbol, raw in benchmarks.groupby("symbol") if symbol in benchmark_symbols
@@ -132,10 +151,11 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff):
     dates = {symbol: history[2] for symbol, history in benchmark_histories.items() if history is not None}
     histories = {
         symbol: japan_etf_history(raw, symbol, as_of, cutoff)
-        for symbol, raw in prices.groupby("symbol") if symbol in JAPAN_STOCKS
+        for symbol, raw in prices.groupby("symbol") if symbol in roster
     }
     rows, charts = [], {}
-    for symbol, (name, sector_benchmark) in JAPAN_STOCKS.items():
+    for symbol, listing in roster.items():
+        sector_benchmark = listing.get("sector_benchmark")
         metrics = {
             "stage_label": "가격 데이터 미확인 · 연구 보류",
             "close": None, "ma30": None, "last_daily_date": None,
@@ -160,6 +180,9 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff):
                 if latest < cutoff or stale_benchmark or stage["benchmark_data_missing"]:
                     metrics.update(stage_label="가격 또는 비교 기준 확인 · 연구 보류", stage2_new_entry=False,
                                    stage2_candidate=False, stage2_rs_new_qualification=False)
+                elif listing.get("kis_master_verified") is False:
+                    metrics.update(stage_label="KIS 종목 확인 · 연구 보류", stage2_new_entry=False,
+                                   stage2_candidate=False, stage2_rs_new_qualification=False)
                 elif pd.isna(annual):
                     metrics.update(stage_label="1년 이력 부족 · 연구 보류", stage2_new_entry=False,
                                    stage2_candidate=False, stage2_rs_new_qualification=False)
@@ -167,10 +190,9 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff):
                     metrics["stage_ready"] = stage["stage_label"] != UNKNOWN_STAGE
             charts[symbol] = (daily, weekly, latest)
         rows.append({
-            "symbol": symbol, "name": name, "sector": JAPAN_RESEARCH_ETFS[sector_benchmark][1],
-            "market": "Japan", "exchange": "TSE", "currency": "JPY", "asset_type_norm": "stock",
-            "market_benchmark": JAPAN_MARKET_BENCHMARK, "sector_benchmark": sector_benchmark,
-            "research_mapping_source": "2640 ETF research roster",
+            "symbol": symbol, "market": "Japan", "exchange": "TSE", "currency": "JPY",
+            "asset_type_norm": "stock", "market_benchmark": JAPAN_MARKET_BENCHMARK,
+            **listing,
             **metrics,
         })
     return pd.DataFrame(rows), charts

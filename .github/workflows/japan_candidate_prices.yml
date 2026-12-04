@@ -7,6 +7,14 @@ on:
         description: Scheduled UTC time supplied by the Cloudflare Worker
         required: false
         type: string
+      topix500_import_date:
+        description: Import the approved JPX workbook with this exact YYYY-MM-DD date
+        required: false
+        type: string
+      topix500_action:
+        description: TOPIX 500 backfill batch (1 through 7) or enable/disable scheduled refresh
+        required: false
+        type: string
 
 permissions:
   actions: write
@@ -19,7 +27,7 @@ concurrency:
 
 jobs:
   operating-close:
-    if: inputs.scheduled_at != ''
+    if: inputs.scheduled_at != '' && inputs.topix500_import_date == '' && inputs.topix500_action == ''
     uses: ./.github/workflows/daily_prices.yml
     with:
       scheduled_at: ${{ inputs.scheduled_at }}
@@ -28,7 +36,7 @@ jobs:
 
   observe:
     needs: operating-close
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.topix500_import_date == '' && inputs.topix500_action == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: radar-sites
@@ -115,6 +123,19 @@ jobs:
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_japan_candidate_prices.py --private-stocks
 
+      - name: Update previously collected TOPIX 500 research histories
+        if: inputs.scheduled_at != '' && github.ref == 'refs/heads/data-validation-mvp'
+        env:
+          SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
+          JAPAN_STOCK_RESEARCH_SYMBOLS: ${{ vars.JAPAN_STOCK_RESEARCH_SYMBOLS || '9766,7832,6758,9697,3659,7974,9602,9684,8136,4816,6460,3635' }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_japan_candidate_prices.py --topix500
+
       - name: Request coverage report after publishing snapshots
         if: steps.publish.outputs.changed == 'true'
         env:
@@ -126,3 +147,34 @@ jobs:
         run: |
           echo "::error::The scheduled snapshot is incomplete. Retry the failed job with the same scheduled slot."
           exit 1
+
+  topix500-backfill:
+    if: >-
+      github.ref == 'refs/heads/data-validation-mvp' && inputs.scheduled_at == '' &&
+      ((inputs.topix500_import_date != '' && inputs.topix500_action == '') ||
+      (inputs.topix500_import_date == '' && inputs.topix500_action != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    environment: radar-sites
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - if: inputs.topix500_import_date != ''
+        run: pip install 'openpyxl>=3.1,<4'
+      - name: Prepare a dated JPX roster or backfill a bounded batch
+        env:
+          JAPAN_TOPIX500_IMPORT_DATE: ${{ inputs.topix500_import_date }}
+          JAPAN_TOPIX500_ACTION: ${{ inputs.topix500_action }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_japan_candidate_prices.py --topix500

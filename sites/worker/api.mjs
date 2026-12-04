@@ -181,7 +181,7 @@ async function history(env, pointerId, assetId) {
 
 const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
 
-const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.csv|japan_stock_prices\.csv)$/;
+const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.csv|japan_stock_prices\.csv|topix500\.json|topix500_prices\.csv\.gz)$/;
 
 async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
