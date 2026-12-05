@@ -312,7 +312,6 @@ const tableFields = {
   sector: ["업종", listAssetName],
   entry: ["신규", row => row.stage2_new_entry && !row.data_stale ? 1 : 0],
   ret26_pct: ["26주 수익률", row => row.ret26_pct],
-  breakout_price: ["예상 돌파 가격", row => views.stage2.candidateMode === "study" ? row.study_breakout_price : row.breakout_price],
   breakout_gap_pct: ["남은 상승률", row => views.stage2.candidateMode === "study" ? row.study_breakout_gap_pct : row.breakout_gap_pct],
   stage_label: ["Stage", row => row.stage_label],
   market_cap_usd: ["시가총액($B)", row => row.market_cap_usd],
@@ -329,7 +328,7 @@ function tableColumns(view, rows) {
     sectors: ["sector", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
     stocks: ["ticker", "stage_label", "ret26_pct", "market_cap_usd", "ret1y_pct", "entry"],
     stage2: views.stage2.candidateMode !== "confirmed"
-      ? ["name", "stage_label", "breakout_price", "breakout_gap_pct", "ret26_pct",
+      ? ["name", "stage_label", "breakout_gap_pct", "ret26_pct",
         ...(views.stage2.candidateMode === "study" ? ["ret1y_pct"] : [])]
       : ["name", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
   };
@@ -422,7 +421,6 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
         }
       } else if (key === "market_cap_usd") td.textContent = numeric(value) && value > 0
         ? new Intl.NumberFormat("ko", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1e9) : "—";
-      else if (key === "breakout_price") td.textContent = breakoutPrice(value, row.currency);
       else {
         td.textContent = pct(value);
         td.classList.add(tone(value) || "neutral");
@@ -650,8 +648,8 @@ function setCandidateMode(state, mode) {
   state.candidateMode = mode;
   state.stage = "";
   state.fresh = false;
-  state.order = mode === "confirmed" ? "ret26_pct" : "breakout_gap_pct";
-  state.ascending = mode !== "confirmed";
+  state.order = "ret26_pct";
+  state.ascending = false;
   state.chosen = null;
   state.page = state.listPage = 0;
   state.scroll = [0, 0];
@@ -868,7 +866,7 @@ function listPage() {
     const list = isMarket ? marketLists(matches, chosen.id, state) : makeTable(visible, chosen.id, selectAsset, state);
     if (compactWorkspace) {
       const table = list.querySelector("table");
-      table.style.setProperty("--extra-columns", table.tHead.rows[0].cells.length - (isStock ? 4 : setupPrices ? 6 : 5));
+      table.style.setProperty("--extra-columns", table.tHead.rows[0].cells.length - (isStock ? 4 : 5));
       pagerTarget.prepend(list);
     }
     split.append(compactWorkspace ? pagerTarget : list, chartCard(chosen, state));

@@ -50,10 +50,12 @@ and uses the production Stage functions. The snapshot carries the common price
 Stage label, established trend age, Stage 2 entry and RS qualification flags
 for both the dashboard and ChatGPT lookup. The candidate view uses the RS
 eligibility flag and supports each advancing sub-stage. The same menu offers
-`돌파 대기` with the expected breakout price, distance and chart line from the
+`돌파 대기` with the distance in the list and expected breakout line in the chart from the
 [weekly watch rules](../docs/stage-analysis.md#stage-2a-breakout-watch).
 The discovery selector also offers `스터디 후보`, which displays the earlier
-[prior-swing recovery signal](../docs/stage-analysis.md#leading-study-candidates).
+[prior-swing recovery signal](../docs/stage-analysis.md#leading-study-candidates)
+within 10% of the expected breakout. For stocks the snapshot applies the
+market-wide top 20% completed 26-week return rule before any UI filters.
 The snapshot records the study count and asset-type breakdown.
 The workflow also accepts an incomplete scheduled
 close when the collection and saved-data verification steps succeeded and the only

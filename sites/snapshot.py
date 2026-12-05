@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from gzip import compress
 from hashlib import file_digest, sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
 from subprocess import check_output
@@ -34,6 +35,7 @@ from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import load_saved_inputs, operating_stage
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
+from stage_engine import STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
@@ -80,6 +82,35 @@ def is_study_candidate(row):
     return eligible and row.get("study_status") == "candidate" and row["price_available"] is True and (
         row.get("data_stale") is not True and row.get("benchmark_data_stale") is not True
     )
+
+
+def top_fifth(returns):
+    """Pick ceil(N/5) listings, using the listing ID to resolve equal returns."""
+    ordered = sorted(returns, key=lambda listing: (-returns[listing], listing))
+    return set(ordered[:(len(ordered) + 4) // 5])
+
+
+def apply_study_stock_rank(rows):
+    """Rank all Stage-ready stocks before applying the study signal or UI filters."""
+    stocks = {}
+    # Keep the operating series when both scopes are analysis-ready.
+    for row in sorted(rows, key=lambda row: row["scope"] != "operating"):
+        if (row["asset_type_norm"] != "stock" or not row["market"] or not row["price_available"]
+                or row["stage_label"] not in STAGE_ORDER or row["data_stale"] or row["benchmark_data_stale"]
+                or row["study_status"] == "stale"
+                or (row["scope"] != "operating" and not row.get("stage2_research_comparable"))
+                or row["ret26_pct"] is None or not isfinite(row["ret26_pct"])):
+            continue
+        stocks.setdefault(asset_id(row), row)
+    markets = defaultdict(dict)
+    for listing, row in stocks.items():
+        markets[row["market"]][listing] = row["ret26_pct"]
+    leaders = {
+        stocks[listing]["id"] for returns in markets.values() for listing in top_fifth(returns)
+    }
+    for row in rows:
+        if row["asset_type_norm"] == "stock" and row["study_status"] == "candidate" and row["id"] not in leaders:
+            row["study_status"] = "outside_market_leaders"
 
 
 def bars(frame):
@@ -333,6 +364,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
+    apply_study_stock_rank(rows)
     study_types = Counter(row["asset_type_norm"] for row in rows if is_study_candidate(row))
     study_stocks = study_types["stock"]
     study_sectors = sum(count for asset_type, count in study_types.items() if "sector" in asset_type)

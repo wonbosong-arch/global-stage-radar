@@ -27,9 +27,10 @@ class StudyCandidatesTests(unittest.TestCase):
         peak = 46
         signals = self.signals(source)
         self.assertTrue(signals.iloc[:peak + 3].study_status.ne("candidate").all())
-        self.assertEqual(signals.iloc[51].study_status, "candidate")
-        self.assertEqual(signals.iloc[51].study_peak_date, source.iloc[peak].date)
-        self.assertAlmostEqual(signals.iloc[51].study_breakout_gap_pct, (145 / 131 - 1) * 100)
+        self.assertEqual(signals.iloc[51].study_status, "too_far")
+        self.assertEqual(signals.iloc[65].study_status, "candidate")
+        self.assertEqual(signals.iloc[65].study_peak_date, source.iloc[peak].date)
+        self.assertAlmostEqual(signals.iloc[65].study_breakout_gap_pct, (145 / 137 - 1) * 100)
         self.assertGreater(len(source) - peak, 15)
         self.assertEqual(signals.iloc[-2].study_breakout_price, 145)
         self.assertEqual(signals.iloc[-1].study_status, "already_broken")
@@ -53,14 +54,21 @@ class StudyCandidatesTests(unittest.TestCase):
         result = self.signals(source)
         for count in range(1, len(source) + 1):
             pd.testing.assert_series_equal(result.iloc[count - 1], self.signals(source.iloc[:count]).iloc[-1])
-        self.assertEqual(self.signals(source, requires_rs=True).iloc[51].study_status, "weak_rs")
+        self.assertEqual(self.signals(source, requires_rs=True).iloc[65].study_status, "weak_rs")
         source["rs_market_26w_pct"] = -3
         source["rs_sector_26w_pct"] = -3
-        source.loc[51, ["rs_market_26w_pct", "rs_sector_26w_pct"]] = -1
-        self.assertEqual(self.signals(source, requires_rs=True).iloc[51].study_status, "candidate")
+        source.loc[65, ["rs_market_26w_pct", "rs_sector_26w_pct"]] = -1
+        self.assertEqual(self.signals(source, requires_rs=True).iloc[65].study_status, "candidate")
+
+    def test_distance_cap_accepts_exactly_ten_percent(self):
+        weekly = self.weekly()
+        for delta, status in [(0, "candidate"), (-.001, "too_far")]:
+            observed = weekly.astype({"close": float})
+            observed.loc[51, "close"] = 145 / 1.10 + delta
+            self.assertEqual(self.signals(observed).iloc[51].study_status, status)
 
     def test_study_projection_is_opt_in_and_keeps_existing_metrics(self):
-        weekly = self.weekly().iloc[:52].assign(volume=100)
+        weekly = self.weekly().iloc[:66].assign(volume=100)
         weekly["ma30"] = weekly.close.rolling(30).mean()
         weekly["slope4_pct"] = weekly.ma30.pct_change(4) * 100
         weekly["ret13_pct"] = weekly.close.pct_change(13) * 100

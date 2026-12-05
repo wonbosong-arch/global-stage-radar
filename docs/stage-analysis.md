@@ -78,9 +78,10 @@ resistance and candidates near the 5% boundary.
 ## Leading study candidates
 
 In Radar Sites, choose `스터디 후보` in the Stage 2 candidate menu. The
-asset-type filter works across all three discovery modes. The list and the
-chart use the same prior swing price. The percentage in the list measures the
-distance from the last completed weekly close.
+asset-type filter works across all three discovery modes. Each mode defaults
+to descending 26-week return in both list and 3×3 views. Column headers
+allow manual sorting. The list shows the percentage distance from the last
+completed weekly close, and the chart marks the expected breakout price.
 
 A swing starts with a new 10-week high after a rise of at least 15% from the
 12-week low. Over the preceding six completed bars, require a close above
@@ -92,7 +93,8 @@ swings. After 40 weeks, a swing can give way once eight successive closes
 have all remained below 80% of the swing price.
 
 Wait at least three weeks after the swing and for at least a 6% closing
-pullback. The target can be up to 20% above the current close. Price must be
+pullback. The target can be up to 10% above the current close for every
+asset type. Price must be
 within 3% below the 30-week SMA or above it. The four-week SMA slope must be
 at least −1.5%, with a nonnegative or improving slope or a reclaim within
 three bars. Look for a close at least 5% above the lowest eight-week close
@@ -102,6 +104,14 @@ be positive or improve from four or eight weeks earlier. Market ETF proxies
 and self-benchmarks keep their own-trend exceptions, and the private
 China/Hong Kong adjusted-price path uses its existing price rule. Volume
 remains available for context.
+
+Individual stocks must also rank in the top 20% by the existing completed
+26-week return within their market. Rank the full Stage-ready stock universe
+with valid returns and fresh data before applying the study signal or view
+filters. Count a listing once and prefer the operating row when both scopes
+are eligible. Take the first fifth rounded up to a whole listing, breaking
+ties by exchange and ticker. Breakout confirmation and the 5% breakout watch
+use their existing eligibility.
 
 The rule can qualify during an advancing Stage, a consolidation or a
 recovery. It continues to use the existing validated prices, research
@@ -118,10 +128,14 @@ first subsequent weekly close above the original target. Observed weeks
 sharing the same asset and swing are one episode, including detections
 after an interruption in the signal. A gap in expected weekly prices ends
 the follow-up. The 4- and 8-week denominators require the full respective
-observation windows. The replay uses current membership and mappings and
-surviving saved histories. It does not estimate historical universe turnover.
+observation windows. The replay ranks the surviving analysis-ready stocks by
+market and completed week using current membership and mappings. It also
+reports the median 13-week close return and median maximum gain from the
+breakout close. The maximum gain uses the highest subsequent weekly high in
+those 13 weeks. Both measures require an observed close at week 13.
+`--legacy` replays the earlier 20% gap rule without stock ranking.
 
-The saved-input comparison used integration commit `c2c46e3` and a
+The original rule's saved-input comparison used integration commit `c2c46e3` and a
 2026-12-05 19:00 KST analysis date. PCOR appeared on all four weeks from
 October 9 through October 30 against $64.79. The initial gap was 15.26%
 and the November 6 weekly breakout came four weeks later. The second RVTY

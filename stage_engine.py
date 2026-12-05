@@ -14,6 +14,7 @@ DECLINING_STAGES = frozenset(DECLINING_ORDER)
 UNKNOWN_STAGE = "판정 보류 · 주봉 이력 부족"
 PREVIOUS_UNKNOWN = "이전 주 데이터 부족"
 LEGACY_ADVANCING_STAGES = frozenset(("Stage 2 후보", "Stage 2A 관찰 후보"))
+STUDY_MAX_GAP_PCT = 10
 
 
 def stage2_candidate_mask(rows):
@@ -281,7 +282,7 @@ def breakout_watch_history(w, *, market_required, is_stock):
     }, index=w.index)
 
 
-def study_candidate_history(w, *, market_required, is_stock):
+def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_MAX_GAP_PCT):
     """Find resumptions below a confirmed swing using completed bars only."""
     segment = w.get("stage_gap", w.date.diff().gt(pd.Timedelta(weeks=1))).cumsum()
     close = w.close.groupby(segment)
@@ -350,7 +351,7 @@ def study_candidate_history(w, *, market_required, is_stock):
     ready = w.stage_ma30.notna() & w.stage_slope4_pct.notna()
     status = np.select(
         [~ready, broken, np.isnan(anchors), (peak_ages < 3) | (pullbacks < .06),
-         gap > 20 + 1e-9, ma_ratio.lt(1) & w.stage_slope4_pct.lt(-1.5),
+         gap > max_gap_pct + 1e-9, ma_ratio.lt(1) & w.stage_slope4_pct.lt(-1.5),
          ~(support & price_recovery), ~(ready & market_support & sector_support)],
         ["insufficient", "already_broken", "no_peak", "no_reset", "too_far", "downtrend",
          "weak_structure", "weak_rs"],
