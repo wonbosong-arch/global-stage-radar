@@ -119,6 +119,23 @@ eligibility and freshness gates. A close above the target in the most recent
 saved daily session withholds the current study row while the weekly bar
 forms. Favorite registrations use the same asset ID in every discovery mode.
 
+### New entries in Radar Sites
+
+The same `신규 진입만` checkbox applies to confirmation, breakout watch and
+study discovery in list and 3×3. Confirmation keeps the existing Stage 2A
+entry rule. In the other two modes, the latest completed week must qualify
+and the immediately preceding week must have been observable and failed the
+same rule. A return after an observed lapse qualifies again.
+
+The snapshot evaluates each week with saved observations through its market
+close. The study distance and market-wide 26-week stock ranking are evaluated
+at both closes, before any view filters. Missing required data or an
+incomplete previous week withholds the entry. Re-publishing or adding
+sessions from a forming week does not advance the comparison. The existing
+freshness and saved-daily-close rules still govern which candidates appear.
+The publication totals count the candidates visible in each mode before any
+user filters.
+
 ### Replay protocol
 
 Run `PYTHONPATH=. python sites/study_replay.py /path/to/private/bundle`

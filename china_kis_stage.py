@@ -43,7 +43,7 @@ def prepare(root, *, source_commit, observed_symbols, research_exchanges=None):
     return manifest
 
 
-def load_kis_stage(root, *, as_of_date=None, include_all=False, include_study=False):
+def load_kis_stage(root, *, as_of_date=None, include_all=False, include_study=False, cutoff=None):
     path = private_root(root)
     manifest = json.loads((path / MANIFEST_FILE).read_text(encoding='utf-8'))
     if (manifest.get('price_basis') != 'KIS_ADJUSTED' or manifest.get('exchange') != 'SHS'
@@ -55,6 +55,8 @@ def load_kis_stage(root, *, as_of_date=None, include_all=False, include_study=Fa
     prices = pd.read_csv(BytesIO(payload), dtype={'symbol': str})
     if 'symbol' not in prices:
         raise ValueError('KIS 종목 열 부족')
+    if cutoff is not None:
+        prices = prices.loc[~pd.to_datetime(prices.date, errors="coerce").gt(cutoff)]
     metadata = json.loads((ROOT / 'china_sector_metadata.json').read_text(encoding='utf-8'))
     if len(metadata) != 12 or len({r['symbol'] for r in metadata}) != 12:
         raise ValueError('대표 ETF 12종 식별 오류')

@@ -58,12 +58,14 @@ def _read_json(directory, filename):
     return json.loads(private_file(directory, filename).read_text(encoding="utf-8"))
 
 
-def _history(data, symbol, expected, today, calendar, *, include_study=False):
+def _history(data, symbol, expected, today, calendar, *, include_study=False, completed_week=False):
     daily = pd.DataFrame(data)
     if daily.empty:
         return None, {}
     if "symbol" not in daily or not daily.symbol.eq(symbol).all():
         raise ValueError("개인 스냅샷 종목 불일치")
+    if completed_week:
+        daily = daily.loc[~pd.to_datetime(daily.date, errors="coerce").gt(expected)]
     daily = validated_daily(daily, as_of_date=expected, calendar_name=calendar)
     metrics = stage_readiness(
         daily, as_of_date=today, price_basis="KIS_ADJUSTED", calendar_name=calendar, include_study=include_study,
@@ -78,22 +80,24 @@ def _history(data, symbol, expected, today, calendar, *, include_study=False):
     return (daily, weekly), metrics
 
 
-def _load_hk(root, now, expected, *, include_study=False):
+def _load_hk(root, now, expected, *, include_study=False, completed_week=False):
     report = _read_json(root, REPORT_FILE)
     summary = report["summary"]
     if (summary["exchange"], summary["currency"], summary["operational_eligible"]) != ("HKS", "HKD", 0):
         raise ValueError("홍콩 보고서 시장 정보 불일치")
     observations = {item["symbol"]: item for item in summary["observations"]}
     results = {item["symbol"]: item for item in report["results"]}
-    if not report.get("rolling") and summary["latest_expected_session"] != expected.date().isoformat():
+    if (not completed_week and not report.get("rolling")
+            and summary["latest_expected_session"] != expected.date().isoformat()):
         return {}, {}, "홍콩 보고서 거래일 " + str(summary["latest_expected_session"])
     metrics, histories = {}, {}
-    if report.get("rolling"):
+    if report.get("rolling") or completed_week:
         today = now.astimezone(HONG_KONG).date()
         for symbol, daily in report["histories"].items():
-            if symbol in CANDIDATES:
+            if symbol in CANDIDATES and (report.get("rolling") or observations.get(symbol, {}).get("master_verified") is True):
                 try:
-                    series, metric = _history(daily, symbol, expected, today, "XHKG", include_study=include_study)
+                    series, metric = _history(daily, symbol, expected, today, "XHKG", include_study=include_study,
+                                              completed_week=completed_week)
                 except (ValueError, KeyError, TypeError):
                     continue
                 metrics[symbol] = metric
@@ -165,7 +169,7 @@ def _research_row(symbol, market, sector, name, exchange, currency, exposure, be
     )
 
 
-def load_explorer(root=None, now=None, *, include_study=False):
+def load_explorer(root=None, now=None, *, include_study=False, completed_week=False):
     from china_private_pipeline import current_snapshot
 
     now = now or datetime.now(ZoneInfo("Asia/Seoul"))
@@ -186,7 +190,10 @@ def load_explorer(root=None, now=None, *, include_study=False):
             snapshot = current_snapshot(root)
             if (snapshot / REPORT_FILE).is_file():
                 supplemental = snapshot
-            rows, valid, _ = load_kis_stage(snapshot, as_of_date=today, include_all=True, include_study=include_study)
+            rows, valid, _ = load_kis_stage(
+                snapshot, as_of_date=today, include_all=True, include_study=include_study,
+                cutoff=sh_session if completed_week else None,
+            )
             mainland_metrics = rows.set_index("symbol").to_dict("index")
             for symbol, daily in valid.groupby("symbol"):
                 if symbol in ARCHIVED_MARKET_ETFS:
@@ -211,14 +218,17 @@ def load_explorer(root=None, now=None, *, include_study=False):
                 "SHS", "CNY", "KIS_ADJUSTED", True
             ):
                 raise ValueError("CSI 300 보고서 출처 불일치")
-            history, metrics = _history(report["history"], CSI300, sh_session, today, "XSHG", include_study=include_study)
+            history, metrics = _history(report["history"], CSI300, sh_session, today, "XSHG", include_study=include_study,
+                                        completed_week=completed_week)
             mainland_metrics[CSI300] = metrics
             if history is not None:
                 histories[CSI300] = history
         except (OSError, ValueError, KeyError, TypeError):
             notes.append("CSI 300 개인 가격 미확인")
         try:
-            hk_metrics, hk_histories, report_note = _load_hk(supplemental, now, hk_session, include_study=include_study)
+            hk_metrics, hk_histories, report_note = _load_hk(
+                supplemental, now, hk_session, include_study=include_study, completed_week=completed_week,
+            )
             histories.update(hk_histories)
             notes.append(report_note)
         except (OSError, ValueError, KeyError, TypeError):

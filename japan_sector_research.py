@@ -116,7 +116,7 @@ def japan_etf_history(raw, symbol, as_of_date, cutoff):
     return daily, weekly, daily.date.iloc[-1].date().isoformat()
 
 
-def japan_research_sectors(prices, as_of_date, cutoff, *, include_study=False):
+def japan_research_sectors(prices, as_of_date, cutoff, *, include_study=False, required_session=None):
     """Build research-only rows and charts against the saved TSE benchmark."""
     histories = {}
     for symbol, raw in prices.groupby("symbol"):
@@ -146,6 +146,8 @@ def japan_research_sectors(prices, as_of_date, cutoff, *, include_study=False):
                     symbol, "sector_etf", JAPAN_MARKET_BENCHMARK, "", weekly, market_weeks,
                     {JAPAN_MARKET_BENCHMARK: market_date, symbol: latest}, as_of_date=as_of_date, include_study=include_study,
                 )
+                if required_session and market_date != required_session:
+                    stage["benchmark_data_stale"] = True
                 metrics.update(stage)
         elif symbol in observed_symbols:
             metrics["stage_label"] = "가격 검증 실패 · 연구 보류"

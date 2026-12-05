@@ -42,12 +42,12 @@ def source_revision(files):
     return digest.hexdigest()
 
 
-def snapshot_key(versions, raw, receipt, as_of, completed_session, *, include_study=False):
+def snapshot_key(versions, raw, receipt, as_of, completed_session, *, include_study=False, completed_week=False):
     root = Path(__file__).resolve().parent
     sources = tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size)
                     for path in sorted(root.glob("*.py")) if not path.name.startswith("_"))
     fields = (versions, sha256(raw).hexdigest(), receipt, as_of, completed_session,
-              include_study, source_revision(sources), pd.__version__, pyarrow.__version__)
+              include_study, completed_week, source_revision(sources), pd.__version__, pyarrow.__version__)
     return sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
@@ -91,14 +91,14 @@ def write_snapshot(path, key, frames, *, names=("report.feather", "prices.feathe
                 pass
 
 
-def load_or_build(data_dir, versions, raw, receipt, as_of, completed_session, now, *, include_study=False):
+def load_or_build(data_dir, versions, raw, receipt, as_of, completed_session, now, *, include_study=False, completed_week=False):
     from us_research_dashboard import build_research
 
     # A temporary classification outage must not replace the approved result.
     key = snapshot_key(
-        versions, raw, receipt, as_of, completed_session, include_study=include_study,
+        versions, raw, receipt, as_of, completed_session, include_study=include_study, completed_week=completed_week,
     ) if raw is not None else None
-    path = cache_path(data_dir)
+    path = cache_path(data_dir, scope="us-research-weekly" if completed_week else "us-research")
     frames = read_snapshot(path, key) if key else None
     if frames is None:
         def read(name):
@@ -106,7 +106,8 @@ def load_or_build(data_dir, versions, raw, receipt, as_of, completed_session, no
 
         *prices_and_metadata, supplement = map(read, INPUT_FILES)
         frames = build_research(*prices_and_metadata, raw=raw, receipt=receipt,
-                                supplement=supplement, as_of=as_of, now=now, include_study=include_study)
+                                supplement=supplement, as_of=as_of, now=now, include_study=include_study,
+                                completed_week=completed_week)
         if key and versions == input_versions(data_dir):
             write_snapshot(path, key, frames)
     if versions != input_versions(data_dir):

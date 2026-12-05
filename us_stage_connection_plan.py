@@ -68,8 +68,17 @@ def cap_provenance(row, observations):
 
 class OfflineStageReplay:
     """Cache validated weekly inputs for both mapping paths; isolate bad symbols."""
-    def __init__(self, prices, as_of):
+    def __init__(self, prices, as_of, *, required_session=None):
         self.as_of = pd.Timestamp(as_of).normalize()
+        self.completed_symbols = None
+        if required_session:
+            from exchange_calendars import get_calendar
+
+            week_start = self.as_of - pd.Timedelta(days=self.as_of.weekday() + 7)
+            days = get_calendar("XNYS").sessions_in_range(week_start, required_session).tz_localize(None)
+            dates = pd.to_datetime(prices.date, errors="coerce")
+            observed = prices.loc[dates.isin(days)].groupby("symbol").date.nunique()
+            self.completed_symbols = set(observed[observed.eq(len(days))].index)
         self.weekly, self.daily = {}, {}
         self.latest = {}
         frame = prices.copy()
@@ -87,7 +96,10 @@ class OfflineStageReplay:
             if valid:
                 self.daily[symbol] = len(bars)
                 self.latest[symbol] = bars.date.max()
-                self.weekly[symbol] = weekly_bars(bars, as_of_date=self.as_of, min_bars=1)
+                self.weekly[symbol] = weekly_bars(
+                    bars, as_of_date=self.as_of, min_bars=1,
+                    calendar_name="XNYS" if self.completed_symbols is not None else None,
+                )
 
     def replay(self, symbol, mapping, *, include_study=False):
         needed = [symbol, text(mapping.get("market_benchmark")), text(mapping.get("sector_benchmark"))]
@@ -103,7 +115,8 @@ class OfflineStageReplay:
             reasons.append("self_benchmark")
         freshness = stage_data_freshness_status(symbol, "stock", *needed[1:], self.latest, self.as_of)
         bridge_fresh = all(s in self.latest and 0 <= (self.as_of - self.latest[s]).days <= 7 for s in needed)
-        if freshness != "fresh" or not bridge_fresh:
+        completed = self.completed_symbols is None or set(needed).issubset(self.completed_symbols)
+        if freshness != "fresh" or not bridge_fresh or not completed:
             reasons.append("freshness_missing")
         rs = []
         stage = {}
@@ -133,6 +146,7 @@ class OfflineStageReplay:
                 "breakout_gap_pct": stage.get("breakout_gap_pct"),
                 **({key: stage.get(key) for key in (
                     "study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date",
+                    "study_rs_observed",
                 )} if include_study else {}),
                 "stage2_candidate": stage.get("stage2_candidate", False),
                 "previous_stage_label": stage.get("previous_stage_label"),
