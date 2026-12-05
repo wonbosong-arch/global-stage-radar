@@ -89,7 +89,7 @@ class OfflineStageReplay:
                 self.latest[symbol] = bars.date.max()
                 self.weekly[symbol] = weekly_bars(bars, as_of_date=self.as_of, min_bars=1)
 
-    def replay(self, symbol, mapping):
+    def replay(self, symbol, mapping, *, include_study=False):
         needed = [symbol, text(mapping.get("market_benchmark")), text(mapping.get("sector_benchmark"))]
         reasons = []
         if not all(text(mapping.get(k)) for k in MAPPING) or mapping.get("asset_type") != "stock":
@@ -111,7 +111,7 @@ class OfflineStageReplay:
             w = self.weekly[symbol]
             _, stage = weekly_stage_metrics(
                 symbol, "stock", *needed[1:], w, self.weekly,
-                self.latest, as_of_date=self.as_of,
+                self.latest, as_of_date=self.as_of, include_study=include_study,
             )
             rs = [stage["rs_market_26w_pct"], stage["rs_sector_26w_pct"]]
             if not np.isfinite(rs).all():
@@ -131,10 +131,9 @@ class OfflineStageReplay:
                 "breakout_watch_status": stage.get("breakout_watch_status"),
                 "breakout_price": stage.get("breakout_price"),
                 "breakout_gap_pct": stage.get("breakout_gap_pct"),
-                "study_status": stage.get("study_status"),
-                "study_breakout_price": stage.get("study_breakout_price"),
-                "study_breakout_gap_pct": stage.get("study_breakout_gap_pct"),
-                "study_peak_date": stage.get("study_peak_date"),
+                **({key: stage.get(key) for key in (
+                    "study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date",
+                )} if include_study else {}),
                 "stage2_candidate": stage.get("stage2_candidate", False),
                 "previous_stage_label": stage.get("previous_stage_label"),
                 "stage2_new_entry": stage.get("stage2_new_entry", False),

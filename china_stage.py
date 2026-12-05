@@ -51,7 +51,7 @@ def validated_daily(daily, *, as_of_date=None, calendar_name="XSHG"):
     return frame.sort_values('date')
 
 
-def stage_readiness(daily, *, as_of_date=None, price_basis=None, calendar_name="XSHG"):
+def stage_readiness(daily, *, as_of_date=None, price_basis=None, calendar_name="XSHG", include_study=False):
     """Report prerequisites and classify explicitly sourced KIS adjusted history.
 
     30 completed weeks support MA30; 34 support its four-week slope; 35
@@ -104,7 +104,7 @@ def stage_readiness(daily, *, as_of_date=None, price_basis=None, calendar_name="
     if price_basis == 'KIS_ADJUSTED' and not missing:
         _, metrics = weekly_stage_metrics(
             "asset", "sector_etf", "asset", "asset", weeks, {},
-            {"asset": frame.date.max()}, as_of_date=as_of_date,
+            {"asset": frame.date.max()}, as_of_date=as_of_date, include_study=include_study,
         )
         stale = metrics["data_stale"]
         ready = not stale and metrics["stage_label"] != UNKNOWN_STAGE

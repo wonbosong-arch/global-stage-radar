@@ -377,7 +377,7 @@ def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: 
 
 
 def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
-                         weekly, weekly_by_symbol, latest_daily_dates, *, as_of_date=None):
+                         weekly, weekly_by_symbol, latest_daily_dates, *, as_of_date=None, include_study=False):
     """Apply the dashboard's Stage, data guards and new-entry rules to one asset."""
     w = classify_stage_history(weekly)
     for key, bench in (("market", market_benchmark), ("sector", sector_benchmark)):
@@ -438,11 +438,15 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     watch = breakout_watch_history(w, market_required=market_required, is_stock=is_stock).iloc[-1].to_dict()
     if freshness_status != "fresh" or last.date != latest_completed_week:
         watch.update(breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None)
-    study = study_candidate_history(w, market_required=market_required and not is_market_proxy, is_stock=is_stock).iloc[-1].to_dict()
-    if freshness_status != "fresh" or last.date != latest_completed_week:
-        study["study_status"] = "stale"
-    if study["study_status"] != "candidate":
-        study.update(study_breakout_price=None, study_breakout_gap_pct=None, study_peak_date=None)
+    study = {}
+    if include_study:
+        study = study_candidate_history(
+            w, market_required=market_required and not is_market_proxy, is_stock=is_stock,
+        ).iloc[-1].to_dict()
+        if freshness_status != "fresh" or last.date != latest_completed_week:
+            study["study_status"] = "stale"
+        if study["study_status"] != "candidate":
+            study.update(study_breakout_price=None, study_breakout_gap_pct=None, study_peak_date=None)
     return w, {
         **watch,
         **study,

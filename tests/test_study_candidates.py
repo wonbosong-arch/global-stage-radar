@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from stage_engine import classify_stage_history, study_candidate_history
+from stage_engine import classify_stage_history, study_candidate_history, weekly_stage_metrics
 
 
 class StudyCandidatesTests(unittest.TestCase):
@@ -58,6 +58,22 @@ class StudyCandidatesTests(unittest.TestCase):
         source["rs_sector_26w_pct"] = -3
         source.loc[51, ["rs_market_26w_pct", "rs_sector_26w_pct"]] = -1
         self.assertEqual(self.signals(source, requires_rs=True).iloc[51].study_status, "candidate")
+
+    def test_study_projection_is_opt_in_and_keeps_existing_metrics(self):
+        weekly = self.weekly().iloc[:52].assign(volume=100)
+        weekly["ma30"] = weekly.close.rolling(30).mean()
+        weekly["slope4_pct"] = weekly.ma30.pct_change(4) * 100
+        weekly["ret13_pct"] = weekly.close.pct_change(13) * 100
+        weekly["ret26_pct"] = weekly.close.pct_change(26) * 100
+        weekly["vol_ratio"] = 1.0
+        last = weekly.date.iloc[-1]
+        args = ("AAA", "market_etf", "AAA", "AAA", weekly, {}, {"AAA": last})
+        date = last + pd.Timedelta(days=1)
+        _, before = weekly_stage_metrics(*args, as_of_date=date)
+        _, with_study = weekly_stage_metrics(*args, as_of_date=date, include_study=True)
+        self.assertNotIn("study_status", before)
+        self.assertEqual(with_study["study_status"], "candidate")
+        pd.testing.assert_series_equal(pd.Series(before), pd.Series(with_study).reindex(before))
 
     def test_missing_week_resets_moving_average_and_anchor(self):
         source = self.weekly().drop(index=49)

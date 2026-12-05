@@ -43,7 +43,7 @@ def prepare(root, *, source_commit, observed_symbols, research_exchanges=None):
     return manifest
 
 
-def load_kis_stage(root, *, as_of_date=None, include_all=False):
+def load_kis_stage(root, *, as_of_date=None, include_all=False, include_study=False):
     path = private_root(root)
     manifest = json.loads((path / MANIFEST_FILE).read_text(encoding='utf-8'))
     if (manifest.get('price_basis') != 'KIS_ADJUSTED' or manifest.get('exchange') != 'SHS'
@@ -90,7 +90,9 @@ def load_kis_stage(root, *, as_of_date=None, include_all=False):
         legacy_observed = (identity_ok and len(route) == 1 and route.iloc[0].exchange == 'SHS'
                            and symbol in manifest.get('observed_symbols', []))
         if legacy_observed or symbol in research_exchanges:
-            result = stage_readiness(frame, as_of_date=as_of_date, price_basis='KIS_ADJUSTED')
+            result = stage_readiness(
+                frame, as_of_date=as_of_date, price_basis="KIS_ADJUSTED", include_study=include_study,
+            )
             if result['input_valid']:
                 valid.append(validated_daily(frame, as_of_date=as_of_date))
         rows.append(dict(item, **result, preview_status=result['stage_reason']))

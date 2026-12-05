@@ -124,7 +124,7 @@ def observe_stock_histories(client, as_of, target, master):
     return report
 
 
-def japan_research_stocks(prices, benchmarks, as_of, cutoff, *, topix=None):
+def japan_research_stocks(prices, benchmarks, as_of, cutoff, *, topix=None, include_study=False):
     """Compute Stage using the same stock rules as the rest of the dashboard."""
     roster = {
         symbol: {"name": name, "sector": JAPAN_RESEARCH_ETFS[etf][1], "sector_benchmark": etf,
@@ -170,7 +170,7 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff, *, topix=None):
             if weekly is not None and len(weekly) >= 35:
                 weekly, stage = weekly_stage_metrics(
                     symbol, "stock", JAPAN_MARKET_BENCHMARK, sector_benchmark,
-                    weekly, weekly_by_symbol, {**dates, symbol: latest}, as_of_date=as_of,
+                    weekly, weekly_by_symbol, {**dates, symbol: latest}, as_of_date=as_of, include_study=include_study,
                 )
                 metrics.update(stage, market_rs_26w_pct=stage["rs_market_26w_pct"],
                                sector_rs_26w_pct=stage["rs_sector_26w_pct"])

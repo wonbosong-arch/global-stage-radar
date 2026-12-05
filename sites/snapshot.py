@@ -74,7 +74,8 @@ def breakout_watch_count(rows):
 
 def is_study_candidate(row):
     eligible = row["scope"] == "operating" or row.get("stage2_research_comparable") is True or (
-        row["scope"] in {"japan-research", "china-research"}
+        (row["scope"] == "japan-research" and row.get("asset_type_norm") == "research_sector_etf")
+        or (row["scope"] == "china-research" and row.get("stage_ready") is True)
     )
     return eligible and row.get("study_status") == "candidate" and row["price_available"] is True and (
         row.get("data_stale") is not True and row.get("benchmark_data_stale") is not True
@@ -240,7 +241,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     # The deployed Streamlit process uses UTC for the operating as-of date.
     # Its research area separately uses the Asia/Seoul date.
     operating_day = now.astimezone(timezone.utc).date().isoformat()
-    operating, weekly, _ = operating_stage(universe, prices, operating_day)
+    operating, weekly, _ = operating_stage(universe, prices, operating_day, include_study=True)
     if operating.empty:
         raise ValueError("No operating Stage results")
     operating["asset_type_norm"] = operating.asset_type.str.lower()
@@ -265,7 +266,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
 
     raw, receipt = classification if classification is not None else (None, None)
     report, history = load_or_build(
-        data, input_versions(data), raw, receipt, as_of, completed_bar_cutoff_date("NAS", now), now,
+        data, input_versions(data), raw, receipt, as_of, completed_bar_cutoff_date("NAS", now), now, include_study=True,
     )
     research_snapshot = ResearchStockSnapshot(report, history)
     stocks, _ = research_snapshot.stock_rows(operating)
@@ -283,7 +284,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     if japan_private is not None:
         japan_data = overlay_private_japan_prices(japan_data, japan_private)
     japan_cutoff = completed_bar_cutoff_date("TSE", now)
-    japan, japan_history = japan_research_sectors(japan_data, now.date(), japan_cutoff)
+    japan, japan_history = japan_research_sectors(japan_data, now.date(), japan_cutoff, include_study=True)
     japan = japan.loc[~japan.symbol.isin(operating.symbol)].copy()
     japan["market_rs_26w_pct"] = japan.get("rs_market_26w_pct")
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
@@ -308,7 +309,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
                     "theme_linked": len(previous),
                 }
         stock_rows, stock_charts = japan_research_stocks(
-            japan_stocks, stock_benchmarks, now.date(), scheduled_session_date("TSE", now), topix=topix,
+            japan_stocks, stock_benchmarks, now.date(), scheduled_session_date("TSE", now), topix=topix, include_study=True,
         )
         stock_rows = add_histories(buckets, "japan-research", analysis_metrics(stock_rows), stock_charts)
         stock_rows = mark_stale_closes(stock_rows, now)
@@ -316,7 +317,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         for row in japan_stock_rows:
             row["stage2_research_comparable"] = row["stage_ready"]
 
-    china, china_history, china_notes = load_explorer(china_root, now)
+    china, china_history, china_notes = load_explorer(china_root, now, include_study=True)
     china = china_snapshot_rows(china, china_history, operating.symbol)
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)

@@ -45,6 +45,15 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
                     self.assertEqual(row["study_status"], "already_broken")
                     self.assertTrue(pd.isna(row["study_breakout_price"]))
 
+    def test_study_eligibility_preserves_research_scopes(self):
+        row = {"asset_type_norm": "stock", "scope": "japan-research",
+               "price_available": True, "study_status": "candidate"}
+        self.assertFalse(is_study_candidate(row))
+        self.assertTrue(is_study_candidate({**row, "stage2_research_comparable": True}))
+        self.assertTrue(is_study_candidate({**row, "asset_type_norm": "research_sector_etf"}))
+        self.assertFalse(is_study_candidate({**row, "scope": "china-research"}))
+        self.assertTrue(is_study_candidate({**row, "scope": "china-research", "stage_ready": True}))
+
     def test_upload_checks_the_active_snapshot_after_worker_acceptance(self):
         generation = "1796010000-" + "a" * 40
         origin = "https://radar.example.chatgpt.site"

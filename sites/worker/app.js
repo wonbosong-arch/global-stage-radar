@@ -577,7 +577,9 @@ function runtimeStatus() {
 
 function sourceRows() {
   if (active === "stage2" && views.stage2.candidateMode === "study") return catalog.rows.filter(row =>
-    (row.scope === "operating" || row.stage2_research_comparable || ["japan-research", "china-research"].includes(row.scope))
+    (row.scope === "operating" || row.stage2_research_comparable
+      || (row.scope === "japan-research" && row.asset_type_norm === "research_sector_etf")
+      || (row.scope === "china-research" && row.stage_ready))
     && !row.data_stale && !row.benchmark_data_stale && row.price_available
     && row.study_status === "candidate" && numeric(row.study_breakout_price) && numeric(row.study_breakout_gap_pct));
   if (active === "stage2") return catalog.rows.filter(row =>
