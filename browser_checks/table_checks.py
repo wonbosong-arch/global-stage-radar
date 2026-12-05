@@ -53,11 +53,6 @@ def check_name_tooltip(page, panel):
     names = panel.locator('.radar-table-name')
     ticker_cells = panel.locator('[class*="st-key-asset_name_"]')
     expect(panel.locator('[title], [data-testid="stTooltipHoverTarget"]')).to_have_count(0)
-    short_ticker = ticker_cells.filter(has_not=page.locator('.radar-table-full-label')).locator('button').first
-    if short_ticker.count():
-        short_ticker.hover()
-        expect(tooltip).to_have_count(0)
-
     def hover_clipped(label, full_text):
         label.hover()
         expect(tooltip).to_have_count(1)
@@ -70,6 +65,21 @@ def check_name_tooltip(page, panel):
                     || tip.top >= table.bottom || tip.bottom <= table.top;
             });
         }""")
+
+    # A saved label can overflow without a separate server-rendered full label.
+    # Choose a button whose rendered text actually fits for the no-tooltip check.
+    tickers = ticker_cells.filter(has_not=page.locator('.radar-table-full-label')).locator('button:visible')
+    fitting_index = tickers.evaluate_all("""buttons => buttons.findIndex(button => {
+        const label = button.querySelector('p') || button;
+        return label.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
+    })""")
+    if fitting_index >= 0:
+        tickers.nth(fitting_index).hover()
+        expect(tooltip).to_have_count(0)
+    elif tickers.count():
+        hover_clipped(tickers.first, tickers.first.inner_text())
+        page.mouse.move(0, 0)
+        expect(tooltip).to_have_count(0)
 
     if names.count():
         # Use the actual saved-name element with a deterministic clipped width.
