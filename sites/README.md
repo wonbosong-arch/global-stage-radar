@@ -52,6 +52,9 @@ for both the dashboard and ChatGPT lookup. The candidate view uses the RS
 eligibility flag and supports each advancing sub-stage. The same menu offers
 `돌파 대기` with the expected breakout price, distance and chart line from the
 [weekly watch rules](../docs/stage-analysis.md#stage-2a-breakout-watch).
+The discovery selector also offers `스터디 후보`, which displays the earlier
+[prior-swing recovery signal](../docs/stage-analysis.md#leading-study-candidates).
+The snapshot records the study count and asset-type breakdown.
 The workflow also accepts an incomplete scheduled
 close when the collection and saved-data verification steps succeeded and the only
 failed step reported missing closes. Other job failures block automatic

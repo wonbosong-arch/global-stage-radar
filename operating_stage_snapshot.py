@@ -34,12 +34,12 @@ def saved_price_versions(data_dir):
     return tuple(versions)
 
 
-def snapshot_key(universe, prices, as_of):
+def snapshot_key(universe, prices, as_of, *, include_study=False):
     root = Path(__file__).resolve().parent
     paths = (root / name for name in ("operating_stage_snapshot.py", "stage_engine.py"))
     files = tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size) for path in paths)
     digest = sha256(json.dumps(
-        (as_of, source_revision(files), pd.__version__, version("exchange-calendars"))
+        (as_of, include_study, source_revision(files), pd.__version__, version("exchange-calendars"))
     ).encode())
     for frame in (universe, prices):
         digest.update(json.dumps(list(zip(frame.columns, frame.dtypes.astype(str)))).encode())
@@ -47,7 +47,7 @@ def snapshot_key(universe, prices, as_of):
     return digest.hexdigest()
 
 
-def build_stage(universe, prices, latest_dates, as_of):
+def build_stage(universe, prices, latest_dates, as_of, *, include_study=False):
     calendars = {
         str(row.symbol): CALENDARS.get(str(getattr(row, "exchange", "")).upper())
         for row in universe.itertuples(index=False)
@@ -64,7 +64,7 @@ def build_stage(universe, prices, latest_dates, as_of):
         if symbol in weekly:
             weekly[symbol], metrics = weekly_stage_metrics(
                 symbol, item.asset_type, item.market_benchmark, item.sector_benchmark,
-                weekly[symbol], benchmarks, latest_dates, as_of_date=as_of,
+                weekly[symbol], benchmarks, latest_dates, as_of_date=as_of, include_study=include_study,
             )
             rows.append({**item.to_dict(), **metrics})
     screen = pd.DataFrame(rows)
@@ -73,9 +73,9 @@ def build_stage(universe, prices, latest_dates, as_of):
     return screen, weekly
 
 
-def operating_stage(universe, prices, as_of, *, snapshot_path=None):
+def operating_stage(universe, prices, as_of, *, snapshot_path=None, include_study=False):
     latest_dates = prices.groupby("symbol")["date"].max().to_dict()
-    key = snapshot_key(universe, prices, as_of) if snapshot_path is not None else None
+    key = snapshot_key(universe, prices, as_of, include_study=include_study) if snapshot_path is not None else None
     if key:
         cached = read_snapshot(snapshot_path, key, names=FRAMES)
         if cached is not None:
@@ -88,7 +88,7 @@ def operating_stage(universe, prices, as_of, *, snapshot_path=None):
                     for symbol, group in bars.groupby("symbol", sort=False)
                 }
                 return screen, weekly, latest_dates
-    screen, weekly = build_stage(universe, prices, latest_dates, as_of)
+    screen, weekly = build_stage(universe, prices, latest_dates, as_of, include_study=include_study)
     if key and not screen.empty:
         bars = pd.concat(
             [frame.assign(symbol=symbol) for symbol, frame in weekly.items()], ignore_index=True,

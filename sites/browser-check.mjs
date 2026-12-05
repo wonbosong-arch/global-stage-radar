@@ -16,6 +16,19 @@ const { default: worker } = await import(pathToFileURL(resolve("sites/dist/serve
 const fixture = bundle ? null : syntheticSnapshot();
 const manifestBytes = bundle ? await readFile(resolve(bundle, "manifest.json")) : fixture.get("manifest.json");
 
+async function assertViewModeIcons(toolbar) {
+  const modes = toolbar.getByRole("group", { name: "보기 방식" });
+  assert.deepEqual(await modes.getByRole("button").allTextContents(), ["", ""]);
+  for (const label of ["목록", "3×3"]) {
+    const mode = modes.getByRole("button", { name: label, exact: true });
+    assert.equal(await mode.getAttribute("title"), label);
+    assert.equal(await mode.locator('.view-icon[aria-hidden="true"] span').count(), label === "목록" ? 3 : 9);
+  }
+  const [on, off] = await Promise.all([true, false].map(pressed =>
+    modes.getByRole("button", { pressed }).evaluate(button => getComputedStyle(button).backgroundColor)));
+  assert.notEqual(on, off);
+}
+
 function syntheticSnapshot() {
   const stage = "Stage 2";
   const common = { scope: "operating", stage_label: stage, previous_stage_label: stage,
@@ -24,6 +37,7 @@ function syntheticSnapshot() {
   const row = (symbol, asset_type_norm, fields = {}) => ({
     ...common, id: (fields.scope || common.scope) + "/" + (fields.exchange || "NAS") + ":" + symbol, symbol, name: symbol, asset_type_norm, ...fields,
   });
+  const study = { study_status: "candidate", study_breakout_price: 270, study_breakout_gap_pct: 14 };
   const chinaMarket = { scope: "china-research", market: "중국 본토", exchange: "SHS", currency: "CNY", market_menu_group: "국가" };
   const hkMarket = { scope: "china-research", market: "홍콩 상장 대형주", exchange: "HKS", currency: "HKD", market_menu_group: "국가" };
   const markets = [
@@ -43,9 +57,9 @@ function syntheticSnapshot() {
       market: "테스트 시장 " + index, market_menu_group: "국가",
       display_name: "상세 지역명을 보여 주는 긴 국가 이름 " + index, ret26_pct: index === 0 ? 8 : -index,
     })),
-    row("GLD", "commodity_etf", { display_name: "금", sector: "귀금속", market_menu_group: "원자재" }),
+    row("GLD", "commodity_etf", { ...study, display_name: "금", sector: "귀금속", market_menu_group: "원자재" }),
   ];
-  const sectors = [row("XLK", "sector_etf", { sector: "기술", ret26_pct: 11 }),
+  const sectors = [row("XLK", "sector_etf", { ...study, sector: "기술", ret26_pct: 11 }),
     row("XLF", "sector_etf", { sector: "Financials" }),
     row("SMH", "sector_etf", { exchange: "NYS", sector: "Semiconductors" }),
     row("091160", "sector_etf", { market: "South Korea", sector: "Semiconductors" }),
@@ -80,12 +94,12 @@ function syntheticSnapshot() {
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
-  stocks.push(row("9766", "stock", { ...japan, name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B" }),
+  stocks.push(row("9766", "stock", { ...japan, ...study, name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B" }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
-  stocks.push(row("WATCH", "stock", { ...waiting, name: "돌파 대기 테스트" }),
-    row("STALE", "stock", { ...waiting, data_stale: true }));
+  stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트" }),
+    row("STALE", "stock", { ...waiting, ...study, data_stale: true }));
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
@@ -260,8 +274,7 @@ try {
     assert.deepEqual(await markets.locator(".global-markets > .global-quote button").allTextContents(),
       ["전세계", "선진국", "신흥국"]);
     assert.equal(await markets.locator(".global-markets > *").count(), 3);
-    assert.deepEqual(await marketToolbar.getByRole("group", { name: "보기 방식" }).getByRole("button").allTextContents(),
-      ["목록", "3×3"]);
+    await assertViewModeIcons(marketToolbar);
     await marketToolbar.getByRole("button", { name: "목록", exact: true, pressed: true }).waitFor();
     await page.getByRole("button", { name: "전세계", exact: true }).click();
     await page.locator(".chart-title h2").filter({ hasText: /^전세계$/ }).waitFor();
@@ -368,7 +381,7 @@ try {
     const sectorToolbar = sectorWorkspace.locator(".candidate-filter-panel");
     const sectorPane = sectorWorkspace.locator(".table-wrap");
     assert.equal(await sectorWorkspace.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
-    assert.deepEqual(await sectorToolbar.getByRole("group", { name: "보기 방식" }).getByRole("button").allTextContents(), ["목록", "3×3"]);
+    await assertViewModeIcons(sectorToolbar);
     await sectorToolbar.getByRole("button", { name: "목록", exact: true, pressed: true }).waitFor();
     assert.deepEqual((await sectorPane.locator("thead th").allTextContents()).slice(0, 6),
       ["☆", "업종", "신규", "Stage", "26주 수익률", "1년 수익률"]);
@@ -467,7 +480,7 @@ try {
     const stockToolbar = stockWorkspace.locator(".candidate-filter-panel");
     const stockPane = stockWorkspace.locator(".table-wrap");
     assert.equal(await stockWorkspace.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
-    assert.deepEqual(await stockToolbar.getByRole("group", { name: "보기 방식" }).getByRole("button").allTextContents(), ["목록", "3×3"]);
+    await assertViewModeIcons(stockToolbar);
     assert.deepEqual((await stockPane.locator("thead th").allTextContents()).slice(0, 6),
       ["☆", "티커", "Stage", "26주 수익률", "시가총액($B)", "1년 수익률"]);
     await assertCompactTable(stockPane, "market_cap_usd");
@@ -507,7 +520,8 @@ try {
       assert.equal(await page.locator("tbody tr").count(), 1);
     }
     await navigate("Stage 2 후보");
-    const candidateGroups = page.getByRole("group", { name: "자산 구분" });
+    const candidateGroups = page.getByRole("combobox", { name: "자산 유형" });
+    const breakoutModes = page.getByRole("combobox", { name: "탐색 유형" });
     const filters = page.locator(".candidate-filter-panel");
     const viewModes = filters.getByRole("group", { name: "보기 방식" });
     const candidateTable = page.locator(".split-stage2 .table-wrap");
@@ -519,9 +533,17 @@ try {
     assert.equal(await page.getByRole("button", { name: /필터 (숨기기|표시)/ }).count(), 0);
     const scopes = await candidateGroups.boundingBox();
     const modes = await viewModes.boundingBox();
-    assert(modes.x > scopes.x + scopes.width && Math.abs(modes.y - scopes.y) < 2);
+    if (width === 1440) assert(modes.x >= scopes.x + scopes.width - 1);
+    else {
+      const panel = await filters.boundingBox();
+      assert(panel.x + panel.width - (modes.x + modes.width) < 12);
+    }
+    await assertViewModeIcons(filters);
+    assert.equal(await breakoutModes.inputValue(), "confirmed");
+    assert.deepEqual(await filters.locator("input[type=search], select").evaluateAll(inputs => inputs.map(input =>
+      input.getAttribute("aria-label"))), ["이름·티커 검색", "탐색 유형", "자산 유형", "국가 / 시장", "업종", "Stage"]);
     if (width === 1440) {
-      const centers = await filters.locator(":is(input,select,.joined-control)").evaluateAll(items =>
+      const centers = await filters.locator(":is(input,select,.list-view-controls)").evaluateAll(items =>
         items.map(item => {
           const rect = item.getBoundingClientRect();
           return rect.top + rect.height / 2;
@@ -549,14 +571,13 @@ try {
       ? Number((await page.locator(".data-range").textContent()).split("개")[0].replaceAll(",", "")) : 0;
     const allCount = await candidateCount();
     assert(allCount > 0);
-    assert.equal(await candidateGroups.getByRole("button", { name: "전체", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await candidateGroups.inputValue(), "");
     assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 5), ["☆", "이름", "신규", "Stage", "26주 수익률"]);
     if (width === 1440) await assertDesktopTable(page, "ret26_pct");
     let groupedCount = 0;
     for (const group of ["국가 및 원자재", "업종", "종목"]) {
-      await candidateGroups.getByRole("button", { name: group, exact: true }).click();
+      await candidateGroups.selectOption({ label: group });
       groupedCount += await candidateCount();
-      assert.equal(await candidateGroups.getByRole("button", { pressed: true }).count(), 1);
       assert.equal(await page.getByRole("combobox", { name: "업종", exact: true }).count(),
         group === "국가 및 원자재" ? 0 : 1);
       if (fixture && group !== "종목") {
@@ -583,11 +604,11 @@ try {
       const sector = page.getByRole("combobox", { name: "업종", exact: true });
       await page.getByLabel("국가 / 시장").selectOption("South Korea");
       await sector.selectOption("Semiconductors");
-      await candidateGroups.getByRole("button", { name: "국가 및 원자재", exact: true }).click();
+      await candidateGroups.selectOption("markets");
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "");
       assert.equal(await sector.count(), 0);
       assert(await candidateCount() > 1);
-      await candidateGroups.getByRole("button", { name: "종목", exact: true }).click();
+      await candidateGroups.selectOption("stocks");
       await page.getByLabel("국가 / 시장").selectOption("Japan");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766"]);
       const stage = page.getByRole("combobox", { name: "Stage", exact: true });
@@ -603,7 +624,6 @@ try {
       }
       await page.goto(origin + "/?view=stage2&candidateMode=watch&market=Japan");
       await candidateTable.waitFor();
-      const breakoutModes = page.getByRole("group", { name: "돌파 상태" });
       assert.deepEqual(await page.locator("thead th").allTextContents(),
         ["☆", "이름", "Stage", "예상 돌파 가격", "남은 상승률", "26주 수익률"]);
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트"]);
@@ -617,9 +637,37 @@ try {
       await viewModes.getByRole("button", { name: "목록" }).click();
       await star.click();
       await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: false }).waitFor();
-      await breakoutModes.getByRole("button", { name: "돌파 확인" }).click();
+      await breakoutModes.selectOption("confirmed");
       assert((await page.locator("tbody .asset-name").allTextContents()).includes("9766"));
       assert.equal(await page.getByText("돌파 대기 테스트", { exact: true }).count(), 0);
+      await breakoutModes.selectOption("study");
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["9766", "WATCH"]);
+      assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 7),
+        ["☆", "이름", "Stage", "예상 돌파 가격", "남은 상승률", "26주 수익률", "1년 수익률"]);
+      await page.getByRole("combobox", { name: "업종", exact: true }).selectOption("게임·애니메이션");
+      await candidateGroups.selectOption("stocks");
+      await star.click();
+      await page.getByRole("checkbox", { name: "관심 목록만" }).check();
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCH"]);
+      await viewModes.getByRole("button", { name: "3×3" }).click();
+      await page.locator(".grid-card").getByRole("img", { name: /WATCH.*예상 돌파 가격 270 JPY/ }).waitFor();
+      await viewModes.getByRole("button", { name: "목록" }).click();
+      await breakoutModes.selectOption("watch");
+      assert.equal(await candidateGroups.inputValue(), "stocks");
+      assert.equal(await page.getByRole("combobox", { name: "업종", exact: true }).inputValue(), "게임·애니메이션");
+      await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: true }).waitFor();
+      await page.getByRole("img", { name: /WATCH.*예상 돌파 가격 254\.5 JPY/ }).waitFor();
+      await star.click();
+      await page.getByRole("checkbox", { name: "관심 목록만" }).uncheck();
+      await breakoutModes.selectOption("study");
+      await page.goto(origin + "/?view=stage2");
+      assert.equal(await breakoutModes.inputValue(), "study");
+      for (const [group, name] of [["markets", "금"], ["sectors", "미국 · 기술"]]) {
+        await candidateGroups.selectOption(group);
+        assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), [name]);
+      }
+      await breakoutModes.selectOption("confirmed");
+
     }
     await navigate("차트 비교");
     const compare = page.locator(".compare-workspace");
@@ -676,6 +724,10 @@ try {
     await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
     await navigate("관심 목록");
     await page.locator("tbody tr").first().waitFor();
+    await assertViewModeIcons(page.locator(".favorites-filter-panel"));
+    await page.locator(".favorites-filter-panel").getByRole("button", { name: "3×3" }).click();
+    await page.locator(".grid-card").first().waitFor();
+    await page.locator(".favorites-filter-panel").getByRole("button", { name: "목록" }).click();
     await page.reload();
     await page.locator("tbody tr").first().waitFor();
     await page.locator(".chart-title .favorite-star").click();

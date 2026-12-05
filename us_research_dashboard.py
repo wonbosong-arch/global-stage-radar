@@ -105,7 +105,7 @@ def size_screen(row, master_rows, supplement_rows=None):
 
 
 def build_research(registry, master, universe, candidate_prices, active_prices,
-                   existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None):
+                   existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None, include_study=False):
     """Return report + chart prices. Every row stays pending and read-only."""
     now = now or datetime.now(timezone.utc)
     as_of = pd.Timestamp(as_of or now.date()).normalize()
@@ -164,7 +164,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         symbol = row["symbol"]
         mapping, basis, packet = mappings[symbol]
         preferred_etf = find_etf_alternative(packet, mapping["sector_benchmark"], universe)
-        run = replay.replay(symbol, mapping)
+        run = replay.replay(symbol, mapping, include_study=include_study)
         reasons = list(run["reasons"])
         listing_end = reviewed_listing_end(
             symbol, row["exchange"], row["name"], row.get("asset_type"), as_of.date()
@@ -241,6 +241,9 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             "breakout_watch_status": run["breakout_watch_status"] if not reasons else None,
             "breakout_price": run["breakout_price"] if not reasons else None,
             "breakout_gap_pct": run["breakout_gap_pct"] if not reasons else None,
+            **({key: run.get(key) if not reasons else None for key in (
+                "study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date",
+            )} if include_study else {}),
             "stage2_candidate": not reasons and run["stage2_candidate"],
             "previous_stage_label": run["previous_stage_label"] if not reasons else None,
             "stage2_new_entry": not reasons and run["stage2_new_entry"],
