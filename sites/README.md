@@ -56,7 +56,10 @@ The discovery selector also offers `스터디 후보`, which displays the earlie
 [prior-swing recovery signal](../docs/stage-analysis.md#leading-study-candidates)
 within 10% of the expected breakout. For stocks the snapshot applies the
 market-wide top 20% completed 26-week return rule before any UI filters.
-The snapshot records the study count and asset-type breakdown.
+The snapshot records the study count and asset-type breakdown. The shared
+`신규 진입만` filter uses the selected mode's
+[completed-week entry rule](../docs/stage-analysis.md#new-entries-in-radar-sites).
+The publisher reports total and new-entry counts for all three modes.
 The workflow also accepts an incomplete scheduled
 close when the collection and saved-data verification steps succeeded and the only
 failed step reported missing closes. Other job failures block automatic

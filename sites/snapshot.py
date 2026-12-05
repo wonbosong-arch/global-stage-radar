@@ -1,7 +1,7 @@
 """Export read-only snapshots with the production Python calculations."""
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from gzip import compress
 from hashlib import file_digest, sha256
 import json
@@ -32,10 +32,10 @@ from japan_topix500 import (
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
-from operating_stage_snapshot import load_saved_inputs, operating_stage
+from operating_stage_snapshot import CALENDARS, load_saved_inputs, operating_stage
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
-from stage_engine import STAGE_ORDER
+from stage_engine import ADVANCING_STAGES, STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
@@ -54,7 +54,7 @@ FIELDS = (
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
-    "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio",
+    "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
 STUDY_FIELDS = ("study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date")
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
@@ -137,9 +137,10 @@ def add_histories(buckets, scope, frame, histories):
         if history is None or history[0].empty:
             continue
         daily, weekly = history[:2]
-        key = row.id
-        bucket = sha256(key.encode()).hexdigest()[:2]
-        buckets[bucket][key] = {"daily": bars(daily), "weekly": bars(weekly)}
+        if buckets is not None:
+            key = row.id
+            bucket = sha256(key.encode()).hexdigest()[:2]
+            buckets[bucket][key] = {"daily": bars(daily), "weekly": bars(weekly)}
         rows.at[index, "price_available"] = True
         rows.at[index, "history_rows"] = len(daily)
         rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
@@ -264,15 +265,144 @@ def china_snapshot_rows(rows, histories, operating_symbols):
     return result.loc[private_chart | ~result.symbol.isin(operating_symbols)].copy()
 
 
+def complete_week_symbols(prices, universe, end):
+    """Find saved series with every expected session in the completed week."""
+    import exchange_calendars as xcals
+
+    start = end - pd.Timedelta(days=end.weekday())
+    actual = prices.loc[prices.date.between(start, end)].groupby("symbol").date.agg(set)
+    expected = {}
+    calendars = {**CALENDARS, "TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG"}
+    for venue in universe.exchange.unique():
+        calendar = calendars.get(venue)
+        if calendar == "CRYPTO":
+            dates = pd.date_range(start, end)
+        elif calendar:
+            dates = xcals.get_calendar(calendar).sessions_in_range(start, end).tz_localize(None)
+        else:
+            dates = pd.bdate_range(start, end)
+        expected[venue] = set(dates)
+    return {
+        row.symbol for row in universe.itertuples()
+        if actual.get(row.symbol) == expected[row.exchange]
+    }
+
+
+def completed_week_ends(now):
+    utc_day = now.astimezone(timezone.utc).date()
+    return {
+        "equity": utc_day - timedelta(days=(utc_day.weekday() - 4) % 7 or 7),
+        "crypto": utc_day - timedelta(days=utc_day.weekday() + 1),
+    }
+
+
+def discovery_state(row, week, mode):
+    """Return True, False or None when the completed week is unobservable."""
+    if (not row or not row["price_available"] or not row["last_date"]
+            or row["last_date"][:10] != week.isoformat()
+            or row["stage_label"] not in STAGE_ORDER or row["data_stale"]
+            or row["benchmark_data_stale"]):
+        return None
+    if mode == "watch":
+        if (row["breakout_watch_status"] in {"insufficient", "stale"} or row["benchmark_data_missing"]
+                or (row["scope"] != "operating" and row.get("stage2_research_comparable") is not True)):
+            return None
+        return row["breakout_watch_status"] == "watch"
+    if (row["study_status"] in {None, "insufficient", "stale"}
+            or (row["benchmark_data_missing"] and row["asset_type_norm"] != "market_etf")
+            or (row["study_status"] == "weak_rs" and row.get("study_rs_observed") is not True)
+            or (row["scope"] == "china-research" and row["stage_ready"] is not True)
+            or (row["scope"] not in {"operating", "china-research"}
+                and row["asset_type_norm"] != "research_sector_etf"
+                and row.get("stage2_research_comparable") is not True)):
+        return None
+    return is_study_candidate(row)
+
+
+def apply_discovery_entries(rows, weeks, completed):
+    for row in rows:
+        market = "crypto" if row["asset_type_norm"] == "crypto_asset" else "equity"
+        week = weeks[market]
+        prior_week = week - timedelta(weeks=1)
+        current = completed[market, week].get(row["id"])
+        prior = completed[market, prior_week].get(row["id"])
+        # Match the displayed row to the same completed bar as the new-entry flag.
+        for mode, field in (("watch", "breakout_watch_new_entry"), ("study", "study_new_entry")):
+            row[field] = (
+                bool(row["last_date"]) and row["last_date"][:10] == week.isoformat()
+                and discovery_state(current, week, mode) is True
+                and discovery_state(prior, prior_week, mode) is False
+            )
+
+
+def discovery_counts(rows):
+    eligible = {
+        "confirmed": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+        and not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES and row["stage2_candidate"],
+        "watch": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+        and not row["data_stale"] and not row["benchmark_data_stale"] and row["price_available"]
+        and row["stage_label"] == "Stage 1/3" and row["breakout_watch_status"] == "watch",
+        "study": is_study_candidate,
+    }
+    fields = {"confirmed": "stage2_new_entry", "watch": "breakout_watch_new_entry", "study": "study_new_entry"}
+    counts = {}
+    for mode, qualifies in eligible.items():
+        candidates = [row for row in rows if qualifies(row)]
+        counts[f"stage2_{mode}_total"] = len(candidates)
+        counts[f"stage2_{mode}_new_entries"] = sum(row[fields[mode]] is True for row in candidates)
+    return counts
+
+
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
           japan_stocks=None, topix=None, japan_legacy=None):
     statuses = read_status(data)
+    inputs = dict(classification=classification, china_root=china_root, japan_private=japan_private,
+                  japan_stocks=japan_stocks, topix=topix, japan_legacy=japan_legacy)
+    catalog, buckets = build_projection(data, now, revision, **inputs)
+    weeks = completed_week_ends(now)
+    completed = {}
+    for market, week in weeks.items():
+        for cutoff in (week - timedelta(weeks=1), week):
+            # UTC Saturday/Monday starts after the final daily close of each market.
+            as_of = datetime.combine(cutoff + timedelta(days=1), time.min, timezone.utc)
+            as_of = as_of.astimezone(ZoneInfo("Asia/Seoul"))
+            replay = build_projection(data, as_of, revision, **inputs, completed_market=market)
+            completed[market, cutoff] = {row["id"]: row for row in replay}
+    rows = catalog["rows"]
+    apply_discovery_entries(rows, weeks, completed)
+    for row in rows:
+        row.pop("study_rs_observed", None)
+    catalog["coverage"].update(discovery_counts(rows))
+    catalog["status"] = statuses
+    return catalog, buckets
+
+
+def build_projection(data, now, revision, *, classification, china_root, japan_private,
+                     japan_stocks, topix, japan_legacy=None, completed_market=None):
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
     # The deployed Streamlit process uses UTC for the operating as-of date.
     # Its research area separately uses the Asia/Seoul date.
     operating_day = now.astimezone(timezone.utc).date().isoformat()
+    if completed_market:
+        crypto = universe.asset_type.eq("crypto_asset")
+        universe = universe[crypto if completed_market == "crypto" else ~crypto]
+        prices = prices[prices.symbol.isin(universe.symbol) & prices.date.lt(operating_day)]
     operating, weekly, _ = operating_stage(universe, prices, operating_day, include_study=True)
+    if completed_market and not operating.empty:
+        week_end = pd.Timestamp(operating_day) - pd.Timedelta(days=1)
+        complete = complete_week_symbols(prices, universe, week_end)
+        operating["data_stale"] |= ~operating.symbol.isin(complete)
+        operating["benchmark_data_stale"] |= (
+            (operating.market_benchmark.ne(operating.symbol) & ~operating.market_benchmark.isin(complete))
+            | (operating.asset_type.eq("stock") & ~operating.sector_benchmark.isin(complete))
+        )
+    if completed_market == "crypto":
+        if operating.empty:
+            return []
+        operating["asset_type_norm"] = operating.asset_type.str.lower()
+        histories = {symbol: (daily, weekly.get(symbol)) for symbol, daily in prices.groupby("symbol")}
+        return wire_rows(add_histories(None, "operating", operating, histories))
     if operating.empty:
         raise ValueError("No operating Stage results")
     operating["asset_type_norm"] = operating.asset_type.str.lower()
@@ -284,20 +414,24 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     operating["display_name"] = [market_asset_name(row) or row["name"]
                                  for row in operating.to_dict("records")]
     operating = mark_stale_closes(operating, now)
-    overview, last_week = weekly_snapshot(operating, weekly)
-    # The briefing helper prepares comparisons on the completed operating week.
-    # Keep remaining operating assets available to the other menus.
-    for column in ("return1w", "strength_change", "previous_ret26", "stage_comparable", "week_comparable"):
-        operating[column] = operating.symbol.map(overview.drop_duplicates("symbol").set_index("symbol")[column])
-    buckets = defaultdict(dict)
+    if not completed_market:
+        overview, last_week = weekly_snapshot(operating, weekly)
+        # The briefing helper prepares comparisons on the completed operating week.
+        # Keep remaining operating assets available to the other menus.
+        for column in ("return1w", "strength_change", "previous_ret26", "stage_comparable", "week_comparable"):
+            operating[column] = operating.symbol.map(overview.drop_duplicates("symbol").set_index("symbol")[column])
+    buckets = None if completed_market else defaultdict(dict)
     operating_histories = {
         symbol: (daily, weekly.get(symbol)) for symbol, daily in prices.groupby("symbol", sort=False)
     }
     operating = add_histories(buckets, "operating", analysis_metrics(operating), operating_histories)
 
     raw, receipt = classification if classification is not None else (None, None)
+    if completed_market and receipt and datetime.fromisoformat(receipt["approved_at_utc"]) > now:
+        raw, receipt = None, None
     report, history = load_or_build(
-        data, input_versions(data), raw, receipt, as_of, completed_bar_cutoff_date("NAS", now), now, include_study=True,
+        data, input_versions(data), raw, receipt, as_of, completed_bar_cutoff_date("NAS", now), now,
+        include_study=True, completed_week=bool(completed_market),
     )
     research_snapshot = ResearchStockSnapshot(report, history)
     stocks, _ = research_snapshot.stock_rows(operating)
@@ -305,7 +439,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     research["asset_type_norm"] = "stock"
     candidate = comparison_rows(report).set_index("symbol")
     research_histories = {
-        symbol: (daily, research_chart_weekly(daily, as_of)[0])
+        symbol: (daily, None if completed_market else research_chart_weekly(daily, as_of)[0])
         for symbol, daily in history.groupby("symbol", sort=False)
     }
     research = add_histories(buckets, "us-research", research, research_histories)
@@ -315,7 +449,16 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     if japan_private is not None:
         japan_data = overlay_private_japan_prices(japan_data, japan_private)
     japan_cutoff = completed_bar_cutoff_date("TSE", now)
-    japan, japan_history = japan_research_sectors(japan_data, now.date(), japan_cutoff, include_study=True)
+    if completed_market:
+        japan_data = japan_data.loc[~pd.to_datetime(japan_data.date, errors="coerce").gt(japan_cutoff)]
+        if topix and topix["as_of"] > japan_cutoff:
+            topix, japan_stocks = None, japan_legacy
+        if japan_stocks is not None:
+            japan_stocks = japan_stocks.loc[~pd.to_datetime(japan_stocks.date, errors="coerce").gt(japan_cutoff)]
+    japan, japan_history = japan_research_sectors(
+        japan_data, now.date(), japan_cutoff, include_study=True,
+        required_session=scheduled_session_date("TSE", now) if completed_market else None,
+    )
     japan = japan.loc[~japan.symbol.isin(operating.symbol)].copy()
     japan["market_rs_26w_pct"] = japan.get("rs_market_26w_pct")
     japan = add_histories(buckets, "japan-research", analysis_metrics(japan), japan_history)
@@ -329,7 +472,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
             stock_benchmarks = overlay_private_japan_prices(
                 prices.loc[prices.symbol.isin(tse & benchmarks)], japan_data,
             )
-            if japan_legacy is not None:
+            if japan_legacy is not None and not completed_market:
                 previous, previous_charts = japan_research_stocks(
                     japan_legacy, japan_data, now.date(), scheduled_session_date("TSE", now),
                 )
@@ -348,7 +491,9 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         for row in japan_stock_rows:
             row["stage2_research_comparable"] = row["stage_ready"]
 
-    china, china_history, china_notes = load_explorer(china_root, now, include_study=True)
+    china, china_history, china_notes = load_explorer(
+        china_root, now, include_study=True, completed_week=bool(completed_market),
+    )
     china = china_snapshot_rows(china, china_history, operating.symbol)
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
@@ -365,6 +510,8 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
     apply_study_stock_rank(rows)
+    if completed_market:
+        return rows
     study_types = Counter(row["asset_type_norm"] for row in rows if is_study_candidate(row))
     study_stocks = study_types["stock"]
     study_sectors = sum(count for asset_type, count in study_types.items() if "sector" in asset_type)
@@ -413,7 +560,6 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         "latest_week": last_week.date().isoformat() if pd.notna(last_week) else None,
         "coverage": summaries,
         "weekly_stage": stage_summary(overview[overview.asset_type_norm.eq("stock")]),
-        "status": statuses,
         "sources": {
             "nasdaq": str(receipt["downloaded_on_utc"]) if receipt else None,
             "china_hong_kong": bool(china_root and china.price_available.any()),

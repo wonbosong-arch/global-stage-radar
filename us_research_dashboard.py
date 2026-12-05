@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from market_data import completed_bar_cutoff_date
+from market_data import completed_bar_cutoff_date, scheduled_session_date
 from nasdaq_github_store import BRANCH, CSV_PATH, RECEIPT_PATH, REPO, verified_dates
 from nasdaq_local_csv_review import read_table
 from nasdaq_single_source import mapping_packets
@@ -105,10 +105,17 @@ def size_screen(row, master_rows, supplement_rows=None):
 
 
 def build_research(registry, master, universe, candidate_prices, active_prices,
-                   existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None, include_study=False):
+                   existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None,
+                   include_study=False, completed_week=False):
     """Return report + chart prices. Every row stays pending and read-only."""
     now = now or datetime.now(timezone.utc)
     as_of = pd.Timestamp(as_of or now.date()).normalize()
+    if completed_week and "discovered_at" in registry:
+        discovered = pd.to_datetime(registry.discovered_at, utc=True, errors="coerce", format="mixed")
+        registry = registry.loc[~discovered.gt(now)].copy()
+    if completed_week and supplement is not None and "fetched_at_utc" in supplement:
+        observed = pd.to_datetime(supplement.fetched_at_utc, utc=True, errors="coerce", format="mixed")
+        supplement = supplement.loc[~observed.gt(now)]
     us, existing_report, held = research_identities(registry, existing_report)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     packets = {}
@@ -155,7 +162,9 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         prices[column] = pd.to_numeric(prices[column], errors="coerce")
     # Conflicting duplicates within an input still fail the replay validator.
     prices = prices.drop_duplicates(PRICE_COLS)
-    replay = OfflineStageReplay(prices, as_of)
+    replay = OfflineStageReplay(
+        prices, as_of, required_session=scheduled_session_date("NAS", now) if completed_week else None,
+    )
     valid = prices[prices.symbol.isin(replay.daily)].copy()
     daily_groups = {s: g.sort_values("date") for s, g in valid.groupby("symbol")}
     rows = []
@@ -243,6 +252,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             "breakout_gap_pct": run["breakout_gap_pct"] if not reasons else None,
             **({key: run.get(key) if not reasons else None for key in (
                 "study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date",
+                "study_rs_observed",
             )} if include_study else {}),
             "stage2_candidate": not reasons and run["stage2_candidate"],
             "previous_stage_label": run["previous_stage_label"] if not reasons else None,

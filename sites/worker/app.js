@@ -647,7 +647,6 @@ function setCandidateMode(state, mode) {
   if (state.candidateMode === mode) return;
   state.candidateMode = mode;
   state.stage = "";
-  state.fresh = false;
   state.order = "ret26_pct";
   state.ascending = false;
   state.chosen = null;
@@ -669,6 +668,12 @@ function listViewControls(current, onChange) {
     group.append(control);
   }
   return group;
+}
+
+function isNewEntry(row, mode) {
+  const field = mode === "watch" ? "breakout_watch_new_entry"
+    : mode === "study" ? "study_new_entry" : "stage2_new_entry";
+  return row[field] === true && !row.data_stale;
 }
 
 function listPage() {
@@ -693,7 +698,7 @@ function listPage() {
     && (!state.route || matchesSectorBenchmark(row, state.route))
     && (active !== "search" || !state.scope || row.scope === state.scope)
     && (!state.stage || (isStage2 && !isStudy ? normalizedStage(row.stage_label) : row.stage_label) === state.stage)
-    && (!state.fresh || row.stage2_new_entry && !row.data_stale) && (!state.favorite || favorites.has(row.id))
+    && (!state.fresh || isNewEntry(row, isStage2 ? state.candidateMode : "confirmed")) && (!state.favorite || favorites.has(row.id))
     && (!query || [row.symbol, row.name, assetName(row), tableAssetName(row), row.sector, row.sub_industry, row.industry, row.native_industry,
       sectorCaption(row), isSector ? sectorCaption(row, "search") : null]
       .some(value => typeof value === "string" && value.toLocaleLowerCase().includes(query))));
@@ -802,7 +807,7 @@ function listPage() {
     value => update("stage", value), !compactWorkspace));
   if (!isFavorites) {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
-    if (!isWatch) checks.append(check(isStage2 ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
+    checks.append(check(isStage2 ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
     checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
     if (compactWorkspace) filter.append(checks);
   }
@@ -1038,7 +1043,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     details.push("수익률 HKD 기준");
   }
   if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
-  if (row.stage2_new_entry && !row.data_stale) details.push("신규 진입");
+  if (isNewEntry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("신규 진입");
   if (row.stage2_rs_new_qualification && !row.data_stale) details.push("RS 조건 신규 충족");
   if (row.benchmark_data_stale || row.benchmark_data_missing) details.push("비교 기준 데이터 확인 필요");
   if (category(row) === "sectors" && (row.scope === "japan-research" || row.scope === "china-research") && benchmark) {

@@ -346,6 +346,12 @@ def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_M
         improved = (rs.gt(rs.groupby(segment).shift(4)) | rs.gt(rs.groupby(segment).shift(8)))
         return rs.notna() & (rs.gt(0) | improved)
 
+    def rs_observed(rs, supported):
+        # Positive or improving RS is sufficient. A negative determination
+        # requires both of the alternative lookbacks to be observed.
+        history = rs.groupby(segment)
+        return supported | (rs.notna() & history.shift(4).notna() & history.shift(8).notna())
+
     market_support = rs_evidence(market_rs) if market_required else True
     sector_support = rs_evidence(sector_rs) if is_stock else True
     ready = w.stage_ma30.notna() & w.stage_slope4_pct.notna()
@@ -363,6 +369,8 @@ def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_M
         "study_breakout_price": anchors,
         "study_breakout_gap_pct": gap,
         "study_peak_date": peak_dates,
+        "study_rs_observed": (rs_observed(market_rs, market_support) if market_required else True)
+        & (rs_observed(sector_rs, sector_support) if is_stock else True),
     }, index=w.index)
 
 

@@ -95,11 +95,11 @@ function syntheticSnapshot() {
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
   stocks.push(row("9766", "stock", { ...japan, ...study, study_breakout_gap_pct: 2,
-    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B" }),
+    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
-  stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9 }),
+  stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
     row("WATCHLOW", "stock", { ...waiting, breakout_gap_pct: 1, ret26_pct: 2 }),
     row("STALE", "stock", { ...waiting, ...study, data_stale: true }));
   const source_commit = "a".repeat(40);
@@ -655,6 +655,29 @@ try {
       await viewModes.getByRole("button", { name: "목록" }).click();
       await star.click();
       await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: false }).waitFor();
+      const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
+      const favoritesOnly = filters.getByRole("checkbox", { name: "관심 목록만" });
+      const visibleNames = () => page.locator("tbody .asset-name").allTextContents();
+      await candidateGroups.selectOption("stocks");
+      await page.getByRole("combobox", { name: "업종", exact: true }).selectOption("게임·애니메이션");
+      await newOnly.check();
+      assert.deepEqual(await visibleNames(), ["돌파 대기 테스트"]);
+      await favoritesOnly.check();
+      assert.deepEqual(await visibleNames(), []);
+      await favoritesOnly.uncheck();
+      await viewModes.getByRole("button", { name: "3×3" }).click();
+      assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH"]);
+      await breakoutModes.selectOption("study");
+      assert.equal(await newOnly.isChecked(), true);
+      assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["9766"]);
+      await viewModes.getByRole("button", { name: "목록" }).click();
+      assert.deepEqual(await visibleNames(), ["9766"]);
+      await breakoutModes.selectOption("confirmed");
+      assert.equal(await newOnly.isChecked(), true);
+      assert.deepEqual(await visibleNames(), []);
+      await newOnly.uncheck();
+      await candidateGroups.selectOption("");
+      await breakoutModes.selectOption("watch");
       await breakoutModes.selectOption("confirmed");
       assert((await page.locator("tbody .asset-name").allTextContents()).includes("9766"));
       assert.equal(await page.getByText("돌파 대기 테스트", { exact: true }).count(), 0);
