@@ -241,6 +241,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             "breakout_watch_status": run["breakout_watch_status"] if not reasons else None,
             "breakout_price": run["breakout_price"] if not reasons else None,
             "breakout_gap_pct": run["breakout_gap_pct"] if not reasons else None,
+            **{key: run.get(key) if not reasons else None for key in (
+                "study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date")},
             "stage2_candidate": not reasons and run["stage2_candidate"],
             "previous_stage_label": run["previous_stage_label"] if not reasons else None,
             "stage2_new_entry": not reasons and run["stage2_new_entry"],

@@ -1,10 +1,13 @@
 import json
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from sites.snapshot import require_china_hk_histories
+import pandas as pd
+
+from sites.snapshot import add_histories, is_study_candidate, require_china_hk_histories
 from sites.upload import upload
 
 
@@ -24,6 +27,23 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
         ):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "both required"):
                 require_china_hk_histories({"rows": rows})
+
+    def test_study_row_retains_its_own_level_until_a_saved_close_exceeds_it(self):
+        source = pd.DataFrame([{
+            "symbol": "AAA", "exchange": "NAS", "stage_label": "Stage 2",
+            "study_status": "candidate", "study_breakout_price": 100.0,
+            "study_breakout_gap_pct": 10.0, "study_peak_date": pd.Timestamp("2026-01-02"),
+        }])
+        data = {"date": pd.to_datetime(["2026-02-06", "2026-02-09"]), "high": [93, 104], "close": [91, 100.0]}
+        for price in (100.0, 100.01):
+            with self.subTest(price=price):
+                daily = pd.DataFrame({**data, "close": [91, price]})
+                exported = add_histories(defaultdict(dict), "operating", source, {"AAA": (daily, None)})
+                row = exported.to_dict("records")[0]
+                self.assertEqual(is_study_candidate(row), price == 100.0)
+                if price > 100:
+                    self.assertEqual(row["study_status"], "already_broken")
+                    self.assertTrue(pd.isna(row["study_breakout_price"]))
 
     def test_upload_checks_the_active_snapshot_after_worker_acceptance(self):
         generation = "1796010000-" + "a" * 40

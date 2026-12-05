@@ -75,6 +75,92 @@ Japan, China or Hong Kong histories. The corresponding local snapshot found
 31 watches. Review of WEC, ES, IDA and RMD covered both near tests of
 resistance and candidates near the 5% boundary.
 
+## Leading study candidates
+
+In Radar Sites, choose `스터디 후보` in the Stage 2 candidate menu. The
+asset-type filter works across all three discovery modes. The list and the
+chart use the same prior swing price. The percentage in the list measures the
+distance from the last completed weekly close.
+
+A swing starts with a new 10-week high after a rise of at least 15% from the
+12-week low. Over the preceding six completed bars, require a close above
+the prior 10-week high or a reclaim of the 30-week SMA. A high becomes usable
+after two subsequent bars fail to exceed it. Use the highest unresolved
+qualified swing. A wick above that swing leaves the target in place until a
+completed weekly close breaks it. A missing expected week clears the carried
+swings. After 40 weeks, a swing can give way once eight successive closes
+have all remained below 80% of the swing price.
+
+Wait at least three weeks after the swing and for at least a 6% closing
+pullback. The target can be up to 20% above the current close. Price must be
+within 3% below the 30-week SMA or above it. The four-week SMA slope must be
+at least −1.5%, with a nonnegative or improving slope or a reclaim within
+three bars. Look for a close at least 5% above the lowest eight-week close
+and within 5% of the highest four-week close. For comparisons required by
+the asset's Stage input path, the aligned 26-week return difference must
+be positive or improve from four or eight weeks earlier. Market ETF proxies
+and self-benchmarks keep their own-trend exceptions, and the private
+China/Hong Kong adjusted-price path uses its existing price rule. Volume
+remains available for context.
+
+The rule can qualify during an advancing Stage, a consolidation or a
+recovery. It continues to use the existing validated prices, research
+eligibility and freshness gates. A close above the target in the most recent
+saved daily session withholds the current study row while the weekly bar
+forms. Favorite registrations use the same asset ID in every discovery mode.
+
+### Replay protocol
+
+Run `PYTHONPATH=. python sites/study_replay.py /path/to/private/bundle`
+against an existing Sites snapshot to replay completed bars. The signal uses
+only price and relative strength observed by that week. The outcome is the
+first subsequent weekly close above the original target. Observed weeks
+sharing the same asset and swing are one episode, including detections
+after an interruption in the signal. A gap in expected weekly prices ends
+the follow-up. The 4- and 8-week denominators require the full respective
+observation windows. The replay uses current membership and mappings and
+surviving saved histories. It does not estimate historical universe turnover.
+
+The saved-input comparison used integration commit `c2c46e3` and a
+2026-12-05 19:00 KST analysis date. PCOR appeared on all four weeks from
+October 9 through October 30 against $64.79. The initial gap was 15.26%
+and the November 6 weekly breakout came four weeks later. The second RVTY
+formation retained the January 23 adjusted high of $118.0807. It first
+qualified May 8, qualified again on May 29, and appeared on six weeks from
+June 19 through August 7. Relative strength withheld July 17 and 24. The
+August 14 intraday high exceeded the line, and the first weekly close above
+it came August 21, 15 weeks after the first signal. The first RVTY formation
+remains unverified on the 30-week basis. The earliest retained daily series
+in the current and historical Git price files starts August 20, 2025.
+
+The independent replay excluded PCOR and RVTY. It used the tracked inputs
+without the protected Japan stock and private China/Hong Kong histories.
+
+| Asset type | Assets | Weekly detections | Distinct episodes |
+| --- | ---: | ---: | ---: |
+| Markets and commodities | 39 | 624 | 103 |
+| Sectors | 72 | 821 | 151 |
+| Stocks | 2,032 | 9,756 | 2,564 |
+| Total | 2,143 | 11,201 | 2,818 |
+
+A signal appeared for 1,777 assets. Of the 2,818 episodes, 2,148 repeated
+and 1,296 resurfaced after a pause. The original level broke within four
+weeks in 811 of 2,562 observable episodes (31.7%) and within eight weeks
+in 1,022 of 2,266 (45.1%). The 1,621 episodes with a subsequent observed
+breakout had a median lead of four weeks. Independent examples include
+VRTX on June 19 (2 weeks), GLD on November 14, 2025 (6 weeks), and XLK on
+August 7 (8 weeks). GLD's separate February 20, 2026 signal remained below
+its target through the saved cutoff.
+
+Among 312 qualified swings with an observed breakout and no preceding
+study signal, the last observed block was weak price/average structure
+for 176, weak relative strength for 82, distance for 46, and a declining
+price/average structure for 8. Of the 1,244 observed episodes without a
+breakout by eight weeks, 623 had a weekly close at least 10% below the
+first signal close. The other 621 stayed below the target without that
+decline. The same-input snapshot comparison checked all existing fields
+for 2,471 assets, including Stage, confirmed candidates and breakout watches.
+
 ## ARCStage attribution
 
 ```text

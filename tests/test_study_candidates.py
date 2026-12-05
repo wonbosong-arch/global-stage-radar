@@ -1,0 +1,70 @@
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from stage_engine import classify_stage_history, study_candidate_history
+
+
+class StudyCandidatesTests(unittest.TestCase):
+    @staticmethod
+    def weekly():
+        prices = [100] * 36 + list(range(104, 144, 4)) + [144, 129, 124, 121, 127, 131]
+        prices += [131, 130, 128, 131, 129, 130, 131, 130, 132, 133, 134, 135, 134, 137, 142, 147]
+        weekly = pd.DataFrame({"date": pd.date_range("2024-01-05", periods=len(prices), freq="W-FRI"),
+                               "close": prices, "high": np.array(prices) + 1, "low": np.array(prices) - 1})
+        # The last pullback week traded above the swing but closed below it.
+        weekly.loc[len(weekly) - 2, "high"] = 146
+        return weekly
+
+    @staticmethod
+    def signals(weekly, *, requires_rs=False):
+        return study_candidate_history(classify_stage_history(weekly),
+                                       market_required=requires_rs, is_stock=requires_rs)
+
+    def test_retains_major_high_until_completed_close_breaks_it(self):
+        source = self.weekly()
+        peak = 46
+        signals = self.signals(source)
+        self.assertTrue(signals.iloc[:peak + 3].study_status.ne("candidate").all())
+        self.assertEqual(signals.iloc[51].study_status, "candidate")
+        self.assertEqual(signals.iloc[51].study_peak_date, source.iloc[peak].date)
+        self.assertAlmostEqual(signals.iloc[51].study_breakout_gap_pct, (145 / 131 - 1) * 100)
+        self.assertGreater(len(source) - peak, 15)
+        self.assertEqual(signals.iloc[-2].study_breakout_price, 145)
+        self.assertEqual(signals.iloc[-1].study_status, "already_broken")
+        self.assertTrue(pd.isna(signals.iloc[-1].study_breakout_price))
+
+    def test_elapsed_time_alone_does_not_discard_a_resistance(self):
+        weekly = self.weekly().iloc[:-1]
+        end = pd.DataFrame({"date": pd.date_range(weekly.date.iloc[-1] + pd.Timedelta(weeks=1),
+                                                  periods=44, freq="W-FRI"),
+                            "close": 137, "low": 136, "high": 138})
+        series = pd.concat([weekly, end], ignore_index=True)
+        result = self.signals(series)
+        self.assertEqual(result.iloc[-1].study_breakout_price, 145)
+        self.assertEqual(result.iloc[-1].study_peak_date, series.iloc[46].date)
+
+        series.loc[series.index[-8:], ["close", "low", "high"]] = [110, 109, 111]
+        self.assertTrue(pd.isna(self.signals(series).iloc[-1].study_breakout_price))
+
+    def test_replay_matches_every_prefix_and_requires_aligned_benchmarks(self):
+        source = self.weekly()
+        result = self.signals(source)
+        for count in range(1, len(source) + 1):
+            pd.testing.assert_series_equal(result.iloc[count - 1], self.signals(source.iloc[:count]).iloc[-1])
+        self.assertEqual(self.signals(source, requires_rs=True).iloc[51].study_status, "weak_rs")
+        source["rs_market_26w_pct"] = -3
+        source["rs_sector_26w_pct"] = -3
+        source.loc[51, ["rs_market_26w_pct", "rs_sector_26w_pct"]] = -1
+        self.assertEqual(self.signals(source, requires_rs=True).iloc[51].study_status, "candidate")
+
+    def test_missing_week_resets_moving_average_and_anchor(self):
+        source = self.weekly().drop(index=49)
+        result = self.signals(source)
+        self.assertEqual(result.loc[51, "study_status"], "insufficient")
+        self.assertFalse(result.loc[50:].study_status.eq("candidate").any())
+
+
+if __name__ == "__main__":
+    unittest.main()

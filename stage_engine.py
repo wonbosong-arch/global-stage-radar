@@ -281,6 +281,90 @@ def breakout_watch_history(w, *, market_required, is_stock):
     }, index=w.index)
 
 
+def study_candidate_history(w, *, market_required, is_stock):
+    """Find resumptions below a confirmed swing using completed bars only."""
+    segment = w.get("stage_gap", w.date.diff().gt(pd.Timedelta(weeks=1))).cumsum()
+    close = w.close.groupby(segment)
+    prior_high = w.high.groupby(segment).transform(lambda high: high.shift().rolling(10).max())
+    lead_low = w.low.groupby(segment).transform(lambda low: low.rolling(12).min())
+    ma_ratio = w.close / w.stage_ma30
+    regained = ma_ratio.ge(1) & ma_ratio.groupby(segment).shift().lt(1)
+    impulse = (w.close.gt(prior_high) | regained).groupby(segment).transform(
+        lambda flag: flag.rolling(6, min_periods=1).max()
+    )
+    potential_peak = w.high.gt(prior_high) & w.high.ge(1.15 * lead_low) & impulse.eq(1)
+
+    high = w.high.to_numpy()
+    prices = w.close.to_numpy()
+    anchors = np.full(len(w), np.nan)
+    pullbacks = np.zeros(len(w))
+    peak_ages = np.zeros(len(w), dtype=int)
+    peak_indices = np.full(len(w), -1, dtype=int)
+    broken = np.zeros(len(w), dtype=bool)
+    weeks = w.date.to_numpy(dtype="datetime64[W]").astype(int)
+    active = []
+    segment_start = 0
+    boundaries = segment.diff().ne(0)
+    confirmed_peaks = potential_peak.shift(2, fill_value=False)
+    for i, (boundary, possible) in enumerate(zip(boundaries, confirmed_peaks)):
+        if boundary:
+            active.clear()
+            segment_start = i
+        peak = i - 2
+        # Two lower highs confirm the swing. A wick through a still-unbroken
+        # resistance does not move that resistance.
+        if (peak >= segment_start and possible and high[peak] >= max(high[peak + 1:i + 1])
+                and not any(prices[peak] <= high[p] < high[peak] for p in active)):
+            active.append(peak)
+        # Keep a mature resistance while the market continues to trade near
+        # it. A long-detached formation can give way to a newer swing.
+        recent_ceiling = max(prices[max(segment_start, i - 7):i + 1])
+        active = [p for p in active if weeks[i] - weeks[p] <= 40 or recent_ceiling >= .8 * high[p]]
+        broken[i] = bool(active) and prices[i] > max(high[p] for p in active)
+        active = [p for p in active if prices[i] <= high[p]]
+        if active:
+            peak = max(active, key=lambda p: (high[p], -p))
+            anchors[i] = high[peak]
+            peak_indices[i] = peak
+            peak_ages[i] = weeks[i] - weeks[peak]
+            pullbacks[i] = 1 - min(prices[peak + 1:i + 1]) / high[peak]
+
+    gap = (anchors / prices - 1) * 100
+    rising_sma = w.stage_slope4_pct.ge(0) | w.stage_slope4_pct.gt(w.stage_slope4_pct.groupby(segment).shift())
+    recent_reclaim = regained.groupby(segment).transform(lambda flag: flag.rolling(3, min_periods=1).max()).eq(1)
+    recent_low = close.transform(lambda price: price.rolling(8).min())
+    recent_high = close.transform(lambda price: price.rolling(4).max())
+    price_recovery = w.close.ge(recent_low * 1.05) & w.close.ge(recent_high * .95)
+    support = ma_ratio.ge(.97) & w.stage_slope4_pct.ge(-1.5) & (rising_sma | recent_reclaim)
+
+    missing_rs = pd.Series(np.nan, index=w.index)
+    market_rs = w.get("rs_market_26w_pct", missing_rs)
+    sector_rs = w.get("rs_sector_26w_pct", missing_rs)
+
+    def rs_evidence(rs):
+        improved = (rs.gt(rs.groupby(segment).shift(4)) | rs.gt(rs.groupby(segment).shift(8)))
+        return rs.notna() & (rs.gt(0) | improved)
+
+    market_support = rs_evidence(market_rs) if market_required else True
+    sector_support = rs_evidence(sector_rs) if is_stock else True
+    ready = w.stage_ma30.notna() & w.stage_slope4_pct.notna()
+    status = np.select(
+        [~ready, broken, np.isnan(anchors), (peak_ages < 3) | (pullbacks < .06),
+         gap > 20 + 1e-9, ma_ratio.lt(1) & w.stage_slope4_pct.lt(-1.5),
+         ~(support & price_recovery), ~(ready & market_support & sector_support)],
+        ["insufficient", "already_broken", "no_peak", "no_reset", "too_far", "downtrend",
+         "weak_structure", "weak_rs"],
+        default="candidate",
+    )
+    peak_dates = pd.to_datetime(w.date.to_numpy()[peak_indices]).where(peak_indices >= 0)
+    return pd.DataFrame({
+        "study_status": status,
+        "study_breakout_price": anchors,
+        "study_breakout_gap_pct": gap,
+        "study_peak_date": peak_dates,
+    }, index=w.index)
+
+
 def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: str, sector_benchmark: str, latest_dates: dict, as_of_date=None) -> str:
     """Return a conservative status when the asset or required benchmark is stale."""
     if is_stale_daily_data(latest_dates.get(symbol), as_of_date=as_of_date):
@@ -354,8 +438,14 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     watch = breakout_watch_history(w, market_required=market_required, is_stock=is_stock).iloc[-1].to_dict()
     if freshness_status != "fresh" or last.date != latest_completed_week:
         watch.update(breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None)
+    study = study_candidate_history(w, market_required=market_required and not is_market_proxy, is_stock=is_stock).iloc[-1].to_dict()
+    if freshness_status != "fresh" or last.date != latest_completed_week:
+        study["study_status"] = "stale"
+    if study["study_status"] != "candidate":
+        study.update(study_breakout_price=None, study_breakout_gap_pct=None, study_peak_date=None)
     return w, {
         **watch,
+        **study,
         "last_date": last.date,
         "last_daily_date": latest_daily_dates.get(str(symbol)),
         "data_stale": stale_data,

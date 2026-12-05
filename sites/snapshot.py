@@ -1,6 +1,6 @@
 """Export read-only snapshots with the production Python calculations."""
 from argparse import ArgumentParser
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from gzip import compress
 from hashlib import file_digest, sha256
@@ -54,11 +54,12 @@ FIELDS = (
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio",
 )
+STUDY_FIELDS = ("study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date")
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
 
 
 def wire_rows(frame):
-    return json.loads(frame.reindex(columns=FIELDS).to_json(
+    return json.loads(frame.reindex(columns=(*FIELDS, *STUDY_FIELDS)).to_json(
         orient="records", date_format="iso", force_ascii=False, double_precision=15,
     ))
 
@@ -68,6 +69,15 @@ def breakout_watch_count(rows):
         1 for row in rows
         if row["breakout_watch_status"] == "watch" and row["price_available"]
         and (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+    )
+
+
+def is_study_candidate(row):
+    eligible = row["scope"] == "operating" or row.get("stage2_research_comparable") is True or (
+        row["scope"] in {"japan-research", "china-research"}
+    )
+    return eligible and row.get("study_status") == "candidate" and row["price_available"] is True and (
+        row.get("data_stale") is not True and row.get("benchmark_data_stale") is not True
     )
 
 
@@ -101,10 +111,13 @@ def add_histories(buckets, scope, frame, histories):
         rows.at[index, "price_available"] = True
         rows.at[index, "history_rows"] = len(daily)
         rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
+        latest_close = daily.loc[daily.date.idxmax(), "close"]
+        if row.get("study_status") == "candidate" and latest_close > row.study_breakout_price:
+            rows.loc[index, list(STUDY_FIELDS)] = ["already_broken", None, None, None]
         if row.get("breakout_watch_status") == "watch":
             if row.stage_label != "Stage 1/3":
                 status = "insufficient"
-            elif daily.loc[daily.date.idxmax(), "close"] > row.breakout_price:
+            elif latest_close > row.breakout_price:
                 status = "already_broken"
             else:
                 continue
@@ -162,8 +175,10 @@ def mark_stale_closes(rows, now):
     for column in ("stage2_new_entry", "stage2_candidate", "stage2_rs_new_qualification"):
         if column in rows:
             rows.loc[stale | benchmark_stale, column] = False
+    blocked = stale | benchmark_stale | rows.get("benchmark_data_stale", False)
+    if "study_status" in rows:
+        rows.loc[blocked, list(STUDY_FIELDS)] = ["stale", None, None, None]
     if "breakout_watch_status" in rows:
-        blocked = stale | benchmark_stale | rows.get("benchmark_data_stale", False)
         rows.loc[blocked, ["breakout_watch_status", "breakout_price", "breakout_gap_pct"]] = ["stale", None, None]
     return rows
 
@@ -317,6 +332,10 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
+    study_types = Counter(row["asset_type_norm"] for row in rows if is_study_candidate(row))
+    study_stocks = study_types["stock"]
+    study_sectors = sum(count for asset_type, count in study_types.items() if "sector" in asset_type)
+    study_total = study_types.total()
     summaries = {
         "operating_assets": len(operating),
         "us_operating_stocks": int((operating.asset_type_norm.eq("stock") & operating.exchange.isin(["NAS", "NYS", "AMS"])).sum()),
@@ -327,6 +346,10 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
         "china_hk_research_histories": int(china.price_available.sum()),
         "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
         "stage2_breakout_watch": breakout_watch_count(rows),
+        "stage2_study_candidates": study_total,
+        "stage2_study_markets_commodities": study_total - study_stocks - study_sectors,
+        "stage2_study_sectors": study_sectors,
+        "stage2_study_stocks": study_stocks,
     }
     summaries["operating_stage_ready"] = len(operating) - int(
         operating.stage_label.str.contains("판정 보류|데이터 부족", na=True).sum()
