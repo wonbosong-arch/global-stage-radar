@@ -3,5 +3,5 @@
   "last_batch_added": 0,
   "candidate_count_after_update": 2371,
   "status": "no_eligible_new_candidates",
-  "queue_freshness": "fresh review-only cap queue"
+  "queue_freshness": "secondary cap queue status is stale or future-dated (259.1 hours)"
 }
