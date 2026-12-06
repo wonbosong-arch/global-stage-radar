@@ -264,7 +264,7 @@ AXS,NYS,NYS,False,100,2026-12-04,price_response_only_not_identity_verification,n
 AXSM,NAS,NAS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AXTA,NYS,NYS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AXTI,NAS,NAS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
-AYA,NAS,NAS,False,150,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
+AYA,NAS,NAS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AYI,NYS,NYS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AZN,NYS,NYS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AZO,NYS,NYS,False,100,2026-12-04,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
