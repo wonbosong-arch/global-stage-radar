@@ -10,13 +10,15 @@ Update canonical policy, affected implementation and checks together when an app
 policy changes. Task briefs supply task-specific scope and acceptance criteria.
 
 Chat handles analysis, research, priorities, GitHub review and task briefs. For development,
-recommend Work or Codex, explain the choice and provide a standalone brief with the goal,
-repository and branch, relevant PR/SHA/CI and completed work, limits and acceptance
-criteria. Automatic transfer and transfer-approval prompts are prohibited unless the product
-requires the tool or the user explicitly requests it. Work handles complex multi-step
-execution, external-service configuration and operating verification. Codex handles code,
-data pipelines, tests and PRs. Interpret `ㄱ`, `계속` and `재개` as a status check and brief
-in Chat and as authorization to execute or resume within scope in Work and Codex.
+use the owner-selected coding agent (Claude Code or Codex); explain any tool recommendation
+and provide a standalone brief with the goal, repository and branch, relevant PR/SHA/CI and
+completed work, limits and acceptance criteria. Automatic transfer and transfer-approval
+prompts are prohibited unless the product requires the tool or the user explicitly requests it.
+Work handles complex multi-step execution, external-service configuration and operating
+verification when selected. Coding agents handle code, data pipelines, tests and PRs under
+the same repository policy; switching agents does not expand permissions. Interpret `ㄱ`,
+`계속` and `재개` as a status check and brief in Chat and as authorization to execute or
+resume within scope in Work and the selected coding agent.
 
 ## Scope and approval
 
