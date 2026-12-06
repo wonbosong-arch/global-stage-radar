@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-04T22:04:01.790037+00:00",
-  "updated_at_kst": "2026-12-05T07:04:01.790037+09:00",
+  "updated_at_utc": "2026-12-06T22:04:21.774022+00:00",
+  "updated_at_kst": "2026-12-07T07:04:21.774022+09:00",
   "requested_symbols": 94,
   "requested_symbol_list": [
     "069500",
@@ -275,8 +275,8 @@
   "error_count": 0,
   "errors": [],
   "data_note": "Latest available daily bars from KIS; market holidays may leave the last bar date unchanged.",
-  "as_of_date_kst": "2026-12-05",
-  "scheduled_slot": "2026-12-04T22:00:00+00:00",
+  "as_of_date_kst": "2026-12-07",
+  "scheduled_slot": "2026-12-06T22:00:00+00:00",
   "scheduled_completed_symbols": [
     "069500",
     "091160",
@@ -373,5 +373,5 @@
     "XLV",
     "XLY"
   ],
-  "last_completed_scheduled_slot": "2026-12-04T22:00:00+00:00"
+  "last_completed_scheduled_slot": "2026-12-06T22:00:00+00:00"
 }
