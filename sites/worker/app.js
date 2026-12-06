@@ -1114,17 +1114,19 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
   const priceAverage = weekly ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), 50);
   const indexFor = new Map(rows.map((bar, index) => [bar, index]));
-  const timestamps = rows.map(row => Date.parse(row[0]));
-  axis ??= chartAxis([timestamps[0], timestamps.at(-1)], [timestamps.at(-150) ?? timestamps[0], timestamps.at(-1)]);
+  axis ??= chartAxis([rows], period);
+  const day = axis.coordinate;
+  const coordinates = rows.map(day);
+  const rowsByDay = weekly ? null : new Map(rows.map((row, index) => [coordinates[index], row]));
   let drag = null;
   let resize = null;
   let priceAxisWidth = 52;
   const context = canvas.getContext("2d");
-  const day = row => Date.parse(row[0]);
   function renderPlot() {
     if (!canvas.isConnected) {
       resize?.disconnect();
       axis.listeners.delete(renderPlot);
+      axis.insets?.delete(renderPlot);
       return;
     }
     const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -1135,13 +1137,48 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     context.scale(ratio, ratio);
     const right = width - 12, top = 8, bottom = height * .74;
     const range = axis.range;
-    const data = rows.filter((row, index) => timestamps[index] >= range[0] && timestamps[index] <= range[1]);
-    if (!data.length) {
-      output.textContent = "선택한 날짜 범위의 가격이 없습니다.";
+    const cursor = weekly || (axis.cursor >= range[0] && axis.cursor <= range[1]) ? axis.cursor : null;
+    const span = range[1] - range[0] || (weekly ? 86400000 : 1);
+    const data = rows.filter((row, index) => coordinates[index] >= range[0] && coordinates[index] <= range[1]);
+    const values = data.flatMap(bar => [bar[2], bar[3], priceAverage[indexFor.get(bar)]]).filter(value => numeric(value) && value > 0);
+    const xAt = coordinate => priceAxisWidth + 3 + (coordinate - range[0]) / span * (right - priceAxisWidth - 6);
+    const x = bar => xAt(day(bar));
+    function drawDatesAndCursor() {
+      const first = weekly ? range[0] : Math.ceil(range[0]);
+      const last = weekly ? range[0] + span : Math.floor(range[1]);
+      const limit = width < 470 ? 2 : 5;
+      const count = weekly ? limit : Math.min(limit, last - first + 1);
+      const dateLabel = new Intl.DateTimeFormat("ko", { timeZone: "UTC", month: "short", year: "2-digit" });
+      context.fillStyle = "#485b76";
+      context.font = "11px system-ui";
+      context.textAlign = "center";
+      for (let tick = 0; tick < count; tick++) {
+        const fraction = count === 1 ? 0 : tick / (count - 1);
+        const coordinate = first + (last - first) * fraction;
+        const position = weekly ? priceAxisWidth + fraction * (right - priceAxisWidth) : xAt(Math.round(coordinate));
+        const date = weekly ? coordinate : axis.dates[Math.round(coordinate)];
+        context.fillText(dateLabel.format(new Date(date)), Math.max(34, Math.min(width - 34, position)), height - 5);
+      }
+      context.textAlign = "left";
+      if (cursor === null) return;
+      context.strokeStyle = "#65748b";
+      context.setLineDash([3, 3]);
+      context.beginPath();
+      const marker = xAt(cursor);
+      context.moveTo(marker, top);
+      context.lineTo(marker, height - 18);
+      context.stroke();
+      context.setLineDash([]);
+    }
+    const missingPrice = "선택한 날짜 범위의 가격이 없습니다.";
+    const missingDay = () => axis.dates[cursor] + " · 거래 데이터 없음";
+    if (!values.length) {
+      priceAxisWidth = axis.inset ?? 52;
+      axis.insets?.set(renderPlot, 52);
+      if (!weekly) drawDatesAndCursor();
+      output.textContent = !weekly && cursor !== null ? missingDay() : missingPrice;
       return;
     }
-    const values = data.flatMap(bar => [bar[2], bar[3], priceAverage[indexFor.get(bar)]]).filter(value => numeric(value) && value > 0);
-    if (!values.length) return;
     if (breakout > 0) values.push(breakout);
     const transform = scale === "log" ? Math.log : value => value;
     const min = transform(Math.min(...values)), max = transform(Math.max(...values));
@@ -1152,17 +1189,17 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     });
     const labels = priceTickLabels(ticks);
     context.font = "11px system-ui";
-    priceAxisWidth = Math.max(52, Math.min(width * .4, Math.ceil(Math.max(
+    const preferredInset = Math.max(52, Math.min(width * .4, Math.ceil(Math.max(
       ...labels.map(label => context.measureText(label).width),
     )) + 8));
+    axis.insets?.set(renderPlot, preferredInset);
+    priceAxisWidth = axis.inset ?? preferredInset;
     const left = priceAxisWidth;
-
-    const span = range[1] - range[0] || 86400000;
-    const x = bar => left + 3 + (day(bar) - range[0]) / span * (right - left - 6);
     const volumeBase = height - 22;
     const maxVolume = Math.max(...data.flatMap(bar => [bar[5] ?? 0, volumeAverage[indexFor.get(bar)] ?? 0]), 1);
     const volumeY = value => volumeBase - value / maxVolume * (volumeBase - bottom - 18);
-    const candle = Math.max(1, Math.min(9, (right - left) / data.length * .65));
+    const slots = weekly ? data.length : span + 1;
+    const candle = Math.max(1, Math.min(9, (right - left) / slots * .65));
     for (const [i, label] of labels.entries()) {
       if (i > 0 && ticks[i] === ticks[i - 1]) continue;
       const lineY = bottom - (bottom - top) * i / 4;
@@ -1214,27 +1251,16 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       const value = maxVolume * step / 3;
       context.fillText(compactVolume.format(value), 2, volumeY(value) + 3, left - 5);
     }
-    const tickCount = width < 470 ? 2 : 5;
-    const dateLabel = new Intl.DateTimeFormat("ko", { timeZone: "UTC", month: "short", year: "2-digit" });
-    context.textAlign = "center";
-    for (let tick = 0; tick < tickCount; tick++) {
-      const fraction = tick / (tickCount - 1);
-      const position = left + fraction * (right - left);
-      context.fillText(dateLabel.format(new Date(range[0] + span * fraction)),
-        Math.max(34, Math.min(width - 34, position)), height - 5);
-    }
-    context.textAlign = "left";
+    drawDatesAndCursor();
     let bar = data.at(-1);
-    if (axis.cursor !== null) {
-      bar = data.reduce((candidate, item) => Math.abs(day(item) - axis.cursor) < Math.abs(day(candidate) - axis.cursor) ? item : candidate);
-      context.strokeStyle = "#65748b";
-      context.setLineDash([3, 3]);
-      context.beginPath();
-      const marker = left + 3 + (axis.cursor - range[0]) / span * (right - left - 6);
-      context.moveTo(marker, top);
-      context.lineTo(marker, height - 18);
-      context.stroke();
-      context.setLineDash([]);
+    if (cursor !== null) {
+      bar = weekly
+        ? data.reduce((candidate, item) => Math.abs(day(item) - cursor) < Math.abs(day(candidate) - cursor) ? item : candidate)
+        : rowsByDay.get(cursor);
+      if (!bar) {
+        output.textContent = missingDay();
+        return;
+      }
     }
     const index = indexFor.get(bar);
     const previous = rows[index - 1]?.[4];
@@ -1260,7 +1286,9 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       const distance = (drag.ratio - position) * (drag.range[1] - drag.range[0]);
       axis.setRange(drag.range.map(time => time + distance));
     }
-    axis.cursor = axis.range[0] + position * (axis.range[1] - axis.range[0]);
+    const [start, end] = axis.range;
+    const cursor = start + position * (end - start);
+    axis.cursor = weekly ? cursor : Math.min(Math.floor(end), Math.max(Math.ceil(start), Math.round(cursor)));
     axis.refresh();
   });
   canvas.addEventListener("lostpointercapture", () => { drag = null; });
@@ -1284,19 +1312,35 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     axis.refresh();
   });
   axis.listeners.add(renderPlot);
-  resize = new ResizeObserver(renderPlot);
+  const redraw = axis.insets ? () => axis.refresh() : renderPlot;
+  resize = new ResizeObserver(redraw);
   resize.observe(canvas);
-  renderPlot();
+  redraw();
 }
 
-function chartAxis(bounds, initialRange) {
+function chartAxis(series, period, comparison = false) {
+  const weekly = period === "weekly";
+  const dates = weekly ? null : [...new Set(series.flatMap(bars => bars.map(bar => bar[0])))].sort();
+  const dayIndices = dates ? new Map(dates.map((date, index) => [date, index])) : null;
+  const coordinate = weekly ? row => Date.parse(row[0]) : row => dayIndices.get(row[0]);
+  const oldest = Math.min(...series.map(bars => coordinate(bars[0])));
+  const start = Math.min(...series.map(bars => coordinate(bars.at(-150) ?? bars[0])));
+  const end = Math.max(...series.map(bars => coordinate(bars.at(-1))));
+  const bounds = [oldest, end];
+  const initialRange = [start, end];
+  const minSpan = weekly ? 86400000 * 5 : 5;
+  const insets = !weekly && comparison ? new Map() : null;
   return {
+    coordinate,
+    dates,
+    insets,
+    inset: insets ? 52 : null,
     range: initialRange,
     cursor: null,
     listeners: new Set(),
     setRange([start, end]) {
       const span = end - start;
-      if (span < 86400000 * 5) return;
+      if (span < minSpan) return;
       if (span >= bounds[1] - bounds[0]) {
         this.range = bounds;
         return;
@@ -1305,7 +1349,15 @@ function chartAxis(bounds, initialRange) {
       this.range = [left, left + span];
     },
     reset() { this.range = initialRange; },
-    refresh() { this.listeners.forEach(listener => listener()); },
+    refresh() {
+      this.listeners.forEach(listener => listener());
+      if (!insets) return;
+      // Comparison charts need the same plot origin even when their price labels differ in width.
+      const inset = Math.max(52, ...insets.values());
+      if (inset === this.inset) return;
+      this.inset = inset;
+      this.listeners.forEach(listener => listener());
+    },
   };
 }
 
@@ -1415,12 +1467,7 @@ function comparisonPage() {
   const shared = Promise.all(rows.map(row => getHistory(row))).then(histories => {
     const result = Object.fromEntries(rows.map((row, index) => [row.id, histories[index][state.period]]));
     const series = Object.values(result).filter(bars => bars.length);
-    if (series.length) {
-      const oldest = Math.min(...series.map(bars => Date.parse(bars[0][0])));
-      const start = Math.min(...series.map(bars => Date.parse((bars.at(-150) ?? bars[0])[0])));
-      const end = Math.max(...series.map(bars => Date.parse(bars.at(-1)[0])));
-      result.axis = chartAxis([oldest, end], [start, end]);
-    }
+    if (series.length) result.axis = chartAxis(series, state.period, true);
     return result;
   });
   const charts = div("compare");

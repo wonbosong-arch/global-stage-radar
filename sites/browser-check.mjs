@@ -111,7 +111,7 @@ function syntheticSnapshot() {
     rows: [...markets, ...sectors, ...stocks] };
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
-    const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? 100 : 1;
+    const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? (step === 1 ? 1e7 : 100) : 1;
     return [date, (100 + index) * priceFactor, (102 + index) * priceFactor, (99 + index) * priceFactor,
       (101 + index) * priceFactor, 1000 + index, (90 + index) * priceFactor];
   });
@@ -121,7 +121,10 @@ function syntheticSnapshot() {
     const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
-    data.get(name)[id] = { weekly: bars(symbol, 180, 7, offset), daily: bars(symbol, 250, 1, offset) };
+    let daily = bars(symbol, 250, 1, offset);
+    if (symbol === "EWJ") daily = daily.filter(([date]) =>
+      ![0, 6].includes(new Date(date).getUTCDay()) && date !== "2026-01-12");
+    data.get(name)[id] = { weekly: bars(symbol, 180, 7, offset), daily };
   }
   data.set("catalog.json.gz", catalog);
   const files = new Map([...data].map(([name, body]) => [name, gzipSync(JSON.stringify(body))]));
@@ -226,6 +229,14 @@ async function assertCompactTable(pane, firstExtraColumn = "ret1y_pct") {
   await pane.evaluate(element => { element.scrollLeft = 0; });
 }
 
+async function captureChart(canvas) {
+  return canvas.evaluate(element => element.chartTrace);
+}
+
+function assertSameX(...positions) {
+  assert(positions.every(x => Math.abs(x - positions[0]) < .01), positions.join(", "));
+}
+
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -238,10 +249,41 @@ try {
       }));
     });
     if (fixture) await page.addInitScript(() => {
-      const fillText = CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText = function (label, x, ...args) {
+      const ctx = CanvasRenderingContext2D.prototype;
+      const scale = ctx.scale, fillText = ctx.fillText, fillRect = ctx.fillRect;
+      const beginPath = ctx.beginPath, moveTo = ctx.moveTo, lineTo = ctx.lineTo, stroke = ctx.stroke;
+      ctx.scale = function (...args) {
+        this.canvas.chartTrace = { candles: [], volumes: [], averages: {}, dates: [], cursor: null };
+        scale.apply(this, args);
+      };
+      ctx.fillText = function (label, x, ...args) {
         if (x === 2) (this.canvas.axisLabels ??= []).push(label);
+        else if (this.textAlign === "center") this.canvas.chartTrace.dates.push(label);
         fillText.call(this, label, x, ...args);
+      };
+      ctx.fillRect = function (x, y, width, height) {
+        this.canvas.chartTrace[this.globalAlpha < 1 ? "volumes" : "candles"].push(x + width / 2);
+        fillRect.call(this, x, y, width, height);
+      };
+      ctx.beginPath = function () {
+        this.pathX = [];
+        beginPath.call(this);
+      };
+      ctx.moveTo = function (x, y) {
+        this.pathX.push(x);
+        moveTo.call(this, x, y);
+      };
+      ctx.lineTo = function (x, y) {
+        this.pathX.push(x);
+        lineTo.call(this, x, y);
+      };
+      ctx.stroke = function () {
+        const pattern = this.getLineDash().join(",");
+        if (pattern === "3,3") this.canvas.chartTrace.cursor = this.pathX[0];
+        if (["#63b0fa", "#d97706"].includes(this.strokeStyle)) {
+          this.canvas.chartTrace.averages[this.strokeStyle] = this.pathX;
+        }
+        stroke.call(this);
       };
     });
     const startup = performance.now();
@@ -754,20 +796,65 @@ try {
     await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
     await page.getByRole("button", { name: "일봉", exact: true }).click();
     await page.getByRole("switch", { name: "로그", checked: false }).waitFor();
-    if (fixture && width === 1440) {
-      const top = page.locator(".compare canvas").first();
-      const bottom = page.locator(".compare canvas").last();
-      const before = await bottom.evaluate(canvas => canvas.toDataURL());
+    if (fixture) {
+      const top = topChart.locator("canvas");
+      const bottom = bottomChart.locator("canvas");
+      await bottomChart.locator(".readout").getByText(/50일선/).waitFor();
+      const [japan, crypto] = await Promise.all([captureChart(top), captureChart(bottom)]);
+      assert.deepEqual(japan.dates, crypto.dates, "Comparison uses common date labels");
+      assert.deepEqual(japan.candles, japan.volumes);
+      assert.deepEqual(crypto.candles, crypto.volumes);
+      const friday = crypto.candles.at(-15);
+      const saturday = crypto.candles.at(-14);
+      const tuesday = crypto.candles.at(-11);
+      const step = saturday - friday;
+      assert(step > 0);
+      assertSameX(tuesday, friday + 4 * step);
+      assertSameX(japan.candles.at(-10), friday);
+      assertSameX(japan.candles.at(-9), tuesday);
+      assert(!japan.candles.some(x => Math.abs(x - saturday) < .01));
+      for (const chart of [japan, crypto]) {
+        for (const color of ["#63b0fa", "#d97706"]) {
+          assertSameX(chart.averages[color].at(-1), chart.candles.at(-1));
+        }
+      }
+      await top.dispatchEvent("pointermove", { clientX: (await top.boundingBox()).x + saturday });
+      await topChart.locator(".readout").getByText("2026-01-10 · 거래 데이터 없음").waitFor();
+      await bottomChart.locator(".readout").getByText(/^2026-01-10 · 시/).waitFor();
+      const [japanHover, cryptoHover] = await Promise.all([captureChart(top), captureChart(bottom)]);
+      assertSameX(japanHover.cursor, cryptoHover.cursor, saturday);
+      await bottom.dispatchEvent("pointermove", { clientX: (await bottom.boundingBox()).x + tuesday });
+      await topChart.locator(".readout").getByText(/^2026-01-13 · 시/).waitFor();
+      await bottomChart.locator(".readout").getByText(/^2026-01-13 · 시/).waitFor();
+      const before = (await captureChart(bottom)).candles;
       const box = await top.boundingBox();
       await top.focus();
       await page.mouse.move(box.x + box.width / 2, box.y + 50);
       await page.mouse.wheel(0, -250);
       await top.press("ArrowLeft");
-      const after = await bottom.evaluate(canvas => canvas.toDataURL());
-      assert.notEqual(after, before);
+      assert.notDeepEqual((await captureChart(bottom)).candles, before);
+      await top.dispatchEvent("pointerleave");
+      await top.press("Home");
+      assert.deepEqual((await captureChart(bottom)).candles, before);
     }
     await page.locator(".readout").first().getByText(/50일선.*50일 거래량 평균/).waitFor();
     await navigate("데이터 상태");
+    if (fixture) {
+      await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("EWJ");
+      await page.getByRole("button", { name: "검색", exact: true }).click();
+      await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
+      const chart = page.locator(".chart").first();
+      const canvas = chart.locator("canvas");
+      await chart.getByRole("button", { name: "일봉", exact: true }).click();
+      await chart.locator(".readout").getByText(/50일선/).waitFor();
+      const { candles } = await captureChart(canvas);
+      const friday = candles.at(-10), tuesday = candles.at(-9), wednesday = candles.at(-8);
+      assertSameX(tuesday - friday, wednesday - tuesday);
+      await canvas.dispatchEvent("pointermove", { clientX: (await canvas.boundingBox()).x + tuesday });
+      await chart.locator(".readout").getByText(/^2026-01-13 · 시/).waitFor();
+      assertSameX((await captureChart(canvas)).cursor, tuesday);
+      await navigate("데이터 상태");
+    }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
