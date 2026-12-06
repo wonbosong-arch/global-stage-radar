@@ -583,7 +583,14 @@ try {
       assert(panel.x + panel.width - (modes.x + modes.width) < 12);
     }
     await assertViewModeIcons(filters);
-    assert.equal(await breakoutModes.inputValue(), "confirmed");
+    assert.equal(await breakoutModes.inputValue(), "study", "Stage 2 opens on study candidates");
+    assert.equal(await filters.getByRole("checkbox", { name: "신규 진입만" }).isChecked(), true,
+      "Stage 2 opens with new entries only");
+    assert(await candidateTable.evaluate(wrap => [...wrap.querySelectorAll("th.col-ret26_pct, td.col-ret26_pct")]
+      .every(cell => cell.scrollWidth <= cell.clientWidth)), "26-week return column is not clipped in study mode");
+    // The remaining checks start from the confirmed list, so change the defaults the way a user can.
+    await breakoutModes.selectOption("confirmed");
+    await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
     assert.deepEqual(await filters.locator("input[type=search], select").evaluateAll(inputs => inputs.map(input =>
       input.getAttribute("aria-label"))), ["이름·티커 검색", "탐색 유형", "자산 유형", "국가 / 시장", "업종", "Stage"]);
     if (width === 1440) {
@@ -645,8 +652,9 @@ try {
         && daily.getBoundingClientRect().right === weekly.getBoundingClientRect().left;
     }));
     if (fixture) {
-      await page.goto(origin + "/?view=stage2&scope=japan-research&assetType=crypto_asset&benchmark=2640");
+      await page.goto(origin + "/?view=stage2&scope=japan-research&assetType=crypto_asset&benchmark=2640&candidateMode=confirmed");
       await candidateGroups.waitFor();
+      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
       assert.equal(await candidateCount(), allCount);
       assert.equal(await page.getByLabel("분석 범위").count(), 0);
       assert.equal(await page.getByLabel("자산 영역").count(), 0);
@@ -680,6 +688,7 @@ try {
       });
       await page.goto(origin + "/?view=stage2&candidateMode=watch&market=Japan");
       await candidateTable.waitFor();
+      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
       assert.deepEqual(await page.locator("thead th").allTextContents(),
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률"]);
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트", "WATCHLOW"]);
@@ -755,6 +764,7 @@ try {
       await breakoutModes.selectOption("study");
       await page.goto(origin + "/?view=stage2");
       assert.equal(await breakoutModes.inputValue(), "study");
+      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
       for (const [group, name] of [["markets", "금"], ["sectors", "미국 · 기술"]]) {
         await candidateGroups.selectOption(group);
         assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), [name]);

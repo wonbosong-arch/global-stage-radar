@@ -134,9 +134,9 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 .stage2-workspace .split-breakout-watch {
   --list-width: clamp(400px,37vw,490px);
 }
-.split-breakout-watch .candidate-list-panel th.col-name { width: calc(100cqw - 281px); }
+.split-breakout-watch .candidate-list-panel th.col-name { width: calc(100cqw - 298px); }
 .split-breakout-watch th.col-breakout_gap_pct { width: 86px; }
-.split-breakout-watch .candidate-list-panel th.col-ret26_pct { width: 75px; }
+.split-breakout-watch .candidate-list-panel th.col-ret26_pct { width: 92px; }
 .split-breakout-watch .candidate-list-panel :is(th,td).col-ret26_pct { padding-inline-end: 8px; }
 .markets-workspace .global-markets {
   grid-template-columns: repeat(3,minmax(0,1fr));
