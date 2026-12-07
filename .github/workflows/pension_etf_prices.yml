@@ -1,0 +1,58 @@
+name: Private pension ETF list and closing prices
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/pension_etf_prices.yml
+  workflow_run:
+    workflows:
+      - Daily closing-price snapshot
+    types: [completed]
+    branches: [data-validation-mvp]
+
+permissions:
+  contents: read
+
+# Share the existing KIS queue so token use and rate limits stay serialized.
+concurrency:
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Store pension ETF list and closes
+    if: >-
+      github.repository == 'wonbosong-arch/global-stage-radar' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: radar-sites
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      # A failed or partial run never blocks the other menus; the Site shows the last saved data.
+      - name: Collect the official list and missing closes privately
+        continue-on-error: true
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_pension_etf_prices.py
+      - name: Verify tracked data files were untouched
+        if: always()
+        run: git diff --exit-code HEAD -- data/

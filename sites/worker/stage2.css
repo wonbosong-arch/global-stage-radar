@@ -167,18 +167,20 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
   background: #f7f9fc;
 }
 .sectors-workspace .split-sectors,
-.stocks-workspace .split-stocks {
+.stocks-workspace .split-stocks,
+.pension-workspace .split-pension {
   --list-width: clamp(380px,32vw,448px);
   --pane-height: max(460px,calc(100dvh - 140px));
   --favorite-width: 36px;
   gap: 10px;
 }
-.stocks-workspace .split-stocks {
+.stocks-workspace .split-stocks,
+.pension-workspace .split-pension {
   --list-width: clamp(330px,25vw,400px);
   --pane-height: max(460px,calc(100dvh - 172px));
 }
-:is(.sectors-workspace,.stocks-workspace) .candidate-filter-panel { flex-wrap: wrap; }
-:is(.sectors-workspace,.stocks-workspace) .candidate-filter-panel .filters { flex-basis: min(100%,620px); }
+:is(.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-filter-panel { flex-wrap: wrap; }
+:is(.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-filter-panel .filters { flex-basis: min(100%,620px); }
 .sector-back,.stock-route button { min-height: 33px; font-size: 12px; white-space: nowrap; }
 .stock-route { display: flex; gap: 6px; }
 .candidate-list-panel { border-radius: var(--panel-radius); }
@@ -192,8 +194,10 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 }
 .candidate-list-panel th:is(.col-name,.col-sector) { width: calc(100cqw - 261px); }
 .candidate-list-panel th.col-ret26_pct { width: 104px; }
-.stocks-workspace .candidate-list-panel th.col-ticker { width: calc(100cqw - 216px); }
-.stocks-workspace .candidate-list-panel th.col-stage_label { width: 76px; }
+.stocks-workspace .candidate-list-panel th.col-ticker,
+.pension-workspace .candidate-list-panel th.col-name { width: calc(100cqw - 216px); }
+.stocks-workspace .candidate-list-panel th.col-stage_label,
+.pension-workspace .candidate-list-panel th.col-stage_label { width: 76px; }
 .stocks-workspace .candidate-list-panel th:nth-child(n+5) { width: 96px; }
 .candidate-list-panel :is(th,td).col-ret26_pct { padding-inline-end: 20px; }
 .candidate-list-panel td { font-size: 13px; }
@@ -204,7 +208,7 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 .candidate-list-panel tbody tr[aria-selected=true] td:first-child { box-shadow: inset 2px 0 #2d6fb2; }
 .candidate-list-panel .new-entry { background: #deece8; color: #225b4c; font-size: 11px; }
 .stage2-workspace .compact-pager { background: #f7f9fc; }
-:is(.sectors-workspace,.stocks-workspace) .compact-pager { justify-content: flex-end; }
+:is(.sectors-workspace,.stocks-workspace,.pension-workspace) .compact-pager { justify-content: flex-end; }
 .compact-workspace .chart { gap: 6px; padding: 10px 12px 8px; border-radius: var(--panel-radius); }
 .compact-workspace .chart-title { min-height: 25px; gap: 5px; }
 .compact-workspace .asset-heading { gap: 8px; color: #4f6072; font-size: 12px; }
@@ -308,7 +312,7 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
   body:has(.compact-workspace) .brand::before { width: 21px; height: 21px; }
   body:has(.compact-workspace) .top .date { font-size: 10px; }
   body:has(.compact-workspace) nav { top: 72px; }
-  :is(.markets-workspace,.sectors-workspace,.stocks-workspace) .candidate-filter-panel { display: grid; gap: 6px; }
+  :is(.markets-workspace,.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-filter-panel { display: grid; gap: 6px; }
   .sector-back,.stock-route { justify-self: start; }
   .sectors-workspace .candidate-list-panel th.col-sector { width: calc(100cqw - 243px); }
   .sectors-workspace .candidate-list-panel th.col-entry { width: 33px; }
@@ -338,7 +342,8 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
     grid-template-columns: 1.2fr .95fr 1fr;
     gap: 6px;
   }
-  .stocks-workspace .candidate-filter-panel .filters { grid-template-columns: 1.6fr .9fr .9fr; }
+  .stocks-workspace .candidate-filter-panel .filters,
+  .pension-workspace .candidate-filter-panel .filters { grid-template-columns: 1.6fr .9fr .9fr; }
   .stage2-workspace .candidate-filter-panel { grid-template-columns: minmax(0,1fr); }
   .stage2-workspace .candidate-filter-panel .filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .candidate-filter-panel .filters select { padding-inline: 3px; font-size: 11px; }
@@ -346,16 +351,31 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
   .compact-workspace .chart-actions button { font-size: 11px; }
 }
 @media (360px <= width <= 640px) {
-  :is(.markets-workspace,.sectors-workspace,.stocks-workspace) .candidate-filter-panel {
+  :is(.markets-workspace,.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-filter-panel {
     grid-template-columns: 1.2fr .95fr 1fr;
   }
-  .stocks-workspace .candidate-filter-panel { grid-template-columns: 1.6fr .9fr .9fr; }
-  :is(.markets-workspace,.sectors-workspace,.stocks-workspace) .candidate-filter-panel .filters { display: contents; }
-  :is(.markets-workspace,.sectors-workspace,.stocks-workspace) .candidate-checks { grid-column: 1 / 3; }
-  :is(.markets-workspace,.sectors-workspace,.stocks-workspace) .list-view-controls { grid-column: 3; }
+  .stocks-workspace .candidate-filter-panel,
+  .pension-workspace .candidate-filter-panel { grid-template-columns: 1.6fr .9fr .9fr; }
+  :is(.markets-workspace,.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-filter-panel .filters { display: contents; }
+  :is(.markets-workspace,.sectors-workspace,.stocks-workspace,.pension-workspace) .candidate-checks { grid-column: 1 / 3; }
+  :is(.markets-workspace,.sectors-workspace,.stocks-workspace,.pension-workspace) .list-view-controls { grid-column: 3; }
   .sector-back,.stock-route { grid-area: 4 / 1 / auto / -1; }
 }
 
+
+/* Pension ETF menu: one-line filter row on desktop, wrapping only on narrow screens. */
+.pension-workspace .candidate-filter-panel { flex-wrap: nowrap; align-items: center; }
+.pension-workspace .candidate-filter-panel .filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; }
+.pension-workspace .candidate-filter-panel .filters > form[role=search] { flex: 1.6 1 140px; min-width: 120px; }
+.pension-workspace .candidate-filter-panel .filters > label { flex: 1 1 96px; min-width: 84px; }
+.pension-workspace .candidate-filter-panel .filters select { width: 100%; }
+@media (max-width: 1100px) {
+  .pension-workspace .candidate-filter-panel,
+  .pension-workspace .candidate-filter-panel .filters { flex-wrap: wrap; }
+}
+/* Pension ETF chart titles keep country, sector and limit visible on narrow screens. */
+.pension-workspace .asset-heading { flex-wrap: wrap; row-gap: 2px; }
+.pension-workspace .asset-heading span:nth-of-type(n+2) { display: inline; }
 @media (width < 360px) {
   body:has(.split-breakout-watch) main { padding-inline: 8px; }
 }

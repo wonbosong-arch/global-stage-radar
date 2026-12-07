@@ -152,7 +152,8 @@ nav button::before {
 [data-view="stage2"] { --nav-icon:url("radar-asset:Crosshair.svg"); }
 [data-view="markets"] { --nav-icon:url("radar-asset:GlobeHemisphereWest.svg"); }
 [data-view="sectors"] { --nav-icon:url("radar-asset:Factory.svg"); }
-[data-view="stocks"] { --nav-icon:url("radar-asset:ChartBar.svg"); }
+[data-view="stocks"],
+[data-view="pension"] { --nav-icon:url("radar-asset:ChartBar.svg"); }
 [data-view="compare"] { --nav-icon:url("radar-asset:ChartComparison.svg"); }
 [data-view="favorites"] { --nav-icon:url("radar-asset:Star.svg"); }
 [data-view="status"]::before { height:6px; background:none; border-top:1px solid; border-bottom:1px solid; }
