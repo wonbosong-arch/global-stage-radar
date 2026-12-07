@@ -230,6 +230,94 @@ if (!bundle) {
   }
   assert.equal((await publish(nextAgain.manifest)).status, 200);
   assert.equal((await (await invoke("/api/catalog", { headers })).json()).sources.china_retained.id, manifest.id);
+  // Synthetic search checks: filters, dedupe, ranking, paging and snapshot changes.
+  const stock = (n, extra = {}) => ({ id: `us-research/NAS:S${n}`, symbol: "S" + n, exchange: "NAS", scope: "us-research",
+    asset_type_norm: "stock", market: "US", price_available: true, study_new_entry: false, stage2_new_entry: false,
+    breakout_watch_new_entry: false, ret26_pct: null, ...extra });
+  const search = async (args, path = "/mcp") => {
+    const answer = await rpc("tools/call", { name: "search_market_assets", arguments: args }, path);
+    return answer.isError ? { error: answer.content[0].text } : JSON.parse(answer.content[0].text);
+  };
+  const fresh = [];
+  for (let n = 0; n < 240; n++) {
+    fresh.push(stock(n, { study_new_entry: n % 2 === 0, stage2_new_entry: n % 5 === 0, breakout_watch_new_entry: n % 7 === 0,
+      ret26_pct: n % 11 === 0 ? null : (n % 13) * 3.5 + (n % 3) }));
+  }
+  fresh.push({ ...fresh[2], id: "operating/NAS:S2", scope: "operating", price_available: false, ret26_pct: null });
+  fresh.push({ ...fresh[4], id: "operating/NAS:S4", scope: "operating" });
+  fresh.push(stock(2, { id: "us-research/NYS:S2", exchange: "NYS", study_new_entry: true, ret26_pct: 500 }));
+  fresh.push({ ...stock(900, { study_new_entry: true, ret26_pct: 400 }), id: "operating/NAS:ETF900", symbol: "ETF900", asset_type_norm: "market_etf" });
+  const base = { ...newCatalog, as_of: "2026-02-01T00:00:00Z", source_commit: "c".repeat(40), rows: fresh };
+  const big = snapshot(base, next.files);
+  for (const file of big.manifest.files) assert.equal((await put(big.manifest, file, big.files.get(file.name))).status, 200);
+  assert.equal((await publish(big.manifest)).status, 200);
+  const unique = new Map();
+  for (const row of fresh) {
+    const key = [row.asset_type_norm, row.exchange, row.symbol].join("|");
+    const kept = unique.get(key);
+    // A copy with prices wins; otherwise the operating copy is canonical.
+    if (!kept || (row.price_available && !kept.price_available)
+        || (row.price_available === kept.price_available && row.scope === "operating")) unique.set(key, row);
+  }
+  const expected = [...unique.values()].filter(row => row.asset_type_norm === "stock" && row.study_new_entry);
+  const ranked = [...expected].sort((a, b) => (a.ret26_pct === null) - (b.ret26_pct === null)
+    || b.ret26_pct - a.ret26_pct || (a.id < b.id ? -1 : 1));
+  const everything = { asset_type: "stock", study_new_entry: true, sort_by: "ret26_pct", limit: 100 };
+  const pages = [];
+  let page = await search(everything);
+  assert.equal(page.total, expected.length);
+  assert.ok(page.total > 100 && page.has_more && page.returned === 100);
+  assert.equal(page.snapshot_id, big.manifest.id);
+  assert.equal(page.source_commit, base.source_commit);
+  assert.equal(page.as_of, base.as_of);
+  assert.ok("latest_week" in page && "latest_daily" in page);
+  for (;;) {
+    pages.push(...page.rows);
+    if (!page.has_more) break;
+    assert.equal((await search({ ...everything, cursor: page.next_cursor })).snapshot_id, page.snapshot_id);
+    page = await search({ ...everything, cursor: page.next_cursor });
+  }
+  assert.equal(page.next_cursor, null);
+  assert.deepEqual(pages.map(row => row.id), ranked.map(row => row.id));
+  assert.equal(new Set(pages.map(row => row.id)).size, pages.length);
+  const top = await search({ ...everything, limit: 5 });
+  assert.deepEqual(top.rows.map(row => row.id), ranked.slice(0, 5).map(row => row.id));
+  assert.equal(top.rows[0].id, "us-research/NYS:S2");
+  assert.ok(pages.some(row => row.id === "us-research/NYS:S2") && pages.some(row => row.id === "us-research/NAS:S2"));
+  assert.ok(pages.every(row => row.asset_type_norm === "stock"));
+  assert.equal(pages.find(row => row.symbol === "S4").scope, "operating");
+  assert.equal(pages.find(row => row.id.endsWith("NAS:S2")).scope, "us-research");
+  assert.equal(pages.at(-1).ret26_pct, null);
+  const ascending = await search({ ...everything, sort_order: "asc", limit: 100 });
+  assert.equal(ascending.rows[0].ret26_pct, Math.min(...expected.filter(row => row.ret26_pct !== null).map(row => row.ret26_pct)));
+  assert.deepEqual(await search(everything, "/api/site-tools"), await search(everything));
+  for (const field of ["stage2_new_entry", "breakout_watch_new_entry"]) {
+    const only = await search({ [field]: true, asset_type: "stock", limit: 100 });
+    assert.equal(only.total, new Set(fresh.filter(row => row[field] && row.asset_type_norm === "stock").map(row => row.exchange + row.symbol)).size);
+    assert.ok(only.rows.every(row => row[field] === true));
+    const rest = await search({ [field]: false, asset_type: "stock", limit: 100 });
+    assert.ok(rest.rows.every(row => row[field] !== true));
+  }
+  assert.equal((await search({ asset_type: "market_etf" })).total, 1);
+  assert.equal((await search({ query: "no-such-symbol", study_new_entry: true })).total, 0);
+  assert.deepEqual((await search({ query: "no-such-symbol", sort_by: "ret26_pct" })).rows, []);
+  assert.equal((await search({ query: "no-such-symbol" })).has_more, false);
+  const plain = await search({ scope: "operating" });
+  assert.equal(plain.rows.length, 2);
+  assert.ok(plain.rows.every(row => row.scope === "operating"));
+  for (const bad of [{ study_new_entry: "yes" }, { sort_by: "close" }, { sort_order: "up", sort_by: "ret26_pct" },
+    { sort_order: "asc" }, { limit: 101 }, { cursor: "nope" }, { cursor: page.snapshot_id }]) {
+    assert.ok((await search(bad)).error, JSON.stringify(bad));
+  }
+  const first = await search({ ...everything, limit: 10 });
+  assert.ok((await search({ ...everything, limit: 10, study_new_entry: false, cursor: first.next_cursor })).error);
+  // A new generation invalidates the old cursor instead of mixing two snapshots.
+  const later = snapshot({ ...base, as_of: "2026-02-08T00:00:00Z", source_commit: "d".repeat(40) }, next.files);
+  for (const file of later.manifest.files) assert.equal((await put(later.manifest, file, later.files.get(file.name))).status, 200);
+  assert.equal((await publish(later.manifest)).status, 200);
+  const stale = await search({ ...everything, limit: 10, cursor: first.next_cursor });
+  assert.match(stale.error, /스냅샷이 바뀌었습니다/);
+  assert.equal((await search({ ...everything, limit: 10 })).snapshot_id, later.manifest.id);
   console.log("Synthetic refresh passed: blocked unauthorized and incomplete uploads, moved the overall snapshot, and retained China charts with their original date.");
 } else {
   console.log(JSON.stringify({ coverage: catalog.coverage, latestDaily: catalog.latest_daily, shardedFiles: manifest.files.length,
