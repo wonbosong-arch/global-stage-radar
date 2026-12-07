@@ -145,7 +145,22 @@ This form requires the verified owner and same-origin requests, and it closes
 after the first publication. MCP exposes snapshot status, asset search
 and price history with a read-only schema. The signed-in page also makes those
 same three tools available to a supported ChatGPT browser while it is open.
-Both routes use the same read-only handlers. The browser route requires the
+Both routes use the same read-only handlers.
+
+`search_market_assets` also filters by `asset_type` and by the
+`study_new_entry`, `stage2_new_entry` and `breakout_watch_new_entry` flags
+(`true` keeps only new entries, `false` keeps the rest). `sort_by: "ret26_pct"`
+with `sort_order` (`desc` default, or `asc`) ranks the whole filtered result;
+rows without a 26-week return always come last. The Worker filters, removes
+duplicates (same asset type, exchange and symbol, so other venues and share
+classes stay separate; a copy with prices, then the operating copy, is kept),
+sorts, and only then applies `limit` (at most 100 per page). Every answer carries
+`snapshot_id`, `as_of`, `latest_daily`, `latest_week`, `source_commit`, `total`,
+`returned`, `has_more` and `next_cursor`. Pass `next_cursor` as `cursor` with
+the same filters to read the next page. If a new snapshot is published in
+between, the cursor is refused with a message to restart. Omitting every
+option keeps the earlier behavior. A changed tool schema needs a Sites
+redeploy and a refresh of the MCP connection in ChatGPT. The browser route requires the
 same signed-in owner as the dashboard.
 
 ## Verification and recovery

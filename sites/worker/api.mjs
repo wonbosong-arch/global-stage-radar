@@ -22,6 +22,13 @@ const tools = [
       query: { type: "string", maxLength: 80 }, scope: { enum: scopes },
       market: { type: "string", maxLength: 80 }, stage: { type: "string", maxLength: 80 },
       limit: { type: "integer", minimum: 1, maximum: 100 },
+      asset_type: { type: "string", maxLength: 40, description: "Asset type such as stock, market_etf or sector_etf." },
+      study_new_entry: { type: "boolean", description: "true: only stocks newly entering the study candidates; false: all others." },
+      stage2_new_entry: { type: "boolean", description: "true: only new Stage 2 entries; false: all others." },
+      breakout_watch_new_entry: { type: "boolean", description: "true: only new breakout-watch entries; false: all others." },
+      sort_by: { enum: ["ret26_pct"], description: "Sort the full filtered result by 26-week return. Missing values are always last." },
+      sort_order: { enum: ["asc", "desc"], description: "Default desc. Used with sort_by." },
+      cursor: { type: "string", maxLength: 300, description: "next_cursor from the previous page; repeat the same filters." },
     }, additionalProperties: false },
   },
   {
@@ -307,6 +314,110 @@ function queryText(value) {
   return value.trim().toLowerCase();
 }
 
+const scopeRank = new Map(scopes.map((scope, index) => [scope, index]));
+
+function finiteReturn(row) {
+  return typeof row.ret26_pct === "number" && Number.isFinite(row.ret26_pct);
+}
+
+// One asset is one asset type on one exchange with one symbol, so different
+// venues and share classes are never merged. Rows from several scopes collapse
+// to the most complete one.
+function assetKey(row) {
+  return [row.asset_type_norm ?? "", row.exchange ?? "", row.symbol ?? row.id].join("|");
+}
+
+function betterRow(candidate, kept) {
+  const score = row => [row.price_available === true, finiteReturn(row)];
+  const [a, b] = [score(candidate), score(kept)];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i];
+  return (scopeRank.get(candidate.scope) ?? 99) < (scopeRank.get(kept.scope) ?? 99);
+}
+
+function dedupe(rows) {
+  const kept = new Map();
+  for (const row of rows) {
+    const key = assetKey(row);
+    const previous = kept.get(key);
+    if (!previous || betterRow(row, previous)) kept.set(key, row);
+  }
+  return [...kept.values()];
+}
+
+function flag(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new HttpError(400, "신규 진입 조건은 true 또는 false여야 합니다.");
+  return value;
+}
+
+function encodeCursor(value) {
+  return btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function decodeCursor(text) {
+  try {
+    const value = JSON.parse(atob(text.replaceAll("-", "+").replaceAll("_", "/")));
+    if (typeof value?.s === "string" && typeof value.f === "string" && Number.isInteger(value.o) && value.o >= 0) return value;
+  } catch { /* fall through */ }
+  throw new HttpError(400, "페이지 커서를 확인하세요.");
+}
+
+async function searchAssets(args, env) {
+  const query = queryText(args.query);
+  const market = queryText(args.market);
+  const stage = queryText(args.stage);
+  const assetType = queryText(args.asset_type);
+  const count = limit(args.limit, 25, 100);
+  if (args.scope && !scopes.includes(args.scope)) throw new HttpError(400, "분석 범위를 확인하세요.");
+  const entries = {
+    study_new_entry: flag(args.study_new_entry), stage2_new_entry: flag(args.stage2_new_entry),
+    breakout_watch_new_entry: flag(args.breakout_watch_new_entry),
+  };
+  if (args.sort_by !== undefined && args.sort_by !== "ret26_pct") throw new HttpError(400, "정렬 기준을 확인하세요.");
+  if (args.sort_order !== undefined && !["asc", "desc"].includes(args.sort_order)) throw new HttpError(400, "정렬 방향을 확인하세요.");
+  if (args.sort_order !== undefined && args.sort_by === undefined) throw new HttpError(400, "정렬 방향에는 정렬 기준이 필요합니다.");
+  if (args.cursor !== undefined && (typeof args.cursor !== "string" || args.cursor.length > 300)) {
+    throw new HttpError(400, "페이지 커서를 확인하세요.");
+  }
+  const order = args.sort_order ?? "desc";
+  const fingerprint = (await hash(JSON.stringify([args.scope ?? null, market, stage, query, assetType, entries,
+    args.sort_by ?? null, order, count]))).slice(0, 16);
+  const cursor = args.cursor === undefined ? null : decodeCursor(args.cursor);
+  const catalog = await data(env);
+  if (cursor && cursor.s !== catalog.snapshot_id) {
+    throw new HttpError(409, "조회 중 스냅샷이 바뀌었습니다. 커서 없이 처음부터 다시 조회하세요.");
+  }
+  if (cursor && cursor.f !== fingerprint) throw new HttpError(400, "커서는 같은 검색 조건에서만 사용할 수 있습니다.");
+  const matched = catalog.rows.filter(row => (!args.scope || row.scope === args.scope)
+    && (!market || row.market?.toLowerCase() === market)
+    && (!stage || row.stage_label?.toLowerCase() === stage)
+    && (!assetType || row.asset_type_norm?.toLowerCase() === assetType)
+    && Object.entries(entries).every(([field, want]) => want === undefined || (row[field] === true) === want)
+    && (!query || [row.symbol, row.name, row.display_name, row.sector, row.sub_industry, row.native_industry]
+      .some(value => typeof value === "string" && value.toLowerCase().includes(query))));
+  const rows = dedupe(matched);
+  if (args.sort_by) {
+    const sign = order === "asc" ? 1 : -1;
+    rows.sort((a, b) => {
+      const [x, y] = [finiteReturn(a), finiteReturn(b)];
+      if (x !== y) return x ? -1 : 1;
+      if (x && a.ret26_pct !== b.ret26_pct) return sign * (a.ret26_pct - b.ret26_pct);
+      return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+    });
+  }
+  const offset = cursor?.o ?? 0;
+  const page = rows.slice(offset, offset + count);
+  const end = offset + page.length;
+  const more = end < rows.length;
+  return {
+    snapshot_id: catalog.snapshot_id, as_of: catalog.as_of, latest_daily: catalog.latest_daily ?? null,
+    latest_week: catalog.latest_week ?? null, source_commit: catalog.source_commit,
+    total: rows.length, duplicates_removed: matched.length - rows.length, returned: page.length, offset,
+    has_more: more, next_cursor: more ? encodeCursor({ s: catalog.snapshot_id, f: fingerprint, o: end }) : null,
+    rows: page,
+  };
+}
+
 async function callTool(name, args, env) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new HttpError(400, "도구 입력을 확인하세요.");
   if (name === "market_data_status") {
@@ -314,18 +425,7 @@ async function callTool(name, args, env) {
     return status;
   }
   if (name === "search_market_assets") {
-    const query = queryText(args.query);
-    const market = queryText(args.market);
-    const stage = queryText(args.stage);
-    const count = limit(args.limit, 25, 100);
-    if (args.scope && !scopes.includes(args.scope)) throw new HttpError(400, "분석 범위를 확인하세요.");
-    const catalog = await data(env);
-    const rows = catalog.rows.filter(row => (!args.scope || row.scope === args.scope)
-      && (!market || row.market?.toLowerCase() === market)
-      && (!stage || row.stage_label?.toLowerCase() === stage)
-      && (!query || [row.symbol, row.name, row.display_name, row.sector, row.sub_industry, row.native_industry]
-        .some(value => typeof value === "string" && value.toLowerCase().includes(query))));
-    return { as_of: catalog.as_of, source_commit: catalog.source_commit, total: rows.length, rows: rows.slice(0, count) };
+    return searchAssets(args, env);
   }
   if (name === "market_price_history") {
     const n = limit(args.limit, 40, 250);
