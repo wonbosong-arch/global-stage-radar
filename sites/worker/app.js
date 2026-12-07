@@ -631,8 +631,8 @@ function globalSectorCard(data) {
   const period = dashboardState.period;
   const card = dashCard("글로벌 업종 강도", "", dashPeriodControl());
   card.querySelector(".dash-card-head").append(dashInfo("국가별 대표 ETF의 " + period + "주 수익률(현지 통화 기준, 미국만 USD). "
-    + "서로 다른 통화의 수익률은 비교·순위화하지 않습니다. Stage 2는 해당 업종의 Stage 2 시장 수 / 분석 가능한 시장 수, 전주 대비는 두 주 모두 "
-    + "분석된 같은 시장의 Stage 2 시장 수 증감입니다. 주도 시장은 같은 통화로 비교 가능한 시장 중 26주 수익률 1위이며 * 는 일부 시장만 비교했다는 뜻입니다. "
+    + "환율 조정 없이 현지 통화 기준 절대수익률을 그대로 비교합니다. Stage 2는 해당 업종의 Stage 2 시장 수 / 분석 가능한 시장 수, 전주 대비는 두 주 모두 "
+    + "분석된 같은 시장의 Stage 2 시장 수 증감입니다. 주도 시장은 선택한 기간의 수익률이 가장 높은 시장이며 * 는 일부 시장만 비교했다는 뜻입니다. "
     + "업종 이름을 누르면 시장별 ETF를 볼 수 있습니다."));
   if (!data.rows.length) {
     card.append(el("p", "두 시장 이상에서 비교 가능한 공통 업종이 없습니다.", { class: "muted" }));
@@ -641,7 +641,7 @@ function globalSectorCard(data) {
   const state = dashboardState.sectorSort;
   const retOf = (item, country) => item.entries.find(entry => entry.country === country)?.ret[period];
   const sortValue = (item, key) => key === "name" ? item.name : key === "stage2" ? item.ratio
-    : key === "delta" ? item.delta : key === "leader" ? item.strongest?.ret26 : retOf(item, key.slice(2));
+    : key === "delta" ? item.delta : key === "leader" ? item.strongest?.[period]?.ret : retOf(item, key.slice(2));
   let rows = [...data.rows];
   if (state.key !== "default") {
     rows.sort((a, b) => {
@@ -678,19 +678,19 @@ function globalSectorCard(data) {
     const stage = el("td", item.stage2_markets + " / " + item.markets, { class: "dash-num" });
     const change = el("td");
     if (numeric(item.delta)) {
-      const move = el("span", item.delta === 0 ? "–" : (item.delta > 0 ? "▲ " : "▼ ") + Math.abs(item.delta),
+      const move = el("span", item.delta === 0 ? "0" : (item.delta > 0 ? "▲ " : "▼ ") + Math.abs(item.delta),
         { class: "dash-move " + (item.delta > 0 ? "positive" : item.delta < 0 ? "negative" : "") });
       change.append(move);
     } else change.append(el("span", "비교 불가", { class: "muted" }));
     const leaderCell = el("td");
-    const leader = item.strongest && dashRow(item.strongest.id);
+    const best = item.strongest?.[period];
+    const leader = best && dashRow(best.id);
     if (leader) {
-      const text = item.strongest.country + (item.strongest.basis < item.strongest.total ? "*" : "");
-      leaderCell.append(dashLink(leader, text));
-      leaderCell.lastChild.title = item.strongest.currency + " 기준 " + item.strongest.basis + "/" + item.strongest.total
-        + "개 시장 비교 · 26주 " + pct(item.strongest.ret26);
+      const text = best.country + (best.basis < best.total ? "*" : "");
+      leaderCell.append(dashLink(leader, text), " ", dashPct(best.ret));
+      leaderCell.firstChild.title = best.currency + " 기준 " + best.basis + "/" + best.total + "개 시장 비교 · " + period + "주 " + pct(best.ret);
     } else {
-      leaderCell.append(el("span", "비교 불가", { class: "muted", title: "시장 간 수익률 통화가 달라 순위를 매기지 않습니다." }));
+      leaderCell.append(el("span", "비교 불가", { class: "muted", title: "수익률이 있는 시장이 2곳 미만입니다." }));
     }
     tr.append(stage, change, leaderCell);
     body.append(tr);
@@ -703,7 +703,7 @@ function globalSectorCard(data) {
         const line = div("dash-detail-line");
         line.append(dashLink(row, entry.country + " · " + (row.display_name || row.name)),
           el("span", entry.stage2 === null ? "판정 불가" : entry.stage2 ? "Stage 2" : "Stage 2 아님"),
-          el("span", pct(entry.ret[period]) + " " + entry.currency, { class: "dash-num" }));
+          el("span", pct(entry.ret[period]) + " " + entry.currency, { class: "dash-num " + (tone(entry.ret[period]) || "neutral") }));
         cell.append(line);
       }
       detail.append(cell);

@@ -268,19 +268,14 @@ def leadership(observations):
     }
 
 
-def strongest(entries):
-    """Pick the leader inside the largest group sharing one currency, or report no basis."""
-    groups = defaultdict(list)
-    for entry in entries:
-        if entry["ret26"] is not None:
-            groups[entry["currency"]].append(entry)
-    usable = [group for group in groups.values() if len(group) >= 2]
-    if not usable:
+def strongest(entries, period="26"):
+    """Country with the highest local-currency absolute return in the period; no FX adjustment."""
+    usable = [entry for entry in entries if entry["ret"].get(period) is not None]
+    if len(usable) < 2:
         return None
-    group = max(usable, key=lambda members: (len(members), members[0]["currency"] == "USD"))
-    leader = max(group, key=lambda entry: (entry["ret26"], entry["id"]))
-    return {"id": leader["id"], "country": leader["country"], "ret26": leader["ret26"],
-            "currency": leader["currency"], "basis": len(group), "total": len(entries)}
+    leader = max(usable, key=lambda entry: (entry["ret"][period], entry["id"]))
+    return {"id": leader["id"], "country": leader["country"], "ret": leader["ret"][period],
+            "currency": leader["currency"], "basis": len(usable), "total": len(entries)}
 
 
 def global_sectors(rows, panel, weeks):
@@ -314,7 +309,8 @@ def global_sectors(rows, panel, weeks):
             "delta": sum(entry["stage2"] for entry in both) - sum(entry["previous_stage2"] for entry in both)
             if both else None,
             "delta_basis": len(both),
-            "strongest": strongest(entries), "entries": sorted(entries, key=lambda entry: entry["country"]),
+            "strongest": {period: strongest(entries, period) for period in ("1", "4", "26")},
+            "entries": sorted(entries, key=lambda entry: entry["country"]),
         })
     eligible = [item for item in result if item["markets"] >= 2]
     eligible.sort(key=lambda item: (-item["stage2_markets"], -item["ratio"],
