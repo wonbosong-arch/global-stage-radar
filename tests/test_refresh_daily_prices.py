@@ -25,6 +25,33 @@ from market_data import completed_bar_cutoff_date, filter_incomplete_asian_daily
 
 
 class DailyPriceRefreshTests(unittest.TestCase):
+    def test_merge_restates_history_saved_before_a_forward_split(self):
+        rows = [("2026-06-12", 595.0, 10.0), ("2026-06-15", 628.0, 8.0),
+                ("2026-06-16", 197.0, 11.0), ("2026-06-17", 200.0, 9.0)]
+        existing = pd.DataFrame([
+            {"date": d, "symbol": "SOXX", "open": c, "high": c, "low": c, "close": c, "volume": v}
+            for d, c, v in rows[:2]
+        ])
+        fresh = pd.DataFrame([
+            {"date": d, "symbol": "SOXX", "open": c, "high": c, "low": c, "close": c, "volume": v}
+            for d, c, v in rows[2:]
+        ])
+        merged = merge_daily_snapshots(existing, fresh, as_of_date="2026-06-30")
+        closes = merged["close"].round(2).tolist()
+        self.assertAlmostEqual(closes[1], 628.0 / 3, places=2)
+        self.assertEqual(closes[2:], [197.0, 200.0])
+        self.assertEqual(merged["volume"].tolist()[:2], [30.0, 24.0])
+        again = merge_daily_snapshots(merged, pd.DataFrame(), as_of_date="2026-06-30")
+        self.assertEqual(again["close"].round(2).tolist(), closes)
+
+    def test_merge_keeps_ordinary_large_moves(self):
+        df = pd.DataFrame([
+            {"date": "2026-06-15", "symbol": "XYZ", "open": 100, "high": 100, "low": 100, "close": 100, "volume": 1},
+            {"date": "2026-06-16", "symbol": "XYZ", "open": 80, "high": 80, "low": 80, "close": 80, "volume": 1},
+        ])
+        merged = merge_daily_snapshots(df, pd.DataFrame(), as_of_date="2026-06-30")
+        self.assertEqual(merged["close"].tolist(), [100, 80])
+
     def test_scheduled_japan_close_retries_missing_etf_only_in_operating_snapshot(self):
         universe = pd.DataFrame([
             {"symbol": "1306", "exchange": "TSE", "market": "Japan", "asset_type": "market_etf"},

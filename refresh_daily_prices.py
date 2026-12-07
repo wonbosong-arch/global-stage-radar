@@ -45,9 +45,46 @@ def merge_daily_snapshots(
     combined = combined[combined["symbol"].ne("")]
     cutoff = as_of_date or datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
     combined = combined[combined["date"] <= cutoff]
-    return combined.drop_duplicates(["date", "symbol"], keep="last").sort_values(
+    combined = combined.drop_duplicates(["date", "symbol"], keep="last").sort_values(
         ["symbol", "date"]
     ).reset_index(drop=True)
+    return adjust_unadjusted_splits(combined)
+
+
+SPLIT_FACTORS = (2, 3, 4, 5, 6, 8, 10, 15, 20)
+SPLIT_TOLERANCE = 0.12  # one-day price ratio may differ this much from 1/n (real move on split day)
+
+
+def adjust_unadjusted_splits(prices: pd.DataFrame) -> pd.DataFrame:
+    """Restate pre-split history of ETFs whose older rows were saved before a forward split.
+
+    Incremental refreshes fetch only recent bars, so rows saved before a split keep
+    their old (unadjusted) prices while new rows are split-adjusted, leaving a single
+    huge one-day drop. A one-day close ratio near 1/n (n = 2,3,4,...) is treated as an
+    n-for-1 split: earlier prices are divided by n and earlier volume multiplied by n.
+    This daily_prices.csv holds ETFs only, where a >=50% one-day price drop is not real.
+    """
+    if prices.empty or not {"symbol", "date", "close"}.issubset(prices.columns):
+        return prices
+    out = prices.copy()
+    price_cols = [c for c in ("open", "high", "low", "close") if c in out.columns]
+    for col in price_cols + (["volume"] if "volume" in out.columns else []):
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+    for symbol, idx in out.groupby("symbol").groups.items():
+        rows = out.loc[idx].sort_values("date")
+        close = rows["close"]
+        ratio = close / close.shift(1)
+        for position in ratio.index[ratio.lt(0.55).fillna(False)]:
+            r = float(ratio.loc[position])
+            n = min(SPLIT_FACTORS, key=lambda f: abs(r * f - 1))
+            if abs(r * n - 1) > SPLIT_TOLERANCE:
+                continue
+            earlier = rows.index[rows["date"] < rows.loc[position, "date"]]
+            out.loc[earlier, price_cols] = out.loc[earlier, price_cols] / n
+            if "volume" in out.columns:
+                out.loc[earlier, "volume"] = (out.loc[earlier, "volume"] * n).round()
+            rows = out.loc[idx].sort_values("date")
+    return out
 
 
 def filter_active_universe(universe: pd.DataFrame) -> pd.DataFrame:
