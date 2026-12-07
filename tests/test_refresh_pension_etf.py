@@ -76,6 +76,7 @@ class PensionCollectionTests(unittest.TestCase):
         self.assertEqual(status["collected_this_run"], 3)
         self.assertEqual(status["failed"], {"000003": "unsupported_symbol"})
         self.assertEqual(status["priced"], 4)
+        self.assertEqual(status["failure_messages"], {"ValueError: unsupported route": 1})
         self.assertTrue(all(pages == 4 for _, pages in client.calls))
 
     def test_second_run_is_incremental_and_skips_current_symbols(self):

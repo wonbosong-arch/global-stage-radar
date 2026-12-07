@@ -145,6 +145,7 @@ def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_b
     new = [symbol for symbol in todo if symbol not in histories]
     start = time.monotonic()
     client, pages, failed, collected, changed = None, 0, {}, 0, False
+    messages = {}
     for symbol in [*stale, *new]:
         pages_needed = 1 if symbol in histories else 4
         if pages + pages_needed > page_budget or time.monotonic() - start > deadline_seconds:
@@ -159,6 +160,8 @@ def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_b
             if kind in {"authentication_failed"}:
                 raise
             failed[symbol] = kind
+            note = re.sub(r"\d{4,}", "#", type(error).__name__ + ": " + str(error))[:140]
+            messages[note] = messages.get(note, 0) + 1
             continue
         fresh = fresh[pd.to_datetime(fresh.date) <= target] if not fresh.empty else fresh
         if fresh.empty or not fresh.symbol.eq(symbol).all():
@@ -181,7 +184,8 @@ def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_b
         "generated_at": now.isoformat(), "session": str(target.date()), "list_error": list_error,
         **summarize(listing, priced), "reused_tracked": len(reused), "collected_this_run": collected,
         "pages_used": pages, "current_through_session": len(current), "failed": dict(sorted(failed.items())),
-        "failed_count": len(failed), "remaining": len([s for s in [*stale, *new] if s not in histories
+        "failed_count": len(failed),
+        "failure_messages": dict(sorted(messages.items(), key=lambda item: -item[1])[:6]), "remaining": len([s for s in [*stale, *new] if s not in histories
                                                        or pd.to_datetime(histories[s].date).max() < target]),
     }
     body = json.dumps(status, ensure_ascii=False).encode()
