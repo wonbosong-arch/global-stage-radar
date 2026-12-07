@@ -134,10 +134,20 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 .stage2-workspace .split-breakout-watch {
   --list-width: clamp(400px,37vw,490px);
 }
-.split-breakout-watch .candidate-list-panel th.col-name { width: calc(100cqw - 298px); }
-.split-breakout-watch th.col-breakout_gap_pct { width: 86px; }
-.split-breakout-watch .candidate-list-panel th.col-ret26_pct { width: 92px; }
-.split-breakout-watch .candidate-list-panel :is(th,td).col-ret26_pct { padding-inline-end: 8px; }
+.split-breakout-watch .candidate-list-panel table {
+  width: calc(100% + 96px * var(--extra-columns));
+}
+.split-breakout-watch .candidate-list-panel th.col-name { width: auto; }
+.split-breakout-watch th.col-breakout_gap_pct { width: 72px; }
+.split-breakout-watch .candidate-list-panel :is(th,td).col-breakout_gap_pct { padding-inline: 4px; }
+.split-breakout-watch .candidate-list-panel th.col-ret26_pct { width: 104px; }
+.split-breakout-watch .candidate-list-panel :is(th,td).col-ret26_pct { padding-inline-end: 10px; }
+@container (max-width: 360px) {
+  .split-breakout-watch .candidate-list-panel table { --favorite-width: 28px; }
+  .split-breakout-watch .candidate-list-panel th.col-stage_label { width: 66px; }
+  .split-breakout-watch .candidate-list-panel :is(th,td).col-stage_label { padding-inline: 6px; }
+  .split-breakout-watch .candidate-list-panel th.col-ret26_pct { width: 94px; }
+}
 .markets-workspace .global-markets {
   grid-template-columns: repeat(3,minmax(0,1fr));
   padding: 5px 9px;
@@ -366,3 +376,7 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 /* Pension ETF chart titles keep country, sector and limit visible on narrow screens. */
 .pension-workspace .asset-heading { flex-wrap: wrap; row-gap: 2px; }
 .pension-workspace .asset-heading span:nth-of-type(n+2) { display: inline; }
+@media (width < 360px) {
+  body:has(.split-breakout-watch) main { padding-inline: 8px; }
+}
+

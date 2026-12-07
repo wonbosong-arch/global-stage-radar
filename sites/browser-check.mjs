@@ -242,6 +242,27 @@ async function assertCompactTable(pane, firstExtraColumn = "ret1y_pct") {
   await pane.evaluate(element => { element.scrollLeft = 0; });
 }
 
+async function assertBreakoutReturnsFit(pane) {
+  await pane.evaluate(wrap => { wrap.style.scrollbarGutter = "stable"; });
+  try {
+    const layout = await pane.evaluate(wrap => {
+      const right = wrap.getBoundingClientRect().left + wrap.clientWidth;
+      const cells = [...wrap.querySelectorAll("th.col-ret26_pct, td.col-ret26_pct")];
+      return {
+        gutter: wrap.offsetWidth - wrap.clientWidth,
+        cells: cells.length,
+        columnsFit: cells.every(cell => cell.getBoundingClientRect().right <= right + 1),
+        textFits: cells.every(cell => cell.scrollWidth <= cell.clientWidth),
+      };
+    });
+    assert(layout.gutter >= 15, "The test reserves space for a classic vertical scrollbar");
+    assert(layout.cells > 1 && layout.columnsFit && layout.textFits,
+      "26-week return cells and their text fit before the scrollbar");
+  } finally {
+    await pane.evaluate(wrap => { wrap.style.removeProperty("scrollbar-gutter"); });
+  }
+}
+
 async function captureChart(canvas) {
   return canvas.evaluate(element => element.chartTrace);
 }
@@ -599,8 +620,12 @@ try {
     assert.equal(await breakoutModes.inputValue(), "study", "Stage 2 opens on study candidates");
     assert.equal(await filters.getByRole("checkbox", { name: "신규 진입만" }).isChecked(), true,
       "Stage 2 opens with new entries only");
-    assert(await candidateTable.evaluate(wrap => [...wrap.querySelectorAll("th.col-ret26_pct, td.col-ret26_pct")]
-      .every(cell => cell.scrollWidth <= cell.clientWidth)), "26-week return column is not clipped in study mode");
+    await assertBreakoutReturnsFit(candidateTable);
+    if (width === 390) {
+      await page.setViewportSize({ width: 320, height: 900 });
+      await assertBreakoutReturnsFit(candidateTable);
+      await page.setViewportSize({ width, height: 900 });
+    }
     // The remaining checks start from the confirmed list, so change the defaults the way a user can.
     await breakoutModes.selectOption("confirmed");
     await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
