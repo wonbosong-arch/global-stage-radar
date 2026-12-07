@@ -197,7 +197,11 @@ def main():
         store = SiteInputStore(os.environ, "pension")
         status = collect(store, now, client_factory=lambda: KISDomesticPrices(paper=False),
                          tracked=tracked_symbols())
-        print(json.dumps({k: v for k, v in status.items() if k != "failed"}, ensure_ascii=False))
+        causes = {}
+        for cause in status["failed"].values():
+            causes[cause] = causes.get(cause, 0) + 1
+        print(json.dumps({**{k: v for k, v in status.items() if k != "failed"}, "failure_causes": causes},
+                         ensure_ascii=False))
         return 0
     except Exception as error:
         print(json.dumps({"pension_collection": "failed", "error_type": type(error).__name__}))
