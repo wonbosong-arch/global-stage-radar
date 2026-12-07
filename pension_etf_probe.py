@@ -2,10 +2,21 @@
 import io, re, sys
 import requests
 
-PAGE = "https://eng.truefriend.com/pension/nwEtcinfo/Notice.jsp?cmd=A_NW_33030View&num=47729&subFlag=1"
+PATH = "/pension/nwEtcinfo/Notice.jsp?cmd=A_NW_33030View&num=47729&subFlag=1"
+HOSTS = ["eng.truefriend.com", "www.truefriend.com", "truefriend.com", "securities.koreainvestment.com", "eng.koreainvestment.com"]
 H = {"User-Agent": "Mozilla/5.0"}
 s = requests.Session()
-r = s.get(PAGE, headers=H, timeout=30)
+r = None
+for host in HOSTS:
+    try:
+        r = s.get("https://" + host + PATH, headers=H, timeout=30)
+        print("HOST_OK", host, r.status_code, len(r.content))
+        if r.ok and len(r.content) > 2000:
+            break
+    except Exception as exc:
+        print("HOST_FAIL", host, type(exc).__name__, str(exc)[:120])
+if r is None:
+    sys.exit(1)
 print("PAGE", r.status_code, len(r.content), r.encoding)
 html = r.content.decode(r.apparent_encoding or "utf-8", errors="replace")
 for m in re.finditer(r'(?i)(href|onclick|src)="([^"]*(?:download|xlsx|attach|file)[^"]*)"', html):
