@@ -3,6 +3,7 @@ pandas
 numpy
 plotly==7.1.0
 requests
+openpyxl>=3.1,<4
 exchange-calendars
 yfinance
 cryptography==50.0.2
