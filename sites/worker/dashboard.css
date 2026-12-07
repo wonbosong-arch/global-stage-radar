@@ -6,22 +6,38 @@
 .dash-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 2px 2px 0; font-size: 12px; color: var(--secondary); }
 .dash-bar strong { color: var(--ink); font-size: 13px; }
 .dash-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
-.dash-kpi { display: grid; gap: 3px; align-content: start; }
-.dash-kpi-value { display: flex; align-items: baseline; gap: 8px; }
-.dash-kpi-value strong { font-size: 26px; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.dash-kpi { display: grid; gap: 2px; align-content: start; padding: 7px 11px 6px !important; }
+.dash-kpi-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.dash-kpi-head strong { font-size: 22px; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.dash-kpi-head .dash-info { margin-left: auto; }
 .dash-count { font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .dash-delta { font-size: 12px; font-weight: 600; }
-.dash-spark { width: 100%; height: 36px; margin-top: 2px; overflow: visible; }
+.dash-spark-box { position: relative; }
+.dash-spark { display: block; width: 100%; height: 44px; overflow: visible; touch-action: pan-y; }
 .dash-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.dash-spark circle { fill: var(--accent); }
-.dash-spark text { fill: var(--secondary); font-size: 11px; }
-.dash-note { display: block; margin-top: 4px; color: var(--secondary); line-height: 1.4; }
-.dash-core { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 9px; align-items: start; }
+.dash-spark-cursor { stroke: var(--secondary); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 2 2; }
+.dash-tip { position: absolute; top: -4px; transform: translate(-50%, -100%); padding: 2px 6px; background: #172638; color: #fff; font-size: 11px; border-radius: 3px; white-space: nowrap; pointer-events: none; z-index: 3; font-variant-numeric: tabular-nums; }
+.dash-note { display: block; color: var(--secondary); line-height: 1.35; }
+.dash-info { position: relative; display: inline-block; }
+.dash-info-button { padding: 0 4px; background: transparent; border: 0; color: var(--secondary); font-size: 13px; line-height: 1.2; }
+.dash-info-text { position: absolute; z-index: 4; top: 100%; right: 0; width: min(340px, 78vw); padding: 7px 9px; background: #fff; border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: 0 5px 14px #17243524; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--ink); white-space: normal; }
+.dash-bar .dash-info-text { left: 0; right: auto; }
+.dash-table-wrap { overflow: visible; }
+.dash-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: -3px; }
+.dash-toolbar label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary); }
+.dash-toolbar select { height: 31px; font-size: 12px; border-color: #d3dce6; }
+.dash-sort { background: transparent; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.dash-sort:hover { background: transparent; color: var(--accent); }
+.dash-table th[aria-sort=ascending] .dash-sort::after { content: " ↑"; }
+.dash-table th[aria-sort=descending] .dash-sort::after { content: " ↓"; }
+.dash-card-head h2 { order: 0; }
+.dash-card-head .dash-info { order: 1; }
+.dash-card-head > :is(.dash-period, .dash-more) { order: 2; margin-left: auto; }
+.dash-period button { padding: 3px 9px; font-size: 12px; }
 .dash-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-items: start; }
 .dash-card { display: block; }
 .dash-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 4px; }
 .dash-card-head small { color: var(--secondary); }
-.dash-card-head .dash-more { margin-left: auto; }
 .dash-more, .dash-link { background: transparent; border: 0; padding: 0; color: var(--accent); font-size: 12px; text-align: left; }
 .dash-more { padding: 3px 7px; color: #174981; background: #e6effa; border: 1px solid #d3dce6; border-radius: var(--control-radius); }
 .dash-more:hover { background: #dbe8f8; }
@@ -41,8 +57,6 @@
 .dash-move { font-weight: 700; font-variant-numeric: tabular-nums; }
 .dash-rank { display: flex; justify-content: flex-end; align-items: baseline; gap: 6px; }
 .dash-rank small { color: var(--secondary); }
-.dash-sectors td:nth-child(4) { text-align: left; }
-.dash-sectors th:nth-child(4) { text-align: left; }
 .dash-detail td { height: auto; padding: 5px 6px 7px; background: #f7f9fc; white-space: normal; text-align: left !important; }
 .dash-detail:hover td { background: #f7f9fc !important; }
 .dash-detail-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; padding: 2px 0; }
@@ -50,18 +64,28 @@
 .dash-flow td { height: 30px; }
 .dash-flow td:nth-child(2) { width: 52px; font-size: 14px; }
 .dash-flow td:nth-child(3) { text-align: left; }
-@media (max-width: 1199px) {
-  .dash-core { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 900px) {
   .dash-kpis, .dash-pair { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .dash-kpi-value strong { font-size: 24px; }
   .dash-table th, .dash-table td { padding: 0 4px; }
   .dash-table { font-size: 12px; }
-  .dash-sectors :is(th, td):nth-child(2) { width: 46px; }
-  .dash-sectors :is(th, td):nth-child(3) { width: 40px; }
+  .dash-table :is(th, td):not(:first-child) { padding: 0 3px; }
+  .dash-table { font-size: 11.5px; }
   .dash-detail-line { grid-template-columns: minmax(0, 1fr) auto; }
   .dash-detail-line span:nth-child(2) { display: none; }
+}
+/* Numeric cells keep links right-aligned with their headers. */
+.dash-table td:not(:first-child) .dash-link { display: inline; text-align: right; }
+.dash-sectors { table-layout: fixed; }
+.dash-sectors th:first-child { width: 118px; }
+
+.dash-toolbar { margin: 2px 0 -2px; }
+@media (max-width: 640px) {
+  /* Wide comparison tables scroll sideways like the other list menus; the sector name stays fixed. */
+  .dash-table-wrap { overflow-x: auto; margin-inline: -11px; padding-inline: 11px; }
+  .dash-sectors { table-layout: auto; min-width: 560px; }
+  .dash-sectors :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #fff; }
+  .dash-sectors th:first-child { background: #f0f4f8; width: auto; }
+  .dash-markets th { white-space: normal; line-height: 1.15; }
 }

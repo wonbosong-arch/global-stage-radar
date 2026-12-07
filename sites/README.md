@@ -52,17 +52,24 @@ current partial week is excluded, so a mid-week republication changes nothing.
 
 - Stage 2 ratio (markets, sectors, stocks) counts every Stage 2 subclass. The change
   compares the same listings observed in both weeks. The 12-week trend uses one fixed
-  set observed in all 12 weeks. A missing history is shown as unavailable, never as 0.
+  set observed in all 12 weeks, so its last value can differ slightly from the current
+  ratio (listings newer than 12 weeks are only in the current set). A missing history is
+  shown as unavailable, never as 0. A listing counts when it has the completed weekly
+  bar; a daily close not yet collected for a market's newest session does not remove it.
 - Markets are the country representative ETFs listed in the US (USD; QQQ and global
   ETFs excluded). Sectors are one representative ETF per country and sector, chosen
   by the fixed priority in `COMMON_SECTORS`, never by return. Stocks follow the
   operating or Stage-comparable research rule and are deduplicated by listing.
-- Global co-strength uses `COMMON_SECTORS`, the reusable common-sector mapping. A
-  sector needs two comparable markets and two Stage 2 markets. The strongest market
-  ranks 26-week returns only inside a group sharing one currency; otherwise it is
-  shown as not comparable. No exchange rates are added.
-- Leadership change ranks sector ETFs inside one country and currency (at least three
-  sectors) and reports the rank change from the prior completed week.
+- Global sector strength lists every `COMMON_SECTORS` sector with at least two comparable
+  markets, including those with no Stage 2 market. Country cells show the 1, 4 or 26-week
+  return of the representative ETF in its own currency. The leading market takes the
+  highest 26-week return only inside the largest group sharing one currency, and is shown
+  as not comparable otherwise. No exchange rates are stored, so USD conversion for Korea,
+  Japan and China remains a separate task.
+- Leadership change ranks sector ETFs by 26-week return percentile inside one country and
+  currency (at least five sectors, so pool size cannot bias the ranking). Strengthening
+  needs Stage 2 now and a higher percentile; weakening needs Stage 2 in the prior week and
+  a lower percentile. The page offers a shared country filter.
 - Entries and exits count Stage 2 vs not Stage 2 between two observed weeks only.
 
 ## Pension ETF menu
