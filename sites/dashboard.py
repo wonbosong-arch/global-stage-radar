@@ -15,8 +15,9 @@ from stage_engine import ADVANCING_STAGES, STAGE_ORDER, classify_stage_history
 
 TREND_WEEKS = 12
 KEPT_WEEKS = TREND_WEEKS + 1
-MIN_POOL = 3  # Sectors needed in one country and currency before ranks mean anything.
+MIN_POOL = 5  # Sectors needed in one country and currency before percentile ranks mean anything.
 LIST_LIMIT = 60
+MOVER_LIMIT = 40
 
 # Reusable common-sector mapping. Each country lists its representative ETF in a fixed
 # priority order, so the representative never depends on returns. A country with no
@@ -46,6 +47,7 @@ EXCLUDED_SECTORS = {
     "금융(종합)": "미국 XLF뿐. 일본 금융(은행 제외)은 구성이 다름",
     "보험·배터리·인터넷": "한국 또는 중국 단독",
 }
+COUNTRY_ORDER = {"미국": 0, "한국": 1, "일본": 2, "중국": 3}
 MARKET_EXCLUDED = {"QQQ"}  # Nasdaq-100 repeats the US market.
 
 
@@ -92,7 +94,9 @@ class Observation:
     def __init__(self, row, series, weeks):
         self.row, self.series = row, series
         current = series.get(weeks[0])
-        self.fresh = bool(row["price_available"]) and not row.get("data_stale") and current is not None
+        # The completed weekly bar decides. A daily close still missing for a market whose
+        # newest session has not been collected yet must not drop its finished week.
+        self.fresh = bool(row["price_available"]) and current is not None
         self.weeks = weeks
 
     def at(self, index):
@@ -109,11 +113,17 @@ class Observation:
         entry = self.at(index)
         return None if entry is None else entry[1]
 
-    def ret1w(self):
-        now, before = self.at(0), self.at(1)
+    def ret(self, weeks):
+        """Completed-week return over `weeks`; the 26-week value is the engine's own figure."""
+        if weeks == 26:
+            return self.ret26(0)
+        now, before = self.at(0), self.at(weeks)
         if now is None or before is None or not now[2] or not before[2] or before[2] <= 0:
             return None
         return (now[2] / before[2] - 1) * 100
+
+    def returns(self):
+        return {str(weeks): self.ret(weeks) for weeks in (1, 4, 26)}
 
 
 def pick_listings(rows, panel, weeks, qualifies):
@@ -183,7 +193,7 @@ def market_table(observations):
     for item in usable:
         key = item.row["id"]
         rows.append({
-            "id": key, "ret1w": item.ret1w(), "ret26": item.ret26(0), "stage": item.at(0)[0],
+            "id": key, "ret1w": item.ret(1), "ret4w": item.ret(4), "ret26": item.ret26(0), "stage": item.at(0)[0],
             "rank": now.get(key), "previous_rank": before.get(key),
             "change": before[key] - now[key] if key in now else None,
         })
@@ -222,13 +232,19 @@ def sector_universe(rows, panel, weeks):
     return [item for _, item in best.values()]
 
 
+def percentile(rank, size):
+    """Position inside a country pool: 100 is the strongest sector, 0 the weakest."""
+    return (size - rank) / (size - 1) * 100
+
+
 def leadership(observations):
+    """Rank change as a percentile inside one country and currency, so pool size cannot bias it."""
     pools = defaultdict(list)
     for item in observations:
         if item.ret26(0) is not None and item.ret26(1) is not None and item.row["currency"]:
             pools[(sector_country(item.row), item.row["currency"])].append(item)
     moves = []
-    for pool in pools.values():
+    for (country, _), pool in pools.items():
         if len(pool) < MIN_POOL:
             continue
         now = rank_of({item.row["id"]: item.ret26(0) for item in pool})
@@ -236,14 +252,20 @@ def leadership(observations):
         for item in pool:
             key = item.row["id"]
             moves.append({
-                "id": key, "ret1w": item.ret1w(), "ret26": item.ret26(0), "rank": now[key],
-                "previous_rank": before[key], "change": before[key] - now[key], "pool": len(pool),
+                "id": key, "country": country, "ret1w": item.ret(1), "ret26": item.ret26(0),
+                "stage": item.at(0)[0], "stage2": item.stage2(0), "previous_stage2": item.stage2(1),
+                "percentile": percentile(now[key], len(pool)),
+                "change": percentile(now[key], len(pool)) - percentile(before[key], len(pool)),
+                "rank": now[key], "previous_rank": before[key], "pool": len(pool),
             })
-    stronger = sorted((entry for entry in moves if entry["change"] > 0),
-                      key=lambda entry: (-entry["change"], entry["rank"], entry["id"]))
-    weaker = sorted((entry for entry in moves if entry["change"] < 0),
-                    key=lambda entry: (entry["change"], -entry["rank"], entry["id"]))
-    return {"strengthening": stronger[:5], "weakening": weaker[:5], "compared": len(moves)}
+    stronger = sorted((entry for entry in moves if entry["stage2"] and entry["change"] > 0),
+                      key=lambda entry: (-entry["change"], entry["id"]))
+    weaker = sorted((entry for entry in moves if entry["previous_stage2"] and entry["change"] < 0),
+                    key=lambda entry: (entry["change"], entry["id"]))
+    return {
+        "strengthening": stronger[:MOVER_LIMIT], "weakening": weaker[:MOVER_LIMIT], "compared": len(moves),
+        "countries": sorted({entry["country"] for entry in moves}), "min_pool": MIN_POOL,
+    }
 
 
 def strongest(entries):
@@ -282,6 +304,7 @@ def global_sectors(rows, panel, weeks):
             entries.append({
                 "id": item.row["id"], "country": country, "currency": item.row["currency"],
                 "stage2": item.stage2(0), "previous_stage2": item.stage2(1), "ret26": item.ret26(0),
+                "ret": item.returns(),
             })
         both = [entry for entry in entries if entry["previous_stage2"] is not None]
         count = sum(entry["stage2"] for entry in entries)
@@ -293,13 +316,14 @@ def global_sectors(rows, panel, weeks):
             "delta_basis": len(both),
             "strongest": strongest(entries), "entries": sorted(entries, key=lambda entry: entry["country"]),
         })
-    eligible = [item for item in result if item["markets"] >= 2 and item["stage2_markets"] >= 2]
+    eligible = [item for item in result if item["markets"] >= 2]
     eligible.sort(key=lambda item: (-item["stage2_markets"], -item["ratio"],
                                     -(item["delta"] if item["delta"] is not None else -99), item["name"]))
     return {
-        "rows": eligible[:10], "eligible": len(eligible),
-        "comparable": [item["name"] for item in result if item["markets"] >= 2],
-        "countries": sorted({entry["country"] for item in result if item["markets"] >= 2 for entry in item["entries"]}),
+        "rows": eligible, "eligible": len(eligible),
+        "comparable": [item["name"] for item in eligible],
+        "countries": sorted({entry["country"] for item in eligible for entry in item["entries"]},
+                            key=lambda name: (name not in COUNTRY_ORDER, COUNTRY_ORDER.get(name, 0), name)),
         "excluded": EXCLUDED_SECTORS,
     }
 
@@ -321,6 +345,7 @@ def build_dashboard(rows, panel, reference):
         "week": date.fromisoformat(weeks[0]).isoformat(),
         "week_end": (date.fromisoformat(weeks[0]) + timedelta(days=4)).isoformat(),
         "weeks": list(reversed(weeks[:TREND_WEEKS])),
+        "week_ends": [(date.fromisoformat(week) + timedelta(days=4)).isoformat() for week in reversed(weeks[:TREND_WEEKS])],
         **summaries,
         "stock_markets": [[name, count] for name, count in stock_markets.most_common(6)],
         "market_table": market_table(markets),

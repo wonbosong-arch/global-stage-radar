@@ -65,16 +65,19 @@ class DashboardTests(unittest.TestCase):
         summary = D.summarize(D.pick_listings(rows, panel, WEEKS, lambda r: True))
         self.assertEqual((summary["entries"], summary["exits"]), (0, 1))
 
-    def test_stale_current_data_is_excluded_not_counted_as_exit(self):
-        stale = row("A", kind="stock", data_stale=True)
-        summary = D.summarize(D.pick_listings([stale], {stale["id"]: series(["Stage 1/3", "Stage 2"])}, WEEKS, lambda r: True))
-        self.assertEqual((summary["current"], summary["exits"]), (0, 0))
+    def test_missing_completed_week_is_excluded_but_pending_daily_close_is_not(self):
+        pending = row("A", kind="stock", data_stale=True)  # Newest daily close not collected yet.
+        old = row("B", kind="stock")
+        panel = {pending["id"]: series(["Stage 1/3", "Stage 2"]), old["id"]: {WEEKS[1]: ("Stage 2", 1.0, 5.0)}}
+        summary = D.summarize(D.pick_listings([pending, old], panel, WEEKS, lambda r: True))
+        self.assertEqual((summary["current"], summary["exits"]), (1, 1))  # Only A is observed; B is not an exit.
+        self.assertEqual(summary["candidates"], 2)
 
     def test_duplicate_listing_prefers_usable_series(self):
-        a = row("A", kind="stock", scope="operating", data_stale=True)
+        a = row("A", kind="stock", scope="operating")
         b = row("A", kind="stock", scope="china-research")
         b["id"] = "china-research/NYS:A"
-        panel = {a["id"]: series(["Stage 1/3"]), b["id"]: series(["Stage 2"])}
+        panel = {a["id"]: {WEEKS[1]: ("Stage 1/3", 1.0, 5.0)}, b["id"]: series(["Stage 2"])}
         picked = D.pick_listings([a, b], panel, WEEKS, lambda r: True)
         self.assertEqual([item.row["id"] for item in picked], [b["id"]])
 
@@ -113,7 +116,8 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(us_b["id"], [entry["id"] for entry in semiconductor["entries"]])
         self.assertIsNone(semiconductor["strongest"])  # USD, JPY and KRW are never mixed
         self.assertNotIn("미국 · IXN", str(result))
-        self.assertEqual(result["countries"], ["미국", "일본", "한국"])
+        self.assertEqual(result["countries"], ["미국", "한국", "일본"])
+        self.assertEqual(semiconductor["entries"][0]["ret"].keys(), {"1", "4", "26"})
 
     def test_strongest_market_compares_only_a_shared_currency(self):
         entries = [
@@ -125,26 +129,49 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual((leader["id"], leader["basis"], leader["total"]), ("b", 2, 3))
         self.assertIsNone(D.strongest(entries[1:]))
 
-    def test_only_one_stage2_market_is_not_a_global_theme(self):
+    def test_sector_without_stage2_markets_is_listed_but_single_market_is_not(self):
         us, jp = row("XLE", sector="Energy"), row("1618", market="Japan", currency="JPY", exchange="TSE", sector="Energy")
-        panel = {us["id"]: series(["Stage 2", "Stage 2"]), jp["id"]: series(["Stage 4", "Stage 4"])}
-        self.assertEqual(D.global_sectors([us, jp], panel, WEEKS)["rows"], [])
+        lone = row("XLU", sector="Utilities")
+        panel = {us["id"]: series(["Stage 4", "Stage 4"]), jp["id"]: series(["Stage 4", "Stage 4"]),
+                 lone["id"]: series(["Stage 2", "Stage 2"])}
+        rows = D.global_sectors([us, jp, lone], panel, WEEKS)["rows"]
+        self.assertEqual([(item["name"], item["stage2_markets"], item["markets"]) for item in rows], [("에너지", 0, 2)])
 
-    def test_leadership_ranks_inside_one_country_and_currency(self):
+    def test_leadership_uses_country_percentiles_and_stage_gates(self):
         rows, panel = [], {}
-        for index, (now, before) in enumerate([(10, 5), (8, 9), (1, 8), (-5, 7)]):
-            item = row(f"S{index}", sector=f"Sector{index}")
-            rows.append(item)
-            panel[item["id"]] = series(["Stage 1/3", "Stage 1/3"], [now, before])
-        for index in range(2):  # Two KRW sectors are too few to rank.
-            item = row(f"K{index}", market="South Korea", currency="KRW", exchange="KRX", sector=f"K{index}")
-            rows.append(item)
-            panel[item["id"]] = series(["Stage 1/3", "Stage 1/3"], [50 - index, 1])
+
+        def add(prefix, count, market="United States", currency="USD", exchange="NYS", shift=0):
+            for index in range(count):
+                item = row(f"{prefix}{index}", market=market, currency=currency, exchange=exchange, sector=f"{prefix}{index}")
+                rows.append(item)
+                # Sector 0 jumps from last to first; the rest keep their order.
+                now = [100 - index, 100 - index - 1][0] if index else 100 + shift
+                before = 100 - index if index else -100
+                stage_now = "Stage 2" if index in (0, 1) else "Stage 1/3"
+                stage_before = "Stage 2" if index in (3, 4) else "Stage 1/3"
+                panel[item["id"]] = series([stage_now, stage_before], [now, before])
+        add("S", 6)
+        add("BIG", 40, market="China", currency="CNY", exchange="SHS")
+        add("K", 4, market="South Korea", currency="KRW", exchange="KRX")  # Pool too small.
         result = D.leadership(D.sector_universe(rows, panel, WEEKS))
-        self.assertEqual(result["compared"], 4)
-        self.assertEqual(result["strengthening"][0]["id"], "operating/NYS:S0")
-        self.assertEqual(result["strengthening"][0]["change"], 3)
-        self.assertEqual(result["weakening"][0]["id"], "operating/NYS:S3")
+        self.assertEqual(result["countries"], ["미국", "중국"])
+        top = result["strengthening"][0]
+        self.assertTrue(top["stage2"] and top["change"] > 0)
+        self.assertEqual(top["percentile"], 100)
+        self.assertTrue(all(entry["stage2"] for entry in result["strengthening"]))
+        self.assertTrue(all(entry["previous_stage2"] and entry["change"] < 0 for entry in result["weakening"]))
+        # Percentiles make a 40-sector pool and a 6-sector pool comparable.
+        self.assertTrue(all(0 <= entry["percentile"] <= 100 for entry in result["strengthening"] + result["weakening"]))
+        self.assertNotIn("operating/KRX:K0", [entry["id"] for entry in result["strengthening"] + result["weakening"]])
+
+    def test_returns_for_other_periods_come_from_completed_closes(self):
+        item = row("A", kind="stock")
+        closes = [110, 108, 107, 106, 100] + [100] * 8
+        observation = D.Observation(item, {WEEKS[i]: ("Stage 1/3", 5.0, float(closes[i])) for i in range(13)}, WEEKS)
+        self.assertAlmostEqual(observation.ret(1), (110 / 108 - 1) * 100)
+        self.assertAlmostEqual(observation.ret(4), 10.0)
+        self.assertEqual(observation.ret(26), 5.0)
+        self.assertIsNone(D.Observation(item, {WEEKS[0]: ("Stage 1/3", None, 10.0)}, WEEKS).ret(4))
 
     def test_market_table_ranks_usd_proxies_and_ignores_duplicates(self):
         spy, qqq, kr = row("SPY", kind="market_etf"), row("QQQ", kind="market_etf"), row("069500", kind="market_etf", currency="KRW")
