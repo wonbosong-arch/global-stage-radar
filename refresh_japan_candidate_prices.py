@@ -54,6 +54,8 @@ CANDIDATES = {
 # strength can be computed without depending on the active daily snapshot file.
 BENCHMARKS = {"1306": "Japan TOPIX market benchmark"}
 HISTORY_PAGES = 3
+TOPIX_FIRST_PASS_SECONDS = 500
+TOPIX_RESUME_SECONDS = 350
 COLUMNS = ["date", "symbol", "open", "high", "low", "close", "volume"]
 
 
@@ -94,7 +96,7 @@ def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISO
 
 def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                            client_factory=KISOverseasPrices, master_loader=fetch_master_symbols,
-                           topix=False, legacy=None, deadline=None, admitted_only=False):
+                           topix=False, legacy=None, deadline=None, admitted_only=False, audit=None):
     key = TOPIX_PRICES if topix else JAPAN_STOCK_INPUT
     payload, previous = store.get(key, missing_ok=True)
     if topix:
@@ -146,8 +148,20 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         try:
             compared = old.merge(fresh.assign(date=pd.to_datetime(fresh.date).dt.strftime("%Y-%m-%d")),
                                  on="date", suffixes=("_saved", "_new"))
+            if topix and not old.empty and compared.empty:
+                results[symbol] = "retained_no_price_overlap"
+                continue
             if not compared.close_saved.eq(compared.close_new).all():
                 results[symbol] = "retained_adjustment_conflict"
+                if audit is not None:
+                    ratios = compared.close_new / compared.close_saved
+                    # An approximately constant ratio is a triage clue, not evidence of
+                    # a corporate action or permission to splice differently adjusted bars.
+                    pattern = "too_few_common_sessions"
+                    if len(ratios) >= 5 and ratios.min() > 0:
+                        pattern = ("stable_ratio_pattern" if ratios.max() / ratios.min() - 1 <= 0.002
+                                   else "varying_ratio_pattern")
+                    audit[pattern] += 1
                 continue
             combined = append_japan_prices(old, fresh, symbol, now.date(), target)
         except (ValueError, KeyError, AttributeError, TypeError):
@@ -171,6 +185,8 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         else:
             read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
         store.put(key, output, previous=previous)
+        if audit is not None:
+            audit["histories_written"] += len(updates)
     return results
 
 
@@ -255,17 +271,50 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         members = [row for row in members if row["symbol"] not in legacy_active]
     eligible = {row["symbol"] for row in members if row["kis_master"]}
     reused = eligible.intersection(legacy.symbol) if batch else set()
-    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused), topix=True,
-                                     legacy=legacy, master_loader=lambda: eligible, deadline=deadline,
-                                     admitted_only=not batch)
+    audit = Counter()
+    client = None
+
+    def get_client():
+        nonlocal client
+        if client is None:
+            client = KISOverseasPrices()
+        return client
+
+    options = dict(topix=True, legacy=legacy, master_loader=lambda: eligible,
+                   admitted_only=not batch, client_factory=get_client, audit=audit)
+    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused),
+                                     deadline=deadline, **options)
+    deferred = [symbol for symbol, status in outcome.items() if status == "time_budget_deferred"]
+    resumed = 0
+    if not batch and deferred and monotonic() < deadline + TOPIX_RESUME_SECONDS:
+        # The first invocation has already committed its safe progress. The second
+        # re-reads storage and attempts only the symbols untouched by the first.
+        resumed = len(deferred)
+        followup = refresh_private_stocks(store, now, cutoff, target, deferred,
+                                          deadline=deadline + TOPIX_RESUME_SECONDS, **options)
+        for symbol in deferred:
+            del outcome[symbol]
+        outcome.update(followup)
+    counts = Counter(outcome.values())
+    histories_written = audit.pop("histories_written", 0)
     print(json.dumps({
         "jpx_as_of": roster["as_of"], "session": target, "batch": batch,
         "selected": len(members), "master_unverified": len(members) - len(eligible),
-        "reused_legacy": len(reused),
-        "outcomes": Counter(outcome.values()),
+        "reused_legacy": len(reused), "continuation_selected": resumed,
+        "histories_written": histories_written, "outcomes": counts,
+        "adjustment_conflict_patterns": audit,
     }))
+    if not batch:
+        if histories_written:
+            write_step_outputs(changed="true")
+        if counts:
+            write_step_outputs(incomplete="true")
+            print(f"::warning::TOPIX 500 {target}: {sum(counts.values())} symbol(s) not fully updated; "
+                  "validated progress preserved.")
     if "authentication_failed" in outcome.values():
-        raise ValueError("KIS authentication failed during TOPIX collection")
+        if batch:
+            raise ValueError("KIS authentication failed during TOPIX collection")
+        print("::error::KIS authentication failed during TOPIX collection; no continuation attempted.")
 
 
 def main_topix():
@@ -289,7 +338,7 @@ def main_topix():
         if action and action not in {"1", "2", "3", "4", "5", "6", "7"}:
             raise ValueError("Invalid TOPIX action")
         batch = int(action or 0)
-        refresh_topix(store, now, cutoff, target, batch, started + (660 if batch else 500))
+        refresh_topix(store, now, cutoff, target, batch, started + (660 if batch else TOPIX_FIRST_PASS_SECONDS))
     except RosterError as error:
         print(f"::error::{error}")
         return 1

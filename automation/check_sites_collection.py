@@ -42,7 +42,15 @@ def only_incomplete_saved_closes(pages, run_attempt):
         outcomes = {step["name"]: step["conclusion"] for step in job["steps"]}
         if {step for step, outcome in outcomes.items() if outcome == "failure"} != {INCOMPLETE}:
             return False
-        if any(outcomes.get(step) != "success" for step in SAVED_COLLECTIONS[name]):
+        saved = all(outcomes.get(step) == "success" for step in SAVED_COLLECTIONS[name])
+        if name == "observe" and not saved:
+            # A same-slot Japan retry can skip the already saved ETF files.
+            saved = (
+                all(outcomes.get(step) == "skipped" for step in SAVED_COLLECTIONS[name])
+                and outcomes.get("Check whether the scheduled collection is already saved") == "success"
+                and outcomes.get("Update previously collected TOPIX 500 research histories") == "success"
+            )
+        if not saved:
             return False
         failed = True
     return failed
