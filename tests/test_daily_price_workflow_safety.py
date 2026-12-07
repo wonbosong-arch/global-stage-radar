@@ -26,13 +26,9 @@ class DailyPriceWorkflowSafetyTests(unittest.TestCase):
         self.assertRegex(workflow, r"(?m)^  workflow_dispatch:\s*$")
         self.assertNotRegex(workflow, r"(?m)^\s*schedule\s*:")
 
-    def test_daily_price_workflow_limits_push_to_universe_changes_and_keeps_shared_queue(self):
+    def test_daily_price_workflow_has_no_push_trigger_and_keeps_shared_queue(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        self.assertIn("  push:\n    branches:\n      - data-validation-mvp\n", workflow)
-        push = workflow.split("  workflow_dispatch:", 1)[0]
-        self.assertIn('      - "data/monitoring_universe.csv"\n', push)
-        self.assertNotIn(".py", push)
-        self.assertNotIn(".yml", push)
+        self.assertNotRegex(workflow, r"(?m)^  push:")
         self.assertIn("|| 'daily-closing-price-snapshot'", workflow)
         self.assertIn("queue: max", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
@@ -108,7 +104,8 @@ class DailyPriceWorkflowSafetyTests(unittest.TestCase):
     def test_cloudflare_dispatches_keep_collection_specific_slots(self):
         for timestamp, mode, hour, minute in (
             ("2026-11-25T22:00:05.000Z", "operating", 22, 0),
-            ("2026-11-25T07:30:45.000Z", "japan", 7, 30),
+            ("2026-11-25T07:30:45.000Z", "korea", 7, 30),
+            ("2026-11-25T08:30:45.000Z", "japan", 8, 30),
             ("2026-11-25T09:30:19.000Z", "china", 9, 30),
             ("2026-11-25T00:15:19.000Z", "crypto", 0, 15),
         ):
@@ -131,7 +128,10 @@ class DailyPriceWorkflowSafetyTests(unittest.TestCase):
             ("2026-11-21T22:00:00Z", "operating"),
             ("2026-11-27T22:00:00Z", "china"),
             ("2026-11-21T09:30:00Z", "china"),
-            ("2026-11-22T07:30:00Z", "japan"),
+            ("2026-11-22T07:30:00Z", "korea"),
+            ("2026-11-22T08:30:00Z", "japan"),
+            ("2026-11-25T07:30:00Z", "japan"),
+            ("2026-11-25T08:30:00Z", "korea"),
         ):
             with self.subTest(timestamp=timestamp), self.assertRaises(ValueError):
                 parse_scheduled_slot(timestamp, mode)

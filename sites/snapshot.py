@@ -256,7 +256,7 @@ def mark_stale_closes(rows, now):
 def read_status(data):
     names = (
         "daily_prices", "candidate_daily_prices", "crypto_daily_prices", "japan_candidate_prices",
-        "japan_operating_prices",
+        "japan_operating_prices", "korea_operating_prices",
         "china_candidate_prices", "sector_benchmark_candidate_prices", "candidate_collection",
         "yahoo_master_cap_batch", "large_cap_review_intake",
     )

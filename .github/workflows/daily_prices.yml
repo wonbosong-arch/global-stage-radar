@@ -1,11 +1,6 @@
 name: Daily closing-price snapshot
 
 on:
-  push:
-    branches:
-      - data-validation-mvp
-    paths:
-      - "data/monitoring_universe.csv"
   workflow_dispatch:
     inputs:
       scheduled_at:
@@ -19,16 +14,19 @@ on:
         required: true
         type: string
       japan_close:
-        required: true
         type: boolean
+        default: false
+      korea_close:
+        type: boolean
+        default: false
 
 permissions:
   actions: write
   contents: write
 
 concurrency:
-  # The Japan workflow holds the shared queue for both of its snapshots.
-  group: ${{ inputs.japan_close && format('japan-operating-{0}', github.run_id) || 'daily-closing-price-snapshot' }}
+  # The Japan and Korea workflows hold the shared queue for all of their steps.
+  group: ${{ (inputs.japan_close || inputs.korea_close) && format('market-close-operating-{0}', github.run_id) || 'daily-closing-price-snapshot' }}
   queue: max
   # Share the KIS serialization group with candidate collection and candidate-price refresh.
   # Never cancel an in-flight KIS request batch: later jobs should wait their turn so
@@ -56,7 +54,7 @@ jobs:
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py ${{ inputs.japan_close && '--japan-operating' || '--operating' }}
+        run: python automation/check_scheduled_daily_prices.py ${{ inputs.japan_close && '--japan-operating' || inputs.korea_close && '--korea-operating' || '--operating' }}
       - name: Install dependencies
         if: steps.scheduled_collection.outputs.skip != 'true'
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
@@ -65,6 +63,7 @@ jobs:
         id: refresh_prices
         env:
           JAPAN_CLOSE: ${{ inputs.japan_close }}
+          KOREA_CLOSE: ${{ inputs.korea_close }}
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
@@ -74,11 +73,14 @@ jobs:
         if: always() && steps.scheduled_collection.outputs.skip != 'true' && steps.refresh_prices.outputs.closed != 'true'
         env:
           JAPAN_CLOSE: ${{ inputs.japan_close }}
+          KOREA_CLOSE: ${{ inputs.korea_close }}
           REFRESH_OUTCOME: ${{ steps.refresh_prices.outcome }}
         run: |
           export PRICE_STATUS_PATH=data/daily_prices_status.json
           if [ "$JAPAN_CLOSE" = true ]; then
             export PRICE_STATUS_PATH=data/japan_operating_prices_status.json
+          elif [ "$KOREA_CLOSE" = true ]; then
+            export PRICE_STATUS_PATH=data/korea_operating_prices_status.json
           fi
           if [ ! -f "$PRICE_STATUS_PATH" ]; then
             echo "## Daily price refresh" >> "$GITHUB_STEP_SUMMARY"
@@ -125,11 +127,14 @@ jobs:
         if: steps.scheduled_collection.outputs.skip != 'true' && steps.refresh_prices.outputs.closed != 'true'
         env:
           JAPAN_CLOSE: ${{ inputs.japan_close }}
+          KOREA_CLOSE: ${{ inputs.korea_close }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$JAPAN_CLOSE" = true ]; then
             git add data/daily_prices.csv data/japan_operating_prices_status.json
+          elif [ "$KOREA_CLOSE" = true ]; then
+            git add data/daily_prices.csv data/korea_operating_prices_status.json
           else
             git add data/daily_prices.csv data/daily_prices_status.json
           fi
@@ -174,7 +179,7 @@ jobs:
   research:
     # A failure in the operating refresh must not discard the research collection.
     needs: refresh
-    if: ${{ !cancelled() && !inputs.japan_close && needs.refresh.outputs.scheduled_slot != '' }}
+    if: ${{ !cancelled() && !inputs.japan_close && !inputs.korea_close && needs.refresh.outputs.scheduled_slot != '' }}
     uses: ./.github/workflows/candidate_prices_manual.yml
     with:
       scheduled_at: ${{ needs.refresh.outputs.scheduled_slot }}

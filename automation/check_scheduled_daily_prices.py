@@ -11,7 +11,8 @@ CANDIDATE_STATUS_PATH = Path("data/candidate_daily_prices_status.json")
 CANDIDATE_PRICES_PATH = Path("data/candidate_daily_prices.csv")
 SLOTS = {
     "operating": (22, 0, (6, 0, 1, 2, 3, 4)),
-    "japan": (7, 30, range(5)),
+    "korea": (7, 30, range(5)),
+    "japan": (8, 30, range(5)),
     "china": (9, 30, range(5)),
     "crypto": (0, 15, range(7)),
 }
@@ -104,7 +105,9 @@ def main() -> None:
         return
 
     mode = sys.argv[1].removeprefix("--") if len(sys.argv) > 1 else "operating"
-    collection = {"candidate": "operating", "japan-operating": "japan"}.get(mode, mode)
+    collection = {
+        "candidate": "operating", "japan-operating": "japan", "korea-operating": "korea",
+    }.get(mode, mode)
     slot = parse_scheduled_slot(scheduled_at, collection)
     if mode == "candidate":
         skip = candidate_snapshot_covers_slot(slot)
@@ -113,8 +116,8 @@ def main() -> None:
     else:
         prices = AUXILIARY_SNAPSHOTS.get(mode, Path("data/daily_prices.csv"))
         status = prices.with_name(f"{prices.stem}_status.json")
-        if mode == "japan-operating":
-            status = Path("data/japan_operating_prices_status.json")
+        if mode in {"japan-operating", "korea-operating"}:
+            status = Path(f"data/{mode.removesuffix('-operating')}_operating_prices_status.json")
         skip = snapshot_covers_slot(slot, status, prices, collection)
 
     write_step_outputs(scheduled_slot=slot.isoformat())

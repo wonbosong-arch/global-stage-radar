@@ -48,6 +48,18 @@ class CollectionScheduleTests(unittest.TestCase):
                     self.assertIn("inputs.parent_holds_queue && format(", reusable)
                     self.assertIn("|| 'daily-closing-price-snapshot'", reusable)
 
+    def test_korea_and_japan_are_independent_scheduled_workflows(self):
+        korea = (WORKFLOWS / "korea_prices.yml").read_text(encoding="utf-8")
+        japan = (WORKFLOWS / "japan_candidate_prices.yml").read_text(encoding="utf-8")
+        self.assertIn("korea_close: true", korea)
+        self.assertIn("pension_etf_prices.yml", korea)
+        self.assertNotIn("japan", korea.lower())
+        self.assertNotIn("korea", japan.lower())
+        pension = (WORKFLOWS / "pension_etf_prices.yml").read_text(encoding="utf-8")
+        self.assertNotIn("workflow_run:", pension)
+        self.assertNotRegex(pension, r"(?m)^  push:")
+        self.assertIn("Korea operating and pension ETF close", (WORKFLOWS / "sites_snapshot.yml").read_text(encoding="utf-8"))
+
     def test_china_collection_publishes_only_to_private_storage(self):
         workflow = (WORKFLOWS / "china_candidate_prices.yml").read_text(encoding="utf-8")
         self.assertIn("group: daily-closing-price-snapshot", workflow)

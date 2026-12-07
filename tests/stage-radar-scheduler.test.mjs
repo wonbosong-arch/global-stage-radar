@@ -53,7 +53,8 @@ test("Superseded schedules and Sunday 07:00 KST dispatch nothing", async () => {
 test("Local and crypto closes use distinct schedules and weekdays", async () => {
   for (const [hour, minute, workflow] of [
     ["00", "15", "crypto_prices.yml"],
-    ["07", "30", "japan_candidate_prices.yml"],
+    ["07", "30", "korea_prices.yml"],
+    ["08", "30", "japan_candidate_prices.yml"],
     ["09", "30", "china_candidate_prices.yml"],
   ]) {
     for (const day of [21, 22, 23, 24, 25, 26, 27]) {
