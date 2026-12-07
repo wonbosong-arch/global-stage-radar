@@ -25,19 +25,28 @@ for m in re.finditer(r'(?i)[^"\s<>]*\.xlsx[^"\s<>]*', html):
     print("XLSX", m.group(0)[:200])
 print("TEXT", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))[:600])
 
-import openpyxl
+import openpyxl, collections
 FILE = "https://file.koreainvestment.com/servlet/Download?file_path=customer/notice/&file_name=ETF_REITs_LIST_RP_260930.xlsx"
 fr = s.get(FILE, headers=H, timeout=60)
-print("FILE", fr.status_code, len(fr.content), fr.headers.get("content-type"))
 wb = openpyxl.load_workbook(io.BytesIO(fr.content), read_only=True, data_only=True)
-for ws in wb.worksheets:
-    rows = list(ws.iter_rows(values_only=True))
-    print("SHEET", ws.title, len(rows))
-    for row in rows[:8]:
-        print("ROW", [str(c)[:30] if c is not None else None for c in row])
-    width = max((len(r) for r in rows), default=0)
-    for ci in range(width):
-        vals = [str(r[ci]).strip() for r in rows[5:] if ci < len(r) and r[ci] is not None]
-        uniq = sorted(set(vals))
-        if 0 < len(uniq) <= 12:
-            print("COL", ci, uniq)
+rows = list(wb["ETF"].iter_rows(values_only=True))[4:]
+cur = [None, None, None]
+data = []
+extra = collections.Counter()
+for r in rows:
+    r = list(r) + [None] * 20
+    if r[4] is None:
+        continue
+    for i in range(3):
+        if r[i] not in (None, ""):
+            cur[i:] = [r[i]] + [None] * (2 - i) if i < 2 else [r[i]]
+    data.append((cur[0], cur[1], cur[2], r[3], str(r[4]).strip(), r[5], r[6], r[7]))
+    for ci in range(12, 18):
+        if r[ci] is not None: extra[ci] += 1
+print("N", len(data), "extra", dict(extra))
+print("CODEFMT", collections.Counter(("6digit" if len(d[4]) == 6 and d[4].isalnum() else d[4]) for d in data).most_common(5))
+print("DUP", [c for c, n in collections.Counter(d[4] for d in data).items() if n > 1][:10])
+print("LIMIT", collections.Counter(d[6] for d in data))
+for k, n in sorted(collections.Counter((d[0], d[1], d[2]) for d in data).items(), key=lambda x: str(x[0])):
+    print("CAT", k, n)
+print("NAMES_SAMPLE", [d[3] for d in data[::40]])
