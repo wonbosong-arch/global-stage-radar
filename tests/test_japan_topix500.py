@@ -129,3 +129,51 @@ class JapanTopixResearchTests(TestCase):
         set_topix_schedule(store, NOW.date(), True)
         self.assertTrue(json.loads(store.put.call_args.args[1])["scheduled"])
         self.assertEqual(store.put.call_args.kwargs, {"previous": '"etag"'})
+
+    def test_scheduled_resume_attempts_only_budget_deferred_members_and_reports_residuals(self):
+        store = Mock()
+        roster = roster_for(workbook(), {"1001", "1002", "1003", "1004"})
+        roster["scheduled"] = True
+        store.get.side_effect = [(json.dumps(roster).encode(), '"roster"'), (None, None)]
+        with patch("refresh_japan_candidate_prices.monotonic", return_value=500), \
+             patch("refresh_japan_candidate_prices.write_step_outputs") as outputs, \
+             patch("refresh_japan_candidate_prices.refresh_private_stocks") as refresh:
+            def collect(_store, _now, _cutoff, _target, symbols, **options):
+                options["audit"]["histories_written"] += 1
+                if "1001" in symbols:
+                    options["audit"]["stable_ratio_pattern"] += 1
+                    return {"1002": "retained_adjustment_conflict",
+                            "1003": "time_budget_deferred", "1004": "time_budget_deferred"}
+                return {"1004": "rate_limited"}
+            refresh.side_effect = collect
+            refresh_topix(store, NOW, TARGET, TARGET, 0, 500)
+            self.assertEqual([c.args[4] for c in refresh.call_args_list],
+                             [["1001", "1002", "1003", "1004"], ["1003", "1004"]])
+            self.assertEqual([c.kwargs["deadline"] for c in refresh.call_args_list], [500, 850])
+            self.assertIs(refresh.call_args_list[0].kwargs["client_factory"],
+                          refresh.call_args_list[1].kwargs["client_factory"])
+        self.assertEqual([c.kwargs for c in outputs.call_args_list],
+                         [{"changed": "true"}, {"incomplete": "true"}])
+
+    def test_topix_keeps_conflicts_and_no_overlap_out_of_the_saved_snapshot(self):
+        from collections import Counter
+        from gzip import compress
+
+        store, client = Mock(), Mock()
+        old = make_prices("110A", START, TARGET)
+        store.get.return_value = compress(old.to_csv(index=False).encode()), '"etag"'
+        next_target = "2026-11-30"
+        next_now = NOW.replace(day=30)
+        fresh = make_prices("110A", START, next_target).tail(8).copy()
+        fresh[["open", "high", "low", "close"]] *= .5
+        options = dict(topix=True, client_factory=lambda: client, admitted_only=True)
+        audit = Counter()
+        client.daily_bars.return_value = fresh
+        self.assertEqual(refresh_private_stocks(store, next_now, next_target, next_target, ["110A"],
+                                                audit=audit, **options),
+                         {"110A": "retained_adjustment_conflict"})
+        self.assertEqual(audit, {"stable_ratio_pattern": 1})
+        client.daily_bars.return_value = fresh.tail(1)
+        self.assertEqual(refresh_private_stocks(store, next_now, next_target, next_target, ["110A"], **options),
+                         {"110A": "retained_no_price_overlap"})
+        store.put.assert_not_called()

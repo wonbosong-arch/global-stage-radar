@@ -31,6 +31,21 @@ class SitesPartialCollectionTests(unittest.TestCase):
             with self.subTest(outcomes=outcomes):
                 self.assertEqual(only_incomplete_saved_closes([{"jobs": [job]}], 1), allowed)
 
+    def test_japan_topix_same_slot_retry_only_publishes_verified_partial_progress(self):
+        fetch, save = SAVED_COLLECTIONS["observe"]
+        slot = "Check whether the scheduled collection is already saved"
+        topix = "Update previously collected TOPIX 500 research histories"
+        base = {fetch: "skipped", save: "skipped", slot: "success", topix: "success",
+                INCOMPLETE: "failure"}
+        for changes, allowed in (({}, True), ({topix: "failure"}, False),
+                                 ({topix: "skipped"}, False), ({slot: "skipped"}, False),
+                                 ({fetch: "success"}, False)):
+            outcomes = {**base, **changes}
+            job = {"name": "observe", "run_attempt": 2, "conclusion": "failure",
+                   "steps": [{"name": step, "conclusion": outcome} for step, outcome in outcomes.items()]}
+            with self.subTest(outcomes=outcomes):
+                self.assertEqual(only_incomplete_saved_closes([{"jobs": [job]}], 2), allowed)
+
     def test_only_incomplete_after_save_can_publish(self):
         name = "research / refresh-candidates"
         fetch, save = SAVED_COLLECTIONS[name]

@@ -38,7 +38,7 @@ jobs:
     needs: operating-close
     if: ${{ !cancelled() && inputs.topix500_import_date == '' && inputs.topix500_action == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     environment: radar-sites
     steps:
       - name: Check out target branch
@@ -124,6 +124,7 @@ jobs:
         run: python refresh_japan_candidate_prices.py --private-stocks
 
       - name: Update previously collected TOPIX 500 research histories
+        id: refresh_topix
         if: inputs.scheduled_at != '' && github.ref == 'refs/heads/data-validation-mvp'
         env:
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
@@ -137,15 +138,15 @@ jobs:
         run: python refresh_japan_candidate_prices.py --topix500
 
       - name: Request coverage report after publishing snapshots
-        if: steps.publish.outputs.changed == 'true'
+        if: steps.publish.outputs.changed == 'true' || steps.refresh_topix.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
 
       - name: Report incomplete scheduled close after saving available prices
-        if: steps.refresh_prices.outputs.incomplete == 'true'
+        if: steps.refresh_prices.outputs.incomplete == 'true' || steps.refresh_topix.outputs.incomplete == 'true'
         run: |
-          echo "::error::The scheduled snapshot is incomplete. Retry the failed job with the same scheduled slot."
+          echo "::error::The scheduled snapshot is incomplete. Review the failed job and coverage report before retrying the scheduled slot."
           exit 1
 
   topix500-backfill:
