@@ -114,20 +114,23 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(semiconductor["delta"], 0)  # US entered, KR left
         self.assertIn(us_a["id"], [entry["id"] for entry in semiconductor["entries"]])
         self.assertNotIn(us_b["id"], [entry["id"] for entry in semiconductor["entries"]])
-        self.assertIsNone(semiconductor["strongest"])  # USD, JPY and KRW are never mixed
+        self.assertEqual(semiconductor["strongest"]["26"]["country"], "한국")  # local-currency absolute returns
         self.assertNotIn("미국 · IXN", str(result))
         self.assertEqual(result["countries"], ["미국", "한국", "일본"])
         self.assertEqual(semiconductor["entries"][0]["ret"].keys(), {"1", "4", "26"})
 
-    def test_strongest_market_compares_only_a_shared_currency(self):
-        entries = [
-            {"id": "a", "country": "미국", "currency": "USD", "ret26": 4.0},
-            {"id": "b", "country": "중국", "currency": "USD", "ret26": 9.0},
-            {"id": "c", "country": "한국", "currency": "KRW", "ret26": 80.0},
-        ]
-        leader = D.strongest(entries)
+    def test_strongest_market_follows_each_period_in_local_currency(self):
+        def entry(key, country, currency, **ret):
+            return {"id": key, "country": country, "currency": currency, "ret": ret}
+        entries = [entry("a", "미국", "USD", **{"1": 1.0, "4": 9.0, "26": 4.0}),
+                   entry("b", "중국", "CNY", **{"1": 3.0, "4": 2.0, "26": 9.0}),
+                   entry("c", "한국", "KRW", **{"1": None, "4": 1.0, "26": 80.0})]
+        self.assertEqual(D.strongest(entries, "26")["id"], "c")
+        self.assertEqual(D.strongest(entries, "4")["id"], "a")
+        leader = D.strongest(entries, "1")
         self.assertEqual((leader["id"], leader["basis"], leader["total"]), ("b", 2, 3))
-        self.assertIsNone(D.strongest(entries[1:]))
+        self.assertIsNone(D.strongest(entries[:1], "26"))
+        self.assertIsNone(D.strongest([entries[0], dict(entries[2], ret={"26": None})], "26"))
 
     def test_sector_without_stage2_markets_is_listed_but_single_market_is_not(self):
         us, jp = row("XLE", sector="Energy"), row("1618", market="Japan", currency="JPY", exchange="TSE", sector="Energy")
