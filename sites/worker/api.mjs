@@ -5,8 +5,8 @@ const verifiedEmail = "oai-authenticated-user-email";
 const filePattern = /^(catalog|bars-[a-f\d]{2})\.json\.gz$/;
 const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
-const assetPattern = /^(operating|us-research|japan-research|china-research)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
-const scopes = ["operating", "us-research", "japan-research", "china-research"];
+const assetPattern = /^(operating|us-research|japan-research|china-research|pension)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
+const scopes = ["operating", "us-research", "japan-research", "china-research", "pension"];
 const noCache = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
 const tools = [
@@ -185,13 +185,16 @@ const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generation
 
 const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.csv|japan_stock_prices\.csv|topix500\.json|topix500_prices\.csv\.gz)$/;
 
+const pensionSourcePath = /^\/api\/ingest\/pension-source\/(pension_etf_list\.csv|pension_etf_prices_[0-7]\.csv\.gz|pension_etf_status\.json)$/;
+
 async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
   const match = chinaSourcePath.exec(url.pathname);
   const japan = japanSourcePath.exec(url.pathname);
-  if (!match && !japan) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
-  const file = (japan || match)[1];
-  const key = (japan ? "japan-source/" : "china-source/") + file;
+  const pension = pensionSourcePath.exec(url.pathname);
+  if (!match && !japan && !pension) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
+  const file = (pension || japan || match)[1];
+  const key = (pension ? "pension-source/" : japan ? "japan-source/" : "china-source/") + file;
   if (request.method === "GET") {
     const object = await env.BUCKET.get(key);
     if (!object) return json({ missing: true }, 404);
@@ -202,7 +205,7 @@ async function ingestSource(request, env, url) {
   if (request.method !== "PUT") throw new HttpError(405, "지원하지 않는 저장 작업입니다.");
   const previous = request.headers.get("if-match");
   const create = request.headers.get("if-none-match") === "*";
-  if (create === Boolean(previous) || (previous && ((!japan && file !== "current.json") || !/^"[a-z0-9]+"$/i.test(previous)))) {
+  if (create === Boolean(previous) || (previous && ((!japan && !pension && file !== "current.json") || !/^"[a-z0-9]+"$/i.test(previous)))) {
     throw new HttpError(400, "비공개 저장 조건을 확인하세요.");
   }
   const expected = request.headers.get("x-radar-sha256");
@@ -406,7 +409,8 @@ async function handler(request, env) {
   const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
   const owner = Boolean(ownerEmail && email === ownerEmail);
   const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
-  if (japanSourcePath.test(url.pathname) || url.pathname.startsWith("/api/ingest/china-source/")) {
+  if (japanSourcePath.test(url.pathname) || pensionSourcePath.test(url.pathname)
+      || url.pathname.startsWith("/api/ingest/china-source/")) {
     return ingestSource(request, env, url);
   }
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);

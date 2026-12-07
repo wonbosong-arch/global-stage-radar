@@ -102,13 +102,26 @@ function syntheticSnapshot() {
   stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
     row("WATCHLOW", "stock", { ...waiting, breakout_gap_pct: 1, ret26_pct: 2 }),
     row("STALE", "stock", { ...waiting, ...study, data_stale: true }));
+  const pensionRow = (symbol, name, country, sector, limit, fields = {}) => row(symbol, "pension_etf", {
+    scope: "pension", exchange: "KRX", market: country, name, display_name: name, currency: "KRW",
+    pension_country: country, pension_sector: sector, pension_limit: limit, sector, stage2_candidate: false,
+    stage2_new_entry: false, market_benchmark: "", sector_benchmark: "", ...fields,
+  });
+  const pension = [
+    pensionRow("069500", "KODEX 200", "대한민국", "시장", 70, { stage_label: "Stage 2A", stage2_new_entry: true, ret26_pct: 12 }),
+    pensionRow("360750", "TIGER 미국S&P500", "미국", "시장", 100, { ret26_pct: 9 }),
+    pensionRow("091160", "KODEX 반도체", "대한민국", "반도체", 70, { stage_label: "Stage 4", ret26_pct: -3 }),
+    pensionRow("133690", "TIGER 미국나스닥100", "미국", "시장", 100, { stage_label: "Stage 1/3", ret26_pct: 1 }),
+    pensionRow("114260", "KODEX 국고채3년", "대한민국", "채권·국고채", 70, { stage_label: "Stage 3", ret26_pct: 0.5 }),
+    pensionRow("999999", "한도 미확인 ETF", "글로벌", "미분류", null, { stage_label: "판정 보류", ret26_pct: null }),
+  ];
   const source_commit = "a".repeat(40);
   const as_of = "2026-01-24T12:00:00Z";
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
     us_research_histories: 105, us_research_stage_comparable: 105 }, status: {}, weekly_stage: {},
-    rows: [...markets, ...sectors, ...stocks] };
+    rows: [...markets, ...sectors, ...stocks, ...pension] };
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
     const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? (step === 1 ? 1e7 : 100) : 1;
@@ -865,6 +878,69 @@ try {
       assertSameX((await captureChart(canvas)).cursor, tuesday);
       await navigate("데이터 상태");
     }
+    if (fixture) {
+      await navigate("연금 ETF");
+      const pensionPanel = page.locator(".pension-workspace .candidate-filter-panel");
+      const pensionTable = page.locator(".pension-workspace .candidate-list-panel table");
+      const pensionNames = async () => pensionTable.locator("tbody .asset-name").allTextContents();
+      assert.deepEqual(await pensionTable.locator("thead th").allTextContents(), ["☆", "이름", "Stage", "26주 수익률"]);
+      assert.equal((await pensionNames()).length, 6);
+      const controls = await pensionPanel.locator('input[type=search], select, input[type=checkbox], [role=group][aria-label="보기 방식"]')
+        .evaluateAll(nodes => nodes.map(node => {
+          const rect = node.getBoundingClientRect();
+          return [node.getAttribute("aria-label") || node.closest("label")?.textContent.trim(), rect.left, rect.top + rect.height / 2];
+        }));
+      assert.deepEqual(controls.map(([label]) => label), ["이 목록에서 검색", "국가 / 시장", "업종", "Stage", "연금 투자한도",
+        "신규 진입만", "관심 목록만", "보기 방식"]);
+      if (width === 1440) {
+        assert(Math.max(...controls.map(item => item[2])) - Math.min(...controls.map(item => item[2])) < 3, "pension filters share one row");
+        assert(controls.every((item, index) => index === 0 || item[1] > controls[index - 1][1]), "pension filter order");
+      }
+      const panelBox = await page.locator(".pension-workspace .candidate-list-panel").boundingBox();
+      const chartBox = await page.locator(".pension-workspace .chart").first().boundingBox();
+      if (width === 1440) assert(Math.abs(panelBox.height - chartBox.height) < 3, "pension table and chart share a height");
+      const limit = pensionPanel.getByRole("combobox", { name: "연금 투자한도" });
+      await limit.selectOption("100");
+      assert.deepEqual((await pensionNames()).sort(), ["TIGER 미국S&P500", "TIGER 미국나스닥100"]);
+      await limit.selectOption("");
+      await pensionPanel.getByRole("combobox", { name: "국가 / 시장" }).selectOption("대한민국");
+      assert.equal((await pensionNames()).length, 3);
+      await pensionPanel.getByRole("combobox", { name: "업종" }).selectOption("반도체");
+      assert.deepEqual(await pensionNames(), ["KODEX 반도체"]);
+      await pensionPanel.getByRole("combobox", { name: "업종" }).selectOption("");
+      await pensionPanel.getByRole("combobox", { name: "국가 / 시장" }).selectOption("");
+      const pensionNew = pensionPanel.getByRole("checkbox", { name: "신규 진입만" });
+      await pensionNew.check();
+      assert.deepEqual(await pensionNames(), ["KODEX 200"]);
+      await pensionPanel.getByRole("button", { name: "3×3" }).click();
+      await page.locator(".grid-card").first().waitFor();
+      assert.equal(await page.locator(".grid-card").count(), 1);
+      assert.equal(await pensionNew.isChecked(), true);
+      await pensionPanel.getByRole("button", { name: "목록" }).click();
+      await pensionNew.uncheck();
+      await pensionTable.getByRole("button", { name: "TIGER 미국S&P500", exact: true }).click();
+      const heading = page.locator(".pension-workspace .chart .asset-heading");
+      assert.equal(await heading.innerText(), "TIGER 미국S&P500\n미국\n시장\n한도 100%\nStage 2");
+      if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/pension-" + width + ".png" });
+      await page.locator(".pension-workspace .chart-title .favorite-star").click();
+      await page.locator(".pension-workspace .chart-title .favorite-star[aria-pressed=true]").waitFor();
+      await pensionPanel.getByRole("checkbox", { name: "관심 목록만" }).check();
+      assert.deepEqual(await pensionNames(), ["TIGER 미국S&P500"]);
+      await pensionPanel.getByRole("checkbox", { name: "관심 목록만" }).uncheck();
+      await page.locator(".pension-workspace .chart-title .favorite-star").click();
+      await page.locator(".pension-workspace .chart-title .favorite-star[aria-pressed=false]").waitFor();
+      const search = pensionPanel.getByRole("searchbox");
+      await search.fill("나스닥");
+      await search.press("Enter");
+      assert.deepEqual(await pensionNames(), ["TIGER 미국나스닥100"]);
+      await search.fill("");
+      await search.press("Enter");
+      // Other menus never list pension ETFs.
+      await navigate("종목");
+      assert.equal(await page.locator("tbody .asset-name", { hasText: "KODEX 200" }).count(), 0);
+      await navigate("업종");
+      assert.equal(await page.locator("tbody .asset-name", { hasText: "KODEX 200" }).count(), 0);
+    }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
@@ -881,7 +957,7 @@ try {
     await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
     assert.deepEqual(failures, []);
-    console.log(JSON.stringify({ width, briefingMs, menus: 8, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
+    console.log(JSON.stringify({ width, briefingMs, menus: 9, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
     await page.close();
   }
 } finally {

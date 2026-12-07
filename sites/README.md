@@ -42,6 +42,13 @@ be found through asset search. Country-to-sector navigation uses the existing
 Kong index returns use the saved HKD series. The existing Mainland China return
 calculation still requires valid saved exchange rates for USD conversion.
 
+## Pension ETF menu
+
+The `연금 ETF` menu lists the retirement-pension ETFs from the official KIS list with
+one filter row (search, country, sector, Stage, limit, new entry, favorites, list/3×3),
+a four-column table and the shared chart. Its data is private, collected after the
+daily close and published with the other menus; see [the pension ETF note](../docs/pension-etf.md).
+
 ## Data flow
 
 The existing Python collectors and their schedules remain independent of Sites

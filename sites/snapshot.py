@@ -33,6 +33,7 @@ from japan_topix500 import (
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from market_etf_menu import market_menu_rows, market_asset_name
 from operating_stage_snapshot import CALENDARS, load_saved_inputs, operating_stage
+from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
 from stage_engine import ADVANCING_STAGES, STAGE_ORDER
@@ -52,6 +53,7 @@ FIELDS = (
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
+    "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
@@ -354,10 +356,11 @@ def discovery_counts(rows):
 
 
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
-          japan_stocks=None, topix=None, japan_legacy=None):
+          japan_stocks=None, topix=None, japan_legacy=None, pension_private=None):
     statuses = read_status(data)
     inputs = dict(classification=classification, china_root=china_root, japan_private=japan_private,
-                  japan_stocks=japan_stocks, topix=topix, japan_legacy=japan_legacy)
+                  japan_stocks=japan_stocks, topix=topix, japan_legacy=japan_legacy,
+                  pension_private=pension_private)
     catalog, buckets = build_projection(data, now, revision, **inputs)
     weeks = completed_week_ends(now)
     completed = {}
@@ -378,7 +381,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
 
 
 def build_projection(data, now, revision, *, classification, china_root, japan_private,
-                     japan_stocks, topix, japan_legacy=None, completed_market=None):
+                     japan_stocks, topix, japan_legacy=None, completed_market=None, pension_private=None):
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
     # The deployed Streamlit process uses UTC for the operating as-of date.
@@ -499,13 +502,25 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
     china = mark_stale_closes(china, now)
 
+    pension_rows = []
+    if not completed_market and pension_private is not None:
+        # Collected ETFs use the shared Stage engine without any benchmark; tracked histories are reused.
+        try:
+            pension, pension_history = pension_stage_rows(pension_private, prices, now)
+            if not pension.empty:
+                pension = add_histories(buckets, "pension", pension, pension_history)
+                pension_rows = wire_rows(mark_stale_closes(pension, now))
+        except (ValueError, KeyError) as error:
+            # Existing menus still publish when the private pension input is invalid.
+            print(f"::warning::Pension ETF rows skipped ({type(error).__name__})")
+
     research = mark_stale_closes(research, now)
     japan = mark_stale_closes(japan, now)
     research_rows = wire_rows(research)
     stage2_symbols = set(candidate.index)
     for row in research_rows:
         row["stage2_research_comparable"] = row["symbol"] in stage2_symbols
-    rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china)]
+    rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china), *pension_rows]
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
@@ -525,6 +540,9 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         "japan_research_histories": int(japan.price_available.sum()),
         "china_hk_research_histories": int(china.price_available.sum()),
         "china_hk_research_stage_ready": int(china.stage_ready.fillna(False).sum()),
+        "pension_etf_rows": len(pension_rows),
+        "pension_etf_histories": sum(row["price_available"] for row in pension_rows),
+        "pension_etf_stage_ready": sum(row["stage_label"] in STAGE_ORDER for row in pension_rows),
         "stage2_breakout_watch": breakout_watch_count(rows),
         "stage2_study_candidates": study_total,
         "stage2_study_markets_commodities": study_total - study_stocks - study_sectors,
@@ -641,6 +659,7 @@ def main():
     source.add_argument("--china-root", type=Path)
     source.add_argument("--china-from-site", action="store_true")
     parser.add_argument("--japan-from-site", action="store_true")
+    parser.add_argument("--pension-from-site", action="store_true")
     parser.add_argument("--require-china-hk", action="store_true")
     parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
     parser.add_argument("--allow-missing-classification", action="store_true")
@@ -680,9 +699,15 @@ def main():
                 topix_prices = read_topix_prices(payload, now.date(), cutoff)
                 japan_legacy = japan_stocks
                 japan_stocks = merge_stock_prices(topix_prices, japan_stocks)
+        pension_private = None
+        if args.pension_from_site:
+            try:
+                pension_private = read_private_pension(SiteInputStore(os.environ, "pension"))
+            except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as error:
+                print(f"::warning::Private pension ETF input unavailable ({type(error).__name__})")
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
                                  china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks,
-                                 topix=topix, japan_legacy=japan_legacy)
+                                 topix=topix, japan_legacy=japan_legacy, pension_private=pension_private)
         if args.require_china_hk:
             require_china_hk_histories(catalog)
         write_bundle(output, catalog, buckets)
