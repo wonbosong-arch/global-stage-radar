@@ -29,7 +29,8 @@ const fontFaces = fontIndex.map(({ file, weight, unicode }) => [
   "  unicode-range: " + unicode + ";",
   "}",
 ].join("\n"));
-assets[2] += "\n" + fontFaces.join("\n") + "\n" + await readFile(new URL("worker/stage2.css", root), "utf8");
+assets[2] += "\n" + fontFaces.join("\n") + "\n" + await readFile(new URL("worker/stage2.css", root), "utf8")
+  + "\n" + await readFile(new URL("worker/dashboard.css", root), "utf8");
 assets.push(Object.fromEntries(await Promise.all(fontIndex.map(async ({ file }) =>
   [file, (await readFile(new URL(file, fontDirectory))).toString("base64")]))));
 const manifest = JSON.parse(await readFile(new URL(".openai/hosting.json", root), "utf8"));

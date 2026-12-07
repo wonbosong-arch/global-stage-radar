@@ -465,84 +465,279 @@ function goTo(row) {
     sector: "", query: row.id === chinaBankAlternative ? row.symbol : "", stage: "", scope: "", route: null, page: 0, scroll: [0, 0] });
 }
 
-const briefingState = { market: "", exits: false };
+const dashboardState = { entries: "", exits: "", sector: "" };
+const dashboardRow = new Map();
 
-function briefingList(caption, rows, value, detail, toolbar) {
-  const section = div("card briefing-panel");
-  const heading = div("briefing-panel-title");
-  heading.append(el("h2", caption));
-  if (toolbar) heading.append(toolbar);
-  section.append(heading);
-  const list = div("briefing-rows");
-  for (const row of rows) {
-    const item = button(listAssetName(row), () => goTo(row));
-    item.append(el("span", value(row), { class: "briefing-value" }), el("small", detail(row)));
-    list.append(item);
+function dashRow(id) {
+  if (dashboardRow.get("catalog") !== catalog) {
+    dashboardRow.clear();
+    dashboardRow.set("catalog", catalog);
+    for (const row of catalog.rows) dashboardRow.set(row.id, row);
   }
-  section.append(rows.length ? list : el("p", "표시할 자산이 없습니다.", { class: "muted" }));
-  return section;
+  return dashboardRow.get(id);
+}
+
+function dashRatio(value) { return numeric(value) ? value.toFixed(1) + "%" : "—"; }
+
+function dashDelta(value, unit = "%p") {
+  if (!numeric(value)) return el("span", "전주 비교 불가", { class: "dash-delta" });
+  const rounded = Math.round(value * 10) / 10;
+  const text = rounded === 0 ? "변화 없음" : (rounded > 0 ? "▲ " : "▼ ") + Math.abs(rounded).toFixed(1) + unit;
+  return el("span", "전주 대비 " + text, { class: "dash-delta " + (rounded > 0 ? "positive" : rounded < 0 ? "negative" : "") });
+}
+
+function dashMove(change) {
+  if (!numeric(change)) return el("span", "비교 불가", { class: "muted" });
+  if (change === 0) return el("span", "–", { class: "dash-move" });
+  return el("span", (change > 0 ? "▲ " : "▼ ") + Math.abs(change), { class: "dash-move " + (change > 0 ? "positive" : "negative") });
+}
+
+function dashPct(value) {
+  const node = el("span", pct(value), { class: "dash-num" });
+  if (numeric(value)) node.classList.add(tone(value) || "neutral");
+  return node;
+}
+
+function dashSpark(trend) {
+  const values = trend.filter(numeric);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 120 36");
+  svg.setAttribute("class", "dash-spark");
+  svg.setAttribute("role", "img");
+  if (values.length < 2 || values.length !== trend.length) {
+    svg.setAttribute("aria-label", "12주 추이 이력 부족");
+    const text = document.createElementNS(ns, "text");
+    text.setAttribute("x", "0"); text.setAttribute("y", "22"); text.textContent = "12주 이력 부족";
+    svg.append(text);
+    return svg;
+  }
+  const low = Math.min(...values), high = Math.max(...values), span = high - low || 1;
+  const points = trend.map((value, index) => [index * 120 / (trend.length - 1), 32 - (value - low) / span * 28]);
+  svg.setAttribute("aria-label", "최근 12주 Stage 2 비율 " + dashRatio(trend[0]) + "에서 " + dashRatio(trend.at(-1)));
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("points", points.map(point => point.map(item => item.toFixed(1)).join(",")).join(" "));
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("cx", points.at(-1)[0].toFixed(1)); dot.setAttribute("cy", points.at(-1)[1].toFixed(1)); dot.setAttribute("r", "2.6");
+  svg.append(line, dot);
+  return svg;
+}
+
+function dashKpi(label, summary, view, sampleNote) {
+  const card = div("card dash-kpi");
+  const head = div("dash-kpi-head");
+  head.append(button(label, () => openView(view), { class: "dash-link", "aria-label": label + " 분석" }));
+  card.append(head);
+  const value = div("dash-kpi-value");
+  value.append(el("strong", dashRatio(summary.ratio)),
+    el("span", numeric(summary.ratio) ? summary.stage2 + " / " + summary.current : "판정 가능 자산 없음", { class: "dash-count" }));
+  card.append(value, dashDelta(summary.delta), dashSpark(summary.trend));
+  if (summary.trend.every(numeric) && summary.trend.length) {
+    card.append(el("small", "12주 전 " + dashRatio(summary.trend[0]) + " → 이번 주 " + dashRatio(summary.trend.at(-1)), { class: "dash-note" }));
+  }
+  const excluded = summary.candidates - summary.current;
+  card.append(el("small", "분모 " + summary.current + "개 · 12주 고정 " + summary.fixed + "개 · 제외 " + excluded
+    + "개(이력 부족·오래된 데이터)" + (sampleNote ? " · " + sampleNote : ""), { class: "dash-note" }));
+  return card;
+}
+
+function dashHead(labels) {
+  const head = el("tr");
+  for (const label of labels) head.append(el("th", label, { scope: "col" }));
+  const thead = el("thead");
+  thead.append(head);
+  return thead;
+}
+
+function dashCard(title, subtitle, action) {
+  const card = div("card dash-card");
+  const head = div("dash-card-head");
+  head.append(el("h2", title));
+  if (subtitle) head.append(el("small", subtitle));
+  if (action) head.append(action);
+  card.append(head);
+  return card;
+}
+
+function dashName(row) {
+  return category(row) === "sectors" ? sectorCaption(row, "sectors") : listAssetName(row);
+}
+
+function dashLink(row, text = dashName(row)) {
+  return button(text, () => goTo(row), { class: "dash-link" });
+}
+
+function globalSectorCard(data) {
+  const card = dashCard("글로벌 동반 강세", "Stage 2 시장 2개 이상 업종 · 상위 10개");
+  if (!data.rows.length) {
+    card.append(el("p", "Stage 2인 시장이 2개 이상인 공통 업종이 없습니다. 비교 가능 업종 " + data.comparable.length + "개 · "
+      + data.countries.join("·"), { class: "muted" }));
+    return card;
+  }
+  const table = el("table", null, { class: "dash-table dash-sectors" });
+  table.append(dashHead(["업종", "Stage 2 시장", "전주 대비", "최강 시장", "26주 수익률"]));
+  const body = el("tbody");
+  for (const item of data.rows) {
+    const open = dashboardState.sector === item.name;
+    const tr = el("tr", null, { "aria-expanded": String(open) });
+    const name = button(item.name, () => { dashboardState.sector = open ? "" : item.name; render(); },
+      { class: "dash-link", "aria-label": item.name + " 시장별 상세" });
+    tr.append(el("td"), el("td", item.stage2_markets + " / " + item.markets, { class: "dash-num" }), el("td"),
+      el("td"), el("td"));
+    tr.children[0].append(name);
+    tr.children[2].append(numeric(item.delta) ? dashMove(item.delta) : el("span", "비교 불가", { class: "muted" }));
+    const leader = item.strongest && dashRow(item.strongest.id);
+    if (leader) {
+      tr.children[3].append(dashLink(leader, item.strongest.country));
+      const value = dashPct(item.strongest.ret26);
+      if (item.strongest.basis < item.strongest.total) {
+        value.append("*");
+        value.title = item.strongest.currency + " 기준 " + item.strongest.basis + "/" + item.strongest.total + "개 시장만 비교";
+      }
+      tr.children[4].append(value);
+    } else {
+      tr.children[3].append(el("span", "비교 불가", { class: "muted", title: "시장별 수익률의 통화가 서로 달라 순위를 매기지 않습니다." }));
+      tr.children[4].append("—");
+    }
+    body.append(tr);
+    if (open) {
+      const detail = el("tr", null, { class: "dash-detail" });
+      const cell = el("td", null, { colspan: "5" });
+      for (const entry of item.entries) {
+        const row = dashRow(entry.id);
+        if (!row) continue;
+        const line = div("dash-detail-line");
+        line.append(dashLink(row, entry.country + " · " + (row.display_name || row.name)),
+          el("span", entry.stage2 === null ? "판정 불가" : entry.stage2 ? "Stage 2" : "Stage 2 아님"),
+          el("span", pct(entry.ret26) + " " + entry.currency, { class: "dash-num" }));
+        cell.append(line);
+      }
+      detail.append(cell);
+      body.append(detail);
+    }
+  }
+  table.append(body);
+  card.append(table, el("small", "비교 가능 업종 " + data.comparable.length + "개 · " + data.countries.join("·")
+    + " · 국가별 대표 ETF 1개 · 최강 시장은 같은 통화로 비교 가능한 시장만 순위화(*는 일부 시장만 비교) · 업종 이름을 누르면 시장별 상세",
+  { class: "dash-note" }));
+  return card;
+}
+
+function marketCard(data) {
+  const card = dashCard("주요 시장 환경", "미국 상장 국가 대표 ETF(USD) · 26주 수익률순",
+    button("전체 국가·원자재 →", () => openView("markets"), { class: "dash-more" }));
+  const table = el("table", null, { class: "dash-table dash-markets" });
+  table.append(dashHead(["시장", "1주", "26주", "Stage", "순위 변화"]));
+  const body = el("tbody");
+  for (const item of data.rows.slice(0, 10)) {
+    const row = dashRow(item.id);
+    if (!row) continue;
+    const tr = el("tr");
+    for (let index = 0; index < 5; index++) tr.append(el("td"));
+    tr.children[0].append(dashLink(row, assetName(row)));
+    tr.children[1].append(dashPct(item.ret1w));
+    tr.children[2].append(dashPct(item.ret26));
+    tr.children[3].append(el("span", item.stage || "판정 보류", { class: "dash-stage" }));
+    tr.children[4].append(dashMove(item.change));
+    body.append(tr);
+  }
+  table.append(body);
+  card.append(table, el("small", "순위 변화 = 전주 대비 26주 수익률 순위(같은 " + data.compared + "개 비교 집합) · 중복 ETF·글로벌 ETF 제외",
+    { class: "dash-note" }));
+  return card;
+}
+
+function leadershipCard(title, entries, note) {
+  const card = dashCard(title, note);
+  if (!entries.length) {
+    card.append(el("p", "표시할 업종이 없습니다.", { class: "muted" }));
+    return card;
+  }
+  const table = el("table", null, { class: "dash-table dash-leaders" });
+  table.append(dashHead(["국가 · 업종", "1주", "26주", "순위 변화"]));
+  const body = el("tbody");
+  for (const item of entries) {
+    const row = dashRow(item.id);
+    if (!row) continue;
+    const tr = el("tr");
+    for (let index = 0; index < 4; index++) tr.append(el("td"));
+    tr.children[0].append(dashLink(row));
+    tr.children[1].append(dashPct(item.ret1w));
+    tr.children[2].append(dashPct(item.ret26));
+    const move = div("dash-rank");
+    move.append(dashMove(item.change), el("small", item.previous_rank + "→" + item.rank + "위"));
+    tr.children[3].append(move);
+    body.append(tr);
+  }
+  table.append(body);
+  card.append(table);
+  return card;
+}
+
+function flowCard(title, kind, dash) {
+  const key = kind === "entries" ? "entry_ids" : "exit_ids";
+  const card = dashCard(title, "직전 완료 주봉 대비 · Stage 2 하위 분류 변경 제외");
+  const labels = [["markets", "시장"], ["sectors", "업종"], ["stocks", "종목"]];
+  const table = el("table", null, { class: "dash-table dash-flow" });
+  const body = el("tbody");
+  for (const [group, label] of labels) {
+    const summary = dash[group];
+    const open = dashboardState[kind] === group;
+    const tr = el("tr");
+    tr.append(el("td"), el("td", String(summary[kind]), { class: "dash-num" }), el("td", "/ 비교 " + summary.compared + "개", { class: "muted" }));
+    const toggle = button(label + (summary[key].length ? (open ? " ▾" : " ▸") : ""), () => {
+      dashboardState[kind] = open ? "" : group;
+      render();
+    }, { class: "dash-link" });
+    toggle.disabled = !summary[key].length;
+    tr.children[0].append(toggle);
+    body.append(tr);
+    if (open) {
+      const detail = el("tr", null, { class: "dash-detail" });
+      const cell = el("td", null, { colspan: "3" });
+      for (const id of summary[key].slice(0, 12)) {
+        const row = dashRow(id);
+        if (row) cell.append(dashLink(row, group === "stocks" ? row.symbol + " " + (row.name || "") : dashName(row)));
+      }
+      if (summary[kind] > 12) cell.append(el("small", "외 " + (summary[kind] - 12) + "개 · 26주 수익률순", { class: "muted" }));
+      detail.append(cell);
+      body.append(detail);
+    }
+  }
+  table.append(body);
+  card.append(table);
+  return card;
 }
 
 function overview() {
-  const node = div("section");
-  const operating = catalog.rows.filter(row => row.scope === "operating" && row.asset_type_norm !== "crypto_asset");
-  const markets = operating.filter(row => row.asset_type_norm === "market_etf");
-  const sectors = operating.filter(row => category(row) === "sectors");
-  const stocks = operating.filter(row => category(row) === "stocks");
-  const stageLabel = row => row.stage_label || "판정 보류";
-  const isStage2 = row => advancing(row.stage_label);
-  const comparable = operating.filter(row => row.stage_comparable && !row.data_stale);
-  const entries = comparable.filter(row => row.stage2_new_entry);
-  const exits = comparable.filter(row => !isStage2(row) && advancing(row.previous_stage_label));
-  const entrySummary = operating.length && comparable.length === operating.length ? "+" + entries.length + " / −" + exits.length : "—";
-  const referenceWeek = operating.map(row => row.last_date).filter(Boolean).sort().at(-1);
-  node.append(heading("주간 브리핑", "완료 주봉 " + date(referenceWeek) + " · 저장 가격 " + date(catalog.latest_daily)));
-  const summary = div("metrics section");
-  for (const [label, value, view] of [["Stage 2 시장", markets.filter(isStage2).length, "markets"],
-    ["Stage 2 업종", sectors.filter(isStage2).length, "sectors"], ["Stage 2 종목", stocks.filter(isStage2).length, "stocks"],
-    ["Stage 2 진입·이탈", entrySummary, "stage2"]]) {
-    const card = metric(label, String(value));
-    card.append(button("분석 →", () => openView(view), { "aria-label": label + " 분석" }));
-    summary.append(card);
+  const node = div("section analysis-page compact-workspace dashboard-workspace");
+  node.append(el("h1", "주간 브리핑", { class: "workspace-heading" }));
+  const dash = catalog.dashboard;
+  if (!dash) {
+    node.append(notice("이 스냅샷에는 주간 대시보드 집계가 없습니다. 다음 게시 후 표시됩니다."));
+    return node;
   }
-  const rankings = div("briefing-grid");
-  function rank(rows) {
-    const aligned = sorted(rows.filter(row => row.last_date === referenceWeek && numeric(row.ret26_pct)));
-    const comparable = aligned.length === rows.length && aligned.every(row => row.week_comparable && numeric(row.previous_ret26));
-    return aligned.slice(0, 5).map(row => {
-      const rank = 1 + aligned.filter(item => item.ret26_pct > row.ret26_pct).length;
-      const change = comparable ? 1 + aligned.filter(item => item.previous_ret26 > row.previous_ret26).length - rank : null;
-      return { ...row, rank, change };
-    });
-  }
-  function rankingDetail(row) {
-    const movement = row.change === null ? "비교 불가" : row.change === 0 ? "유지"
-      : (row.change > 0 ? "↑" : "↓") + Math.abs(row.change);
-    return row.rank + "위 · " + movement + " · " + stageLabel(row);
-  }
-  const returns = row => pct(row.ret26_pct);
-  rankings.append(briefingList("강한 시장", rank(markets), returns, rankingDetail),
-    briefingList("강한 업종", rank(sectors.filter(row => !briefingState.market || row.market === briefingState.market)), returns, rankingDetail,
-      select("업종 국가", briefingState.market, [["", "전체"], ...options(sectors, "market").map(([value]) => [value, marketCaption(value)])],
-        value => { briefingState.market = value; render(); })),
-    briefingList("Stage 2 진입·이탈", briefingState.exits ? exits : entries,
-      row => row.previous_stage_label + " → " + stageLabel(row), () => "",
-      button(briefingState.exits ? "이탈" : "신규 진입", () => { briefingState.exits = !briefingState.exits; render(); })));
-  const lower = div("briefing-grid secondary-briefing");
-  const strength = sorted([...markets, ...sectors].filter(row => numeric(row.strength_change) && row.strength_change !== 0), "strength_change");
-  lower.append(briefingList("이번 기준 주간, 강도의 변화", [...strength.filter(row => row.strength_change > 0).slice(0, 3),
-    ...strength.filter(row => row.strength_change < 0).slice(-3).reverse()],
-    row => pct(row.strength_change).replace("%", "%p"), row => pct(row.previous_ret26) + " → " + returns(row)),
-  briefingList("관심 목록의 한 주", operating.filter(row => favorites.has(row.id)).slice(0, 8),
-    row => pct(row.return1w), stageLabel, button("관심 목록 분석 →", () => openView("favorites"))));
-  node.append(summary, rankings, lower);
-  const research = div("card briefing-research");
-  research.append(el("strong", "미국 KIS 연구 후보"), el("span", number(catalog.coverage.us_research_stage_comparable) + "개 Stage 비교 가능"),
-    button("미국 종목 Stage 2 후보 분석 →", () => openView("stage2", {
-      assetGroup: "stocks", market: us, sector: "", query: "", stage: "", chosen: null,
-      fresh: false, favorite: false, page: 0, listPage: 0, scroll: [0, 0],
-    })));
-  node.append(research);
+  const bar = div("dash-bar");
+  bar.append(el("strong", "완료 주봉 기준일 " + date(dash.week_end)),
+    el("span", "가격 기준일 " + date(catalog.latest_daily)),
+    el("small", "모든 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다.", { class: "muted" }));
+  const stockTotal = dash.stock_markets.reduce((sum, [, count]) => sum + count, 0);
+  const top = dash.stock_markets[0];
+  const biasText = top && stockTotal ? "표본 " + (marketNames[top[0]] || top[0]) + " " + Math.round(top[1] / stockTotal * 100)
+    + "% · 전 세계 상장종목 전체를 대표하지 않음" : "";
+  const kpis = div("dash-kpis");
+  kpis.append(dashKpi("Stage 2 시장", dash.markets, "markets", "국가 대표 ETF"),
+    dashKpi("Stage 2 업종", dash.sectors, "sectors", "국가별 대표 업종 ETF"),
+    dashKpi("Stage 2 종목", dash.stocks, "stocks", biasText));
+  const core = div("dash-core");
+  core.append(globalSectorCard(dash.global_sectors), marketCard(dash.market_table));
+  const leaders = div("dash-pair");
+  const leadNote = "국가·통화별 26주 수익률 순위의 전주 대비 계단 변화 · 상위 5개";
+  leaders.append(leadershipCard("주도력 강화 업종", dash.leadership.strengthening, leadNote),
+    leadershipCard("주도력 약화 업종", dash.leadership.weakening, leadNote));
+  const flows = div("dash-pair");
+  flows.append(flowCard("Stage 2 신규 진입", "entries", dash), flowCard("Stage 2 이탈", "exits", dash));
+  node.append(bar, kpis, core, leaders, flows);
   return node;
 }
 
