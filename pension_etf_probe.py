@@ -24,3 +24,20 @@ for m in re.finditer(r'(?i)(href|onclick|src)="([^"]*(?:download|xlsx|attach|fil
 for m in re.finditer(r'(?i)[^"\s<>]*\.xlsx[^"\s<>]*', html):
     print("XLSX", m.group(0)[:200])
 print("TEXT", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))[:600])
+
+import openpyxl
+FILE = "https://file.koreainvestment.com/servlet/Download?file_path=customer/notice/&file_name=ETF_REITs_LIST_RP_260930.xlsx"
+fr = s.get(FILE, headers=H, timeout=60)
+print("FILE", fr.status_code, len(fr.content), fr.headers.get("content-type"))
+wb = openpyxl.load_workbook(io.BytesIO(fr.content), read_only=True, data_only=True)
+for ws in wb.worksheets:
+    rows = list(ws.iter_rows(values_only=True))
+    print("SHEET", ws.title, len(rows))
+    for row in rows[:8]:
+        print("ROW", [str(c)[:30] if c is not None else None for c in row])
+    width = max((len(r) for r in rows), default=0)
+    for ci in range(width):
+        vals = [str(r[ci]).strip() for r in rows[5:] if ci < len(r) and r[ci] is not None]
+        uniq = sorted(set(vals))
+        if 0 < len(uniq) <= 12:
+            print("COL", ci, uniq)
