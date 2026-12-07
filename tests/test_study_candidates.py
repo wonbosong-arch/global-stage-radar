@@ -13,8 +13,6 @@ class StudyCandidatesTests(unittest.TestCase):
         prices += [131, 130, 128, 131, 129, 130, 131, 130, 132, 133, 134, 135, 134, 137, 142, 147]
         weekly = pd.DataFrame({"date": pd.date_range("2024-01-05", periods=len(prices), freq="W-FRI"),
                                "close": prices, "high": np.array(prices) + 1, "low": np.array(prices) - 1})
-        # The last pullback week traded above the swing but closed below it.
-        weekly.loc[len(weekly) - 2, "high"] = 146
         return weekly
 
     @staticmethod
@@ -22,7 +20,7 @@ class StudyCandidatesTests(unittest.TestCase):
         return study_candidate_history(classify_stage_history(weekly),
                                        market_required=requires_rs, is_stock=requires_rs)
 
-    def test_retains_major_high_until_completed_close_breaks_it(self):
+    def test_retains_major_high_until_price_trades_above_it(self):
         source = self.weekly()
         peak = 46
         signals = self.signals(source)

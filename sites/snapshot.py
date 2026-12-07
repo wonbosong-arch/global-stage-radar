@@ -93,8 +93,11 @@ def top_fifth(returns):
     return set(ordered[:(len(ordered) + 4) // 5])
 
 
-def apply_study_stock_rank(rows):
-    """Rank all Stage-ready stocks before applying the study signal or UI filters."""
+def apply_market_leader_rank(rows):
+    """Rank all Stage-ready stocks before applying discovery signals or UI filters.
+
+    Breakout watch and study candidates share the same market-wide top fifth.
+    """
     stocks = {}
     # Keep the operating series when both scopes are analysis-ready.
     for row in sorted(rows, key=lambda row: row["scope"] != "operating"):
@@ -112,8 +115,12 @@ def apply_study_stock_rank(rows):
         stocks[listing]["id"] for returns in markets.values() for listing in top_fifth(returns)
     }
     for row in rows:
-        if row["asset_type_norm"] == "stock" and row["study_status"] == "candidate" and row["id"] not in leaders:
+        if row["asset_type_norm"] != "stock" or row["id"] in leaders:
+            continue
+        if row["study_status"] == "candidate":
             row["study_status"] = "outside_market_leaders"
+        if row["breakout_watch_status"] == "watch":
+            row.update(breakout_watch_status="outside_market_leaders", breakout_price=None, breakout_gap_pct=None)
 
 
 class Buckets(defaultdict):
@@ -134,6 +141,23 @@ def bars(frame):
 
 def identifier(scope, row):
     return scope + "/" + asset_id(row)
+
+
+def forming_week_high(daily, last_week):
+    """Highest saved daily high after the last completed weekly bar.
+
+    Any session of the forming week that traded above resistance removes the
+    discovery row, even if the price later closed back below it. Without a
+    completed weekly date, use the latest saved session.
+    """
+    dates = pd.to_datetime(daily.date)
+    last_week = pd.to_datetime(last_week, errors="coerce")
+    forming = dates.gt(last_week) if pd.notna(last_week) else dates.eq(dates.max())
+    if not forming.any():
+        return float("-inf")
+    sessions = daily.loc[forming]
+    highs = sessions["high"] if "high" in sessions else sessions["close"]
+    return float(highs.fillna(sessions["close"]).max())
 
 
 def add_histories(buckets, scope, frame, histories):
@@ -157,13 +181,13 @@ def add_histories(buckets, scope, frame, histories):
         rows.at[index, "price_available"] = True
         rows.at[index, "history_rows"] = len(daily)
         rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
-        latest_close = daily.loc[daily.date.idxmax(), "close"]
-        if row.get("study_status") == "candidate" and latest_close > row.study_breakout_price:
+        forming_high = forming_week_high(daily, row.get("last_date"))
+        if row.get("study_status") == "candidate" and forming_high > row.study_breakout_price:
             rows.loc[index, list(STUDY_FIELDS)] = ["already_broken", None, None, None]
         if row.get("breakout_watch_status") == "watch":
             if row.stage_label != "Stage 1/3":
                 status = "insufficient"
-            elif latest_close > row.breakout_price:
+            elif forming_high > row.breakout_price:
                 status = "already_broken"
             else:
                 continue
@@ -536,7 +560,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
-    apply_study_stock_rank(rows)
+    apply_market_leader_rank(rows)
     if completed_market:
         return rows
     study_types = Counter(row["asset_type_norm"] for row in rows if is_study_candidate(row))

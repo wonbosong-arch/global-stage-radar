@@ -43,6 +43,15 @@ The table measures the distance from the latest completed weekly close to
 that price. Stage 2A still requires a completed close above resistance and the
 existing upward trend test.
 
+The resistance bar is the first completed week that set that 15-week high.
+At least three completed weeks must follow it, and every one of their highs
+must stay at or below the line. A missing expected week restarts the count,
+and the forming week never counts. A completed weekly high above the
+previous resistance marks the watch as already broken, even when the close
+fell back. The higher wick then becomes the next resistance and needs its
+own three-week base. Repeated new highs therefore never qualify, while
+successive gains that stay below an established line can.
+
 The initial watch range is 0–5%. The latest eight weeks' high/low range can
 span at most 20%, the close must be at least 95% of the 30-week average, and
 the average's four-week slope must be at least −0.5%. Where required, the
@@ -51,10 +60,16 @@ improved from four weeks earlier. For stocks, a sector trailing the market
 requires the stock to outperform its sector. Volume stays in the snapshot as
 context. Freshness, price validation and research eligibility still apply.
 
+Individual stocks must also rank in the market's top 20% by 26-week return,
+using the same ranking as study candidates below. Countries, commodities and
+sectors are not ranked.
+
 The snapshot distinguishes neutral formations after an uptrend, established
-advances or closes already above resistance, stale data and insufficient
-evidence. A saved daily close above the expected level also removes the watch
-while the confirmed Stage continues to use only completed weekly bars. Both
+advances or highs already above resistance, a base shorter than three weeks,
+stocks outside the market leaders, stale data and insufficient evidence. Any
+saved daily high above the expected level in the forming week also removes
+the watch, even if the price later fell back. The confirmed Stage and its
+Stage 2A breakout continue to use completed weekly closes only. Both
 the list and the 3×3 charts support the same filters and favorites. The chart
 marks the expected price in the asset's quote currency.
 
@@ -87,13 +102,14 @@ A swing starts with a new 10-week high after a rise of at least 15% from the
 12-week low. Over the preceding six completed bars, require a close above
 the prior 10-week high or a reclaim of the 30-week SMA. A high becomes usable
 after two subsequent bars fail to exceed it. Use the highest unresolved
-qualified swing. A wick above that swing leaves the target in place until a
-completed weekly close breaks it. A missing expected week clears the carried
+qualified swing. Any completed weekly high above that swing breaks it, even
+when the close fell back. The breaking bar can then form the next swing,
+which must earn its own base. A missing expected week clears the carried
 swings. After 40 weeks, a swing can give way once eight successive closes
 have all remained below 80% of the swing price.
 
-Wait at least three weeks after the swing and for at least a 6% closing
-pullback. The target can be up to 10% above the current close for every
+Wait for at least three completed weekly bars after the swing bar, all with
+highs at or below it, and for at least a 6% closing pullback. The target can be up to 10% above the current close for every
 asset type. Price must be
 within 3% below the 30-week SMA or above it. The four-week SMA slope must be
 at least −1.5%, with a nonnegative or improving slope or a reclaim within
@@ -110,14 +126,15 @@ Individual stocks must also rank in the top 20% by the existing completed
 with valid returns and fresh data before applying the study signal or view
 filters. Count a listing once and prefer the operating row when both scopes
 are eligible. Take the first fifth rounded up to a whole listing, breaking
-ties by exchange and ticker. Breakout confirmation and the 5% breakout watch
-use their existing eligibility.
+ties by exchange and ticker. The 5% breakout watch reuses the same ranking.
+Breakout confirmation keeps its existing eligibility.
 
 The rule can qualify during an advancing Stage, a consolidation or a
 recovery. It continues to use the existing validated prices, research
-eligibility and freshness gates. A close above the target in the most recent
-saved daily session withholds the current study row while the weekly bar
-forms. Favorite registrations use the same asset ID in every discovery mode.
+eligibility and freshness gates. Any saved daily high above the target in
+the forming week withholds the current study row, even if the price later
+fell back. Forming-week sessions never change the completed-week entry
+comparison. Favorite registrations use the same asset ID in every discovery mode.
 
 ### New entries in Radar Sites
 

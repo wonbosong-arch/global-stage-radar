@@ -15,6 +15,8 @@ UNKNOWN_STAGE = "판정 보류 · 주봉 이력 부족"
 PREVIOUS_UNKNOWN = "이전 주 데이터 부족"
 LEGACY_ADVANCING_STAGES = frozenset(("Stage 2 후보", "Stage 2A 관찰 후보"))
 STUDY_MAX_GAP_PCT = 10
+# Completed weekly bars after the resistance bar, all with highs at or below it.
+MIN_BASE_BARS = 3
 
 
 def stage2_candidate_mask(rows):
@@ -235,6 +237,11 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
     w["trend_direction"] = directions
     w["prior_resistance"] = resistance
     w["next_resistance"] = w.high.groupby(segments).transform(lambda bars: bars.rolling(15).max())
+    # Bars since the first week that set that 15-week high. Later highs are at
+    # or below it, and a missing expected week restarts the window.
+    w["resistance_age"] = w.high.groupby(segments).transform(
+        lambda bars: bars.rolling(15).apply(lambda window: len(window) - 1 - np.argmax(window), raw=True)
+    )
     w["stage_ma30"] = sma30
     w["stage_slope4_pct"] = slope
     return w
@@ -263,16 +270,19 @@ def breakout_watch_history(w, *, market_required, is_stock):
     status = np.select(
         [
             w.stage_label.eq(UNKNOWN_STAGE),
-            w.stage_label.isin(ADVANCING_STAGES) | w.close.gt(w.prior_resistance),
+            # A completed bar's high above resistance counts as a breakout
+            # attempt even when the close fell back below it.
+            w.stage_label.isin(ADVANCING_STAGES) | w.high.gt(w.prior_resistance),
             w.stage_label.eq(NEUTRAL_STAGE) & w.trend_direction.eq(2),
             ~w.stage_label.eq(NEUTRAL_STAGE) | ~w.trend_direction.eq(4),
             ~(market_ready & sector_ready & base_range.notna()),
+            ~w.resistance_age.ge(MIN_BASE_BARS),
             gap_pct.gt(5 + 1e-9),
             base_range.gt(20) | w.close.lt(w.stage_ma30 * .95) | w.stage_slope4_pct.lt(-.5),
             ~(market_support & sector_support & base_range.notna()),
         ],
         ["insufficient", "already_broken", "stage3", "no_base", "insufficient",
-         "too_far", "loose_base", "weak_rs"],
+         "short_base", "too_far", "loose_base", "weak_rs"],
         default="watch",
     )
     return pd.DataFrame({
@@ -312,22 +322,22 @@ def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_M
             active.clear()
             segment_start = i
         peak = i - 2
-        # Two lower highs confirm the swing. A wick through a still-unbroken
-        # resistance does not move that resistance.
-        if (peak >= segment_start and possible and high[peak] >= max(high[peak + 1:i + 1])
-                and not any(prices[peak] <= high[p] < high[peak] for p in active)):
+        # Two lower highs confirm the swing. A high through an active swing
+        # has already retired it, so that bar can form the next resistance.
+        if peak >= segment_start and possible and high[peak] >= max(high[peak + 1:i + 1]):
             active.append(peak)
         # Keep a mature resistance while the market continues to trade near
         # it. A long-detached formation can give way to a newer swing.
         recent_ceiling = max(prices[max(segment_start, i - 7):i + 1])
         active = [p for p in active if weeks[i] - weeks[p] <= 40 or recent_ceiling >= .8 * high[p]]
-        broken[i] = bool(active) and prices[i] > max(high[p] for p in active)
-        active = [p for p in active if prices[i] <= high[p]]
+        # Any traded high above the resistance breaks it, including a wick.
+        broken[i] = bool(active) and high[i] > max(high[p] for p in active)
+        active = [p for p in active if high[i] <= high[p]]
         if active:
             peak = max(active, key=lambda p: (high[p], -p))
             anchors[i] = high[peak]
             peak_indices[i] = peak
-            peak_ages[i] = weeks[i] - weeks[peak]
+            peak_ages[i] = i - peak
             pullbacks[i] = 1 - min(prices[peak + 1:i + 1]) / high[peak]
 
     gap = (anchors / prices - 1) * 100
@@ -356,10 +366,10 @@ def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_M
     sector_support = rs_evidence(sector_rs) if is_stock else True
     ready = w.stage_ma30.notna() & w.stage_slope4_pct.notna()
     status = np.select(
-        [~ready, broken, np.isnan(anchors), (peak_ages < 3) | (pullbacks < .06),
+        [~ready, broken, np.isnan(anchors), peak_ages < MIN_BASE_BARS, pullbacks < .06,
          gap > max_gap_pct + 1e-9, ma_ratio.lt(1) & w.stage_slope4_pct.lt(-1.5),
          ~(support & price_recovery), ~(ready & market_support & sector_support)],
-        ["insufficient", "already_broken", "no_peak", "no_reset", "too_far", "downtrend",
+        ["insufficient", "already_broken", "no_peak", "short_base", "no_reset", "too_far", "downtrend",
          "weak_structure", "weak_rs"],
         default="candidate",
     )

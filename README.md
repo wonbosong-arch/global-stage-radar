@@ -38,9 +38,12 @@ CSV templates are in `data/`. Price history should include each stock and the be
   retain their own-trend exceptions. ETH is compared with BTC. Volume remains
   context. A change in relative strength can qualify a candidate independently
   of a new price trend.
-- Radar Sites' [study discovery](docs/stage-analysis.md#leading-study-candidates)
-  requires a breakout distance of 10% or less and limits stocks to the top
-  20% of their market by completed 26-week return.
+- Radar Sites' [breakout watch](docs/stage-analysis.md#stage-2a-breakout-watch)
+  and [study discovery](docs/stage-analysis.md#leading-study-candidates)
+  require a base of at least three completed weeks below the resistance high,
+  exclude any traded high above it including the forming week, and limit
+  stocks to the top 20% of their market by completed 26-week return. The
+  breakout distance is at most 5% for the watch and 10% for study.
 
 ## Data operating policy
 
