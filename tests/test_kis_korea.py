@@ -57,6 +57,19 @@ class KoreanProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "six-digit"):
             client.domestic_daily_bars("5930", max_pages=1, pause_seconds=0)
 
+    def test_kis_domestic_accepts_krx_alphanumeric_etf_code(self):
+        session = FakeSession({"rt_cd": "0", "output2": [{
+            "stck_bsop_date": "20261204", "stck_oprc": "100", "stck_hgpr": "101", "stck_lwpr": "99",
+            "stck_clpr": "100", "acml_vol": "1000",
+        }]})
+        client = KISDomesticPrices(app_key="test-key", app_secret="test-secret", session=session)
+        result = client.domestic_daily_bars("0162Y0", max_pages=1, pause_seconds=0)
+        self.assertEqual(result.iloc[0]["symbol"], "0162Y0")
+        self.assertEqual(session.calls[0]["params"]["FID_INPUT_ISCD"], "0162Y0")
+        for bad in ("AB1234", "01620", "0162Y01"):
+            with self.assertRaisesRegex(ValueError, "six-digit"):
+                client.domestic_daily_bars(bad, max_pages=1, pause_seconds=0)
+
     def test_korea_provider_supports_krx_stocks(self):
         class StubClient:
             def domestic_daily_bars(self, symbol, exchange="KRX", max_pages=5):

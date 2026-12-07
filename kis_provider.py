@@ -7,6 +7,7 @@ using this adapter in a hosted/public service.
 from __future__ import annotations
 
 import os
+import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -242,8 +243,9 @@ class KISDomesticPrices(KISOverseasPrices):
         exchange_map = {"KRX": "J"}
         if not symbol or exchange.strip().upper() not in exchange_map:
             raise ValueError("KIS Korea adapter currently supports KRX only (exchange=KRX).")
-        if not symbol.isdigit() or len(symbol) != 6:
-            raise ValueError("Korean stock/ETF symbol must be a six-digit code, e.g. 005930.")
+        # KRX issues alphanumeric short codes (four digits then two digits/letters) for newer ETFs.
+        if not re.fullmatch(r"\d{4}[0-9A-Z]{2}", symbol):
+            raise ValueError("Korean stock/ETF symbol must be a six-digit code (digits, or KRX letters in the last two places), e.g. 005930.")
         cursor = end_date or datetime.now().strftime("%Y%m%d")
         all_rows: list[dict[str, Any]] = []
         for _ in range(max(1, min(int(max_pages), 10))):
