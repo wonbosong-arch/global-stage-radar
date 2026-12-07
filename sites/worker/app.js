@@ -79,6 +79,9 @@ const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [k
   chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {}, candidateMode: "confirmed",
 }]));
 views.stocks.market = us;
+// Stage 2 candidates open on study candidates, new entries only; users can change both.
+views.stage2.candidateMode = "study";
+views.stage2.fresh = true;
 try {
   const saved = JSON.parse(localStorage.getItem("radar-sites-view-preferences") || "{}");
   for (const [key, state] of Object.entries(views)) {

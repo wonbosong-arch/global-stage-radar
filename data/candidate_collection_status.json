@@ -1,8 +1,8 @@
 {
   "status": "partial_success",
-  "started_at_utc": "2026-11-26T03:52:09.340451+00:00",
-  "finished_at_utc": "2026-11-26T03:52:22.812307+00:00",
-  "discovered_at_kst": "2026-11-26",
+  "started_at_utc": "2026-12-06T23:02:40.713979+00:00",
+  "finished_at_utc": "2026-12-06T23:02:53.044207+00:00",
+  "discovered_at_kst": "2026-12-07",
   "minimum_stock_market_cap_usd": 1000000000,
   "existing_candidate_count": 2371,
   "normalized_ranking_rows": 330,
@@ -14,9 +14,9 @@
   "new_candidates_added": 0,
   "candidate_count_after_update": 2371,
   "ranking_reported_total_rows": {
-    "US_NAS": 5253,
-    "US_NYS": 2823,
-    "US_AMS": 4804
+    "US_NAS": 5249,
+    "US_NYS": 2820,
+    "US_AMS": 4805
   },
   "ranking_rows_returned_by_market": {
     "US_NAS": 200,
@@ -95,9 +95,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "5253",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "5249",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -160,9 +160,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "5253",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "5249",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -227,9 +227,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "2823",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "2820",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -292,9 +292,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "2823",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "2820",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -359,9 +359,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "4804",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "4805",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -424,9 +424,9 @@
         "output1": {
           "crec": "100",
           "nrec": "100",
-          "trec": "4804",
-          "stat": "휴장",
-          "t_rate": "1343.70",
+          "trec": "4805",
+          "stat": "무료실시간",
+          "t_rate": "1318.60",
           "curr": "USD",
           "zdiv": "4"
         },
@@ -483,7 +483,7 @@
       }
     ]
   },
-  "unranked_us_master_symbols_found": 6479,
+  "unranked_us_master_symbols_found": 6471,
   "unranked_us_master_path": "data/unranked_us_stock_master.csv",
   "market_errors": {},
   "partial_collection": true,
@@ -499,19 +499,16 @@
   ],
   "raw_ranking_rows": 330,
   "normalized_rows": 330,
-  "usdkrw_rate_used": 1343.7,
+  "usdkrw_rate_used": 1318.6,
   "usdkrw_rate_source": "KIS US market-cap ranking output1.t_rate",
-  "usdkrw_rate_date": "2026-11-26",
-  "kis_ranking_usdkrw_rate": 1343.7,
+  "usdkrw_rate_date": "2026-12-07",
+  "kis_ranking_usdkrw_rate": 1318.6,
   "note": "Discovery only. No candidate was activated. Unknown market caps and identities remain pending review. KRX USD cap screening is deferred if a fresh FX reference rate is unavailable.",
   "large_cap_review_candidates_added": 0,
-  "large_cap_review_candidates_available": 2267,
-  "large_cap_review_candidate_limit_per_run": 250,
-  "large_cap_review_candidate_total_limit": 2500,
-  "large_cap_review_candidates_status": "no_eligible_new_candidates",
+  "large_cap_review_candidates_available": 2268,
+  "large_cap_review_candidates_status": "skipped_stale_or_unverified_queue",
+  "large_cap_review_candidates_skip_reason": "secondary cap queue status is stale or future-dated (259.1 hours)",
   "large_cap_review_candidates_note": "No candidate is verified or activated by this intake.",
-  "large_cap_review_candidates_remaining_after_batch": 0,
-  "large_cap_review_candidates_last_intake_date": "2026-11-26",
   "large_cap_review_candidate_mappings_refreshed": 0,
-  "large_cap_review_candidates_queue_freshness": "fresh review-only cap queue"
+  "large_cap_review_candidates_queue_freshness": "secondary cap queue status is stale or future-dated (259.1 hours)"
 }
