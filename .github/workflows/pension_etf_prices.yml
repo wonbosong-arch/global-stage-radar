@@ -2,33 +2,25 @@ name: Private pension ETF list and closing prices
 
 on:
   workflow_dispatch:
-  push:
-    branches: [data-validation-mvp]
-    paths:
-      - .github/workflows/pension_etf_prices.yml
-  workflow_run:
-    workflows:
-      - Daily closing-price snapshot
-    types: [completed]
-    branches: [data-validation-mvp]
+  workflow_call:
+    inputs:
+      parent_holds_queue:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # Share the existing KIS queue so token use and rate limits stay serialized.
 concurrency:
-  group: daily-closing-price-snapshot
+  group: ${{ inputs.parent_holds_queue && format('pension_etf_prices-{0}', github.run_id) || 'daily-closing-price-snapshot' }}
   queue: max
   cancel-in-progress: false
 
 jobs:
   collect:
     name: Store pension ETF list and closes
-    if: >-
-      github.repository == 'wonbosong-arch/global-stage-radar' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.event != 'pull_request'))
+    if: github.repository == 'wonbosong-arch/global-stage-radar'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: radar-sites

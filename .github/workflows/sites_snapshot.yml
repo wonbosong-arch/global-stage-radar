@@ -12,6 +12,7 @@ on:
       - Manual pending-candidate price review v5
       - Daily crypto closing-price snapshot
       - Japan sector ETF candidate price observation
+      - Korea operating and pension ETF close
       - Private Mainland and Hong Kong ETF closing prices
       - Private pension ETF list and closing prices
       - Yahoo secondary market-cap inventory batch

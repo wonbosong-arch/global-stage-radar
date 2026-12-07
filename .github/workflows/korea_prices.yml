@@ -1,0 +1,37 @@
+name: Korea operating and pension ETF close
+
+# Scheduled by the Cloudflare Worker at 16:30 KST (07:30 UTC), Monday to Friday.
+# Separate from the other market workflows; all wait in the shared KIS queue.
+on:
+  workflow_dispatch:
+    inputs:
+      scheduled_at:
+        description: Scheduled UTC time supplied by the Cloudflare Worker (07:30 UTC weekday)
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  operating-close:
+    uses: ./.github/workflows/daily_prices.yml
+    with:
+      scheduled_at: ${{ inputs.scheduled_at }}
+      korea_close: true
+    secrets: inherit
+
+  pension-etf:
+    # A failed or partial operating close must not discard the pension collection.
+    needs: operating-close
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/pension_etf_prices.yml
+    with:
+      parent_holds_queue: true
+    secrets: inherit

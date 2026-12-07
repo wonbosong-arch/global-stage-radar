@@ -143,7 +143,12 @@ def main() -> int:
     universe = universe[~universe["exchange"].astype(str).str.upper().eq("CRYPTO")].copy()
     existing = pd.read_csv(PRICES_PATH) if PRICES_PATH.exists() else pd.DataFrame()
     japan_close = os.environ.get("JAPAN_CLOSE") == "true"
-    status_path = STATUS_PATH.with_name("japan_operating_prices_status.json") if japan_close else STATUS_PATH
+    korea_close = os.environ.get("KOREA_CLOSE") == "true"
+    status_path = STATUS_PATH
+    if japan_close:
+        status_path = STATUS_PATH.with_name("japan_operating_prices_status.json")
+    elif korea_close:
+        status_path = STATUS_PATH.with_name("korea_operating_prices_status.json")
     # A retry must remain possible after a partial failure; do not gate on the
     # previous run date. Merge by (date, symbol) to make publication idempotent.
     now_kst = datetime.now(ZoneInfo("Asia/Seoul"))
@@ -165,6 +170,17 @@ def main() -> int:
             write_step_outputs(closed="true")
             return 0
         universe = universe[universe["exchange"].eq("TSE")]
+    elif korea_close:
+        if slot is None:
+            raise ValueError("Korea operating prices require a scheduled Korea close")
+        if scheduled_session_date("KRX", slot) != slot.date().isoformat():
+            print(json.dumps({"scheduled_slot": scheduled_slot, "closed": True}))
+            write_step_outputs(closed="true")
+            return 0
+        universe = universe[universe["exchange"].eq("KRX")]
+    else:
+        # Korean ETFs are collected only by the after-close Korea workflow.
+        universe = universe[~universe["exchange"].astype(str).str.upper().eq("KRX")]
     expected_by_exchange = {
         exchange: scheduled_session_date(str(exchange), slot) for exchange in universe["exchange"].unique()
     } if slot else {}

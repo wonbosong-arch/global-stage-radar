@@ -31,7 +31,7 @@ class DailyPriceRefreshTests(unittest.TestCase):
             {"symbol": "2644", "exchange": "TSE", "market": "Japan", "asset_type": "sector_etf"},
             {"symbol": "EWJ", "exchange": "NYS", "market": "Japan", "asset_type": "market_etf"},
         ])
-        slot = "2026-11-27T07:30:00+00:00"
+        slot = "2026-11-27T08:30:00+00:00"
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "KIS_APP_KEY": "mock", "KIS_APP_SECRET": "mock", "JAPAN_CLOSE": "true",
             "SCHEDULED_SLOT": slot, "GITHUB_OUTPUT": str(Path(directory) / "outputs"),
@@ -72,6 +72,43 @@ class DailyPriceRefreshTests(unittest.TestCase):
             saved = pd.read_csv(prices)
             self.assertEqual(saved.loc[saved.symbol.eq("EWJ"), "close"].tolist(), [30])
             self.assertEqual(json.loads(operating_status.read_text()), {})
+
+    def test_korea_close_collects_only_krx_and_morning_run_skips_krx(self):
+        universe = pd.DataFrame([
+            {"symbol": "069500", "exchange": "KRX", "market": "Korea", "asset_type": "market_etf"},
+            {"symbol": "SPY", "exchange": "NYS", "market": "US", "asset_type": "market_etf"},
+        ])
+        slot = "2026-11-27T07:30:00+00:00"
+        for korea_close, expected_fetch in (("true", ["069500"]), ("", ["SPY"])):
+            with self.subTest(korea_close=korea_close), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                "KIS_APP_KEY": "mock", "KIS_APP_SECRET": "mock", "KOREA_CLOSE": korea_close,
+                "SCHEDULED_SLOT": slot if korea_close else "2026-11-26T22:00:00+00:00",
+                "GITHUB_OUTPUT": str(Path(directory) / "outputs"),
+            }):
+                prices = Path(directory) / "daily_prices.csv"
+                status = Path(directory) / "daily_prices_status.json"
+                pd.DataFrame([{"symbol": "SPY", "date": "2026-11-25", "close": 30}]).to_csv(prices, index=False)
+                with (
+                    patch.object(refresh, "read_universe", return_value=universe),
+                    patch.object(refresh, "PRICES_PATH", prices),
+                    patch.object(refresh, "STATUS_PATH", status),
+                    patch.object(refresh, "KISDomesticPrices"),
+                    patch.object(refresh, "KISUSProvider") as us,
+                    patch.object(refresh, "KISKoreaProvider") as kr,
+                    patch.object(refresh, "datetime", wraps=datetime) as clock,
+                ):
+                    clock.now.return_value = datetime.fromisoformat(slot).astimezone(ZoneInfo("Asia/Seoul"))
+                    day = "2026-11-27" if korea_close else "2026-11-25"
+                    for provider in (us, kr):
+                        provider.return_value.fetch_daily.side_effect = lambda s, **_: pd.DataFrame(
+                            [{"symbol": s, "date": day, "close": 1}])
+                    refresh.main()
+                    fetched = [c.args[0] for p in (us, kr) for c in p.return_value.fetch_daily.call_args_list]
+                    self.assertEqual(fetched, expected_fetch)
+                    if korea_close:
+                        saved = json.loads((Path(directory) / "korea_operating_prices_status.json").read_text())
+                        self.assertEqual(saved["scheduled_completed_symbols"], ["069500"])
+                        self.assertFalse(status.exists())
 
     def test_asian_market_cutoff_excludes_in_progress_session_until_close(self):
         before_open = datetime(2026, 10, 28, 9, 30, tzinfo=ZoneInfo("Asia/Seoul"))
