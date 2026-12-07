@@ -36,6 +36,7 @@ from operating_stage_snapshot import CALENDARS, load_saved_inputs, operating_sta
 from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
+from sites.dashboard import build_dashboard, stage_series
 from stage_engine import ADVANCING_STAGES, STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
@@ -115,6 +116,14 @@ def apply_study_stock_rank(rows):
             row["study_status"] = "outside_market_leaders"
 
 
+class Buckets(defaultdict):
+    """Chart shards plus the compact weekly Stage panel used by the dashboard summary."""
+
+    def __init__(self):
+        super().__init__(dict)
+        self.panel = {}
+
+
 def bars(frame):
     if frame is None:
         return []
@@ -143,6 +152,8 @@ def add_histories(buckets, scope, frame, histories):
             key = row.id
             bucket = sha256(key.encode()).hexdigest()[:2]
             buckets[bucket][key] = {"daily": bars(daily), "weekly": bars(weekly)}
+            if hasattr(buckets, "panel"):
+                buckets.panel[key] = stage_series(weekly)
         rows.at[index, "price_available"] = True
         rows.at[index, "history_rows"] = len(daily)
         rows.at[index, "first_daily_date"] = pd.Timestamp(daily.date.min())
@@ -376,6 +387,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         row.pop("study_rs_observed", None)
     catalog["coverage"].update(discovery_counts(rows))
+    catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
     return catalog, buckets
 
@@ -423,7 +435,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         # Keep remaining operating assets available to the other menus.
         for column in ("return1w", "strength_change", "previous_ret26", "stage_comparable", "week_comparable"):
             operating[column] = operating.symbol.map(overview.drop_duplicates("symbol").set_index("symbol")[column])
-    buckets = None if completed_market else defaultdict(dict)
+    buckets = None if completed_market else Buckets()
     operating_histories = {
         symbol: (daily, weekly.get(symbol)) for symbol, daily in prices.groupby("symbol", sort=False)
     }

@@ -42,6 +42,29 @@ be found through asset search. Country-to-sector navigation uses the existing
 Kong index returns use the saved HKD series. The existing Mainland China return
 calculation still requires valid saved exchange rates for USD conversion.
 
+## Weekly dashboard
+
+The dashboard answers the weekly environment questions from one small `dashboard`
+object in the catalog. The snapshot builds it from the completed weekly Stage
+histories (`sites/dashboard.py`); the browser never downloads charts to compute it.
+Past weeks come from the shared Stage engine, which never reads later bars, and the
+current partial week is excluded, so a mid-week republication changes nothing.
+
+- Stage 2 ratio (markets, sectors, stocks) counts every Stage 2 subclass. The change
+  compares the same listings observed in both weeks. The 12-week trend uses one fixed
+  set observed in all 12 weeks. A missing history is shown as unavailable, never as 0.
+- Markets are the country representative ETFs listed in the US (USD; QQQ and global
+  ETFs excluded). Sectors are one representative ETF per country and sector, chosen
+  by the fixed priority in `COMMON_SECTORS`, never by return. Stocks follow the
+  operating or Stage-comparable research rule and are deduplicated by listing.
+- Global co-strength uses `COMMON_SECTORS`, the reusable common-sector mapping. A
+  sector needs two comparable markets and two Stage 2 markets. The strongest market
+  ranks 26-week returns only inside a group sharing one currency; otherwise it is
+  shown as not comparable. No exchange rates are added.
+- Leadership change ranks sector ETFs inside one country and currency (at least three
+  sectors) and reports the rank change from the prior completed week.
+- Entries and exits count Stage 2 vs not Stage 2 between two observed weeks only.
+
 ## Pension ETF menu
 
 The `연금 ETF` menu lists the retirement-pension ETFs from the official KIS list with
