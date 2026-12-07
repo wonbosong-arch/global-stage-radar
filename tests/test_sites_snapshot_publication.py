@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from sites.snapshot import (
-    add_histories, apply_discovery_entries, apply_study_stock_rank, complete_week_symbols,
+    add_histories, apply_discovery_entries, apply_market_leader_rank, complete_week_symbols,
     completed_week_ends, is_study_candidate, require_china_hk_histories, top_fifth,
 )
 from sites.upload import upload
@@ -40,11 +40,15 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
             stock("B", 1, scope="japan-research", market="Japan", exchange="TSE"),
             stock("ETF", -10, asset_type_norm="sector_etf"),
         ]
-        apply_study_stock_rank(rows)
+        apply_market_leader_rank(rows)
         self.assertEqual([row["id"] for row in rows if is_study_candidate(row)],
                          ["japan-research/TSE:B", "us-research/NAS:ETF"])
         self.assertEqual(rows[2]["study_status"], "outside_market_leaders")
-        self.assertTrue(all(row["stage2_candidate"] and row["breakout_watch_status"] == "watch" for row in rows))
+        self.assertTrue(all(row["stage2_candidate"] for row in rows))
+        # Breakout watch reuses the same market-wide leaders.
+        self.assertEqual([row["id"] for row in rows if row["breakout_watch_status"] == "watch"],
+                         ["operating/NAS:B", "japan-research/TSE:B", "us-research/NAS:ETF"])
+        self.assertEqual(rows[2]["breakout_watch_status"], "outside_market_leaders")
         self.assertEqual(top_fifth({"B": 12, "A": 12}), {"A"})
         self.assertEqual(top_fifth(dict.fromkeys("FEDCBA", -2)), {"A", "B"})
 
@@ -102,7 +106,7 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
                 "study_rs_observed": True, "study_status": "weak_structure" if symbol == "B" else "candidate",
                 "breakout_watch_status": "already_broken", "ret26_pct": ret, "market": "Japan", "exchange": "TSE",
             } for symbol, ret in zip("ABCDE", returns)]
-            apply_study_stock_rank(rows)
+            apply_market_leader_rank(rows)
             return {item["id"]: item for item in rows}
 
         prior = ranked(first, [15, 16, 8, 5, 2])
@@ -143,16 +147,16 @@ class SitesSnapshotPublicationTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "both required"):
                 require_china_hk_histories({"rows": rows})
 
-    def test_study_row_retains_its_own_level_until_a_saved_close_exceeds_it(self):
+    def test_study_row_retains_its_own_level_until_a_saved_high_exceeds_it(self):
         source = pd.DataFrame([{
             "symbol": "AAA", "exchange": "NAS", "stage_label": "Stage 2",
             "study_status": "candidate", "study_breakout_price": 100.0,
             "study_breakout_gap_pct": 10.0, "study_peak_date": pd.Timestamp("2026-01-02"),
         }])
-        data = {"date": pd.to_datetime(["2026-02-06", "2026-02-09"]), "high": [93, 104], "close": [91, 100.0]}
+        data = {"date": pd.to_datetime(["2026-02-06", "2026-02-09"]), "close": [91, 97.0]}
         for price in (100.0, 100.01):
             with self.subTest(price=price):
-                daily = pd.DataFrame({**data, "close": [91, price]})
+                daily = pd.DataFrame({**data, "high": [93, price]})
                 exported = add_histories(defaultdict(dict), "operating", source, {"AAA": (daily, None)})
                 row = exported.to_dict("records")[0]
                 self.assertEqual(is_study_candidate(row), price == 100.0)

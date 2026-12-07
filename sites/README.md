@@ -92,7 +92,9 @@ eligibility flag and supports each advancing sub-stage. The same menu offers
 The discovery selector also offers `스터디 후보`, which displays the earlier
 [prior-swing recovery signal](../docs/stage-analysis.md#leading-study-candidates)
 within 10% of the expected breakout. For stocks the snapshot applies the
-market-wide top 20% completed 26-week return rule before any UI filters.
+market-wide top 20% completed 26-week return rule to both modes before any
+UI filters. A saved daily high above the line in the forming week removes the
+row from either mode.
 The snapshot records the study count and asset-type breakdown. The shared
 `신규 진입만` filter uses the selected mode's
 [completed-week entry rule](../docs/stage-analysis.md#new-entries-in-radar-sites).

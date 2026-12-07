@@ -116,7 +116,7 @@ def replay(bundle, example_symbols=(), *, legacy=False):
             ["study_peak_date", "study_breakout_price"], sort=False,
         ):
             candidates = observations.loc[observations.study_status.eq("candidate")]
-            mature = observations.loc[~observations.study_status.isin(["insufficient", "no_reset"])]
+            mature = observations.loc[~observations.study_status.isin(["insufficient", "short_base", "no_reset"])]
             if mature.empty:
                 continue
             following = history.loc[mature.index[0] + 1:]
