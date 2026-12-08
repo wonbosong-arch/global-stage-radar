@@ -3,7 +3,8 @@
 const main = document.getElementById("main");
 const nav = document.getElementById("navigation");
 const title = Object.fromEntries([...nav.querySelectorAll("button")].map(button => [button.dataset.view, button.textContent]));
-const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 KIS 연구", "china-research": "중국·홍콩 ETF 연구", pension: "연금 ETF" };
+const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 KIS 연구", "china-research": "중국·홍콩 ETF 연구",
+  "china-stock-research": "중국·홍콩 KIS 연구", pension: "연금 ETF" };
 const hkLarge = "홍콩 상장 대형주";
 const stages2 = ["Stage 2A", "Stage 2", "Stage 2-", "Stage 2B", "Stage 2B-"];
 const legacyStages2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
@@ -21,6 +22,7 @@ const sectorNames = {
   Financials: "금융", Industrials: "산업재", "Information Technology": "정보기술",
   "Consumer Staples": "필수소비재", "Real Estate": "부동산", Utilities: "유틸리티",
   "Health Care": "헬스케어", Healthcare: "헬스케어", "Consumer Discretionary": "경기소비재",
+  "Properties and Construction": "부동산·건설", Telecommunications: "통신", Conglomerates: "복합기업",
   Semiconductors: "반도체", Automobiles: "자동차", Banks: "은행", "Capital Markets": "증권",
   Construction: "건설", Insurance: "보험", Batteries: "배터리", Biotechnology: "바이오",
   Consumer: "소비재", Internet: "인터넷", Technology: "기술", "Food Products": "식품",
@@ -963,6 +965,12 @@ function mainlandSectorSeries(rows, candidates) {
   });
 }
 
+// Hong Kong sector funds use the HK-listed scopes; HSCI stocks use one Hong Kong market.
+const hongKongMarkets = new Set([hkLarge, "홍콩 상장 중국기업", "홍콩"]);
+function sameStockMarket(item, row) {
+  return item.market === row.market || (hongKongMarkets.has(item.market) && hongKongMarkets.has(row.market));
+}
+
 function matchesSectorBenchmark(row, symbol) {
   return [row.sector_benchmark, row.proposed_sector_benchmark, row.suggested_sector_benchmark]
     .includes(symbol) || Boolean(row.theme_etfs?.includes(symbol));
@@ -1299,7 +1307,7 @@ function currentScale(state, assetId = null) {
 
 function getHistory(row) {
   if (!cache.has(row.id)) {
-    const snapshotId = row.scope === "china-research" && catalog.sources.china_retained
+    const snapshotId = ["china-research", "china-stock-research"].includes(row.scope) && catalog.sources.china_retained
       ? catalog.sources.china_retained.id : catalog.snapshot_id;
     const query = new URLSearchParams({ id: row.id, snapshot: snapshotId });
     cache.set(row.id, get("/api/history?" + query).catch(error => {
@@ -1339,9 +1347,9 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   }
   if (category(row) === "sectors") {
     head.append(button("종목 보기 →", () => {
-      const exact = catalog.rows.some(item => category(item) === "stocks" && item.market === row.market
+      const exact = catalog.rows.find(item => category(item) === "stocks" && sameStockMarket(item, row)
         && matchesSectorBenchmark(item, row.symbol));
-      openView("stocks", { market: row.market, route: exact ? row.symbol : null, sectorRoute: true,
+      openView("stocks", { market: exact ? exact.market : row.market, route: exact ? row.symbol : null, sectorRoute: true,
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
         chosen: null, page: 0, listPage: 0, scroll: [0, 0] });
     }, { class: "drilldown" }));

@@ -97,6 +97,9 @@ function syntheticSnapshot() {
   stocks.push(row("9766", "stock", { ...japan, ...study, study_breakout_gap_pct: 2,
     name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
+  stocks.push(row("00700", "stock", { scope: "china-stock-research", market: "홍콩", exchange: "HKS", currency: "HKD",
+    name: "TENCENT", sector: "Information Technology", market_benchmark: "02800", sector_benchmark: "03033",
+    stage2_research_comparable: true }));
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
   stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
@@ -548,6 +551,15 @@ try {
       await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
       assert.equal(await table.locator('[aria-selected="true"] td.col-stage_label').textContent(), "보류");
       await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await chart.filter({ hasText: /^2640$/ }).waitFor();
+      await marketFilter.selectOption("홍콩 상장 대형주");
+      await table.getByRole("button", { name: "홍콩 · 기술주", exact: true }).click();
+      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      assert.equal(await marketFilter.inputValue(), "홍콩");
+      assert.equal(new URL(page.url()).searchParams.get("benchmark"), "03033");
+      assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["00700"]);
+      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await marketFilter.selectOption("Japan");
       await chart.filter({ hasText: /^2640$/ }).waitFor();
     }
     await navigate("종목");

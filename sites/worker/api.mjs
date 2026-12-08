@@ -5,8 +5,8 @@ const verifiedEmail = "oai-authenticated-user-email";
 const filePattern = /^(catalog|bars-[a-f\d]{2})\.json\.gz$/;
 const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
-const assetPattern = /^(operating|us-research|japan-research|china-research|pension)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
-const scopes = ["operating", "us-research", "japan-research", "china-research", "pension"];
+const assetPattern = /^(operating|us-research|japan-research|china-research|china-stock-research|pension)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
+const scopes = ["operating", "us-research", "japan-research", "china-research", "china-stock-research", "pension"];
 const noCache = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
 const tools = [
@@ -165,15 +165,18 @@ async function data(env) {
       stage_comparable: false, previous_stage_label: null, market_rs_26w_pct: null, hk_wide_rs_26w_pct: null,
     }]));
     catalog.rows = [...catalog.rows.filter(row => !retained.has(row.id)), ...retained.values()];
-    catalog.coverage.china_hk_research_histories = retained.size;
+    catalog.coverage.china_hk_research_histories = [...retained.values()].filter(row => row.scope === "china-research").length;
     catalog.coverage.china_hk_research_stage_ready = 0;
     catalog.sources = { ...catalog.sources, china_hong_kong: false, china_retained: china };
   }
   return { ...catalog, snapshot_id: pointer.id };
 }
 
-function chinaHistoryRows(catalog) {
-  return catalog.rows.filter(row => row.scope === "china-research" && row.price_available === true);
+const chinaScopes = new Set(["china-research", "china-stock-research"]);
+const chinaEtfScope = new Set(["china-research"]);
+
+function chinaHistoryRows(catalog, scopes = chinaScopes) {
+  return catalog.rows.filter(row => scopes.has(row.scope) && row.price_available === true);
 }
 
 function snapshotReference({ id, as_of, source_commit }) {
@@ -188,7 +191,9 @@ async function history(env, pointerId, assetId) {
   return group[assetId];
 }
 
-const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
+const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|china_stocks\.json|china_stock_prices_(?:shs|szs|hks)\.csv\.gz|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
+// Private CSI 800/HSCI roster and per-venue price files are updated in place.
+const chinaStockFile = /^(?:china_stocks\.json|china_stock_prices_(?:shs|szs|hks)\.csv\.gz)$/;
 
 const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.csv|japan_stock_prices\.csv|topix500\.json|topix500_prices\.csv\.gz)$/;
 
@@ -212,7 +217,7 @@ async function ingestSource(request, env, url) {
   if (request.method !== "PUT") throw new HttpError(405, "지원하지 않는 저장 작업입니다.");
   const previous = request.headers.get("if-match");
   const create = request.headers.get("if-none-match") === "*";
-  if (create === Boolean(previous) || (previous && ((!japan && !pension && file !== "current.json") || !/^"[a-z0-9]+"$/i.test(previous)))) {
+  if (create === Boolean(previous) || (previous && ((!japan && !pension && file !== "current.json" && !chinaStockFile.test(file)) || !/^"[a-z0-9]+"$/i.test(previous)))) {
     throw new HttpError(400, "비공개 저장 조건을 확인하세요.");
   }
   const expected = request.headers.get("x-radar-sha256");
@@ -282,7 +287,7 @@ async function ingest(request, env, url, owner) {
       throw new HttpError(422, "분석 카탈로그 검증에 실패했습니다.");
     }
     const previous = await env.BUCKET.get("current.json");
-    let china = chinaHistoryRows(catalog).length ? snapshotReference(manifest) : null;
+    let china = chinaHistoryRows(catalog, chinaEtfScope).length ? snapshotReference(manifest) : null;
     if (previous) {
       const active = await previous.json();
       if (active.id === id) return json({ published: true, id });
@@ -292,7 +297,7 @@ async function ingest(request, env, url, owner) {
         if (Object.hasOwn(active, "china_snapshot")) china = active.china_snapshot;
         else {
           const activeCatalog = await readGzip(env, inputKey(active.id, "catalog.json.gz"));
-          if (chinaHistoryRows(activeCatalog).length) china = snapshotReference(active);
+          if (chinaHistoryRows(activeCatalog, chinaEtfScope).length) china = snapshotReference(active);
         }
       }
     }
@@ -432,7 +437,7 @@ async function callTool(name, args, env) {
     const period = args.period ?? "weekly";
     if (!["weekly", "daily"].includes(period)) throw new HttpError(400, "차트 기간을 확인하세요.");
     const { pointer } = await current(env);
-    const retained = typeof args.id === "string" && args.id.startsWith("china-research/")
+    const retained = typeof args.id === "string" && chinaScopes.has(args.id.split("/")[0])
       && pointer.china_snapshot && pointer.china_snapshot.id !== pointer.id;
     const source = retained ? pointer.china_snapshot : pointer;
     const prices = await history(env, source.id, args.id ?? "");

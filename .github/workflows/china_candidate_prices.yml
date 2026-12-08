@@ -7,6 +7,10 @@ on:
         description: Scheduled UTC time supplied by the Cloudflare Worker
         required: false
         type: string
+      stock_action:
+        description: "CSI 800/HSCI stocks: import, backfill batch 1-10, enable or disable scheduled refresh"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -19,8 +23,9 @@ concurrency:
 jobs:
   observe:
     name: Store Mainland and Hong Kong closes
+    if: inputs.stock_action == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 55
     environment: radar-sites
     steps:
       - uses: actions/checkout@v4
@@ -44,9 +49,52 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_china_hong_kong_prices.py
+      - name: Update admitted CSI 800 and HSCI stock histories
+        id: stock_collection
+        if: ${{ !cancelled() && github.ref == 'refs/heads/data-validation-mvp' }}
+        timeout-minutes: 33
+        env:
+          SCHEDULED_AT: ${{ inputs.scheduled_at }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_china_stock_prices.py
       - name: Verify tracked prices were untouched
         if: always()
         run: git diff --exit-code HEAD -- data/
       - name: Report incomplete scheduled close after saving available prices
-        if: steps.private_collection.outputs.incomplete == 'true'
+        if: steps.private_collection.outputs.incomplete == 'true' || steps.stock_collection.outputs.incomplete == 'true'
         run: exit 1
+
+  stock-setup:
+    name: Prepare or backfill CSI 800 and HSCI stocks
+    if: github.ref == 'refs/heads/data-validation-mvp' && inputs.scheduled_at == '' && inputs.stock_action != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: radar-sites
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run one roster, backfill or schedule action
+        env:
+          CHINA_STOCK_ACTION: ${{ inputs.stock_action }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_china_stock_prices.py
+      - name: Verify tracked prices were untouched
+        if: always()
+        run: git diff --exit-code HEAD -- data/
