@@ -513,24 +513,18 @@ function addressOf(value) {
   return address.length <= 254 && emailPattern.test(address) ? address : null;
 }
 
-// Roles come only from the email header that the Sites gateway sets after sign-in,
-// checked against the owner and viewer addresses kept in deployment secrets. Any
-// missing, malformed or duplicated identity is treated as signed out.
+// Sites admits invited accounts. The verified email distinguishes the owner and
+// preserves existing favorites keys. Missing or malformed identity is signed out.
 async function principal(request, env) {
   const ownerEmail = addressOf(env.RADAR_OWNER_EMAIL);
   if (!ownerEmail) return { configured: false, role: null };
   const email = addressOf(request.headers.get(verifiedEmail));
   if (!email) return { configured: true, role: null };
   if (email === ownerEmail) return { configured: true, role: "owner", user: "owner" };
-  const viewers = new Set(String(env.RADAR_VIEWER_EMAILS ?? "").split(/[\s,;]+/).map(addressOf).filter(Boolean));
-  viewers.delete(ownerEmail);
-  // Favorites are keyed by a digest so the database never holds a viewer's address.
-  if (viewers.has(email)) return { configured: true, role: "viewer", user: "viewer:" + await hash(email) };
-  return { configured: true, role: "denied" };
+  return { configured: true, role: "viewer", user: "viewer:" + await hash(email) };
 }
 
 const signInRequired = "ChatGPT 계정 로그인이 필요합니다.";
-const notInvited = "이 계정은 GSR 이용 권한이 없습니다. 소유자에게 초대를 요청하세요.";
 const ownerOnly = "소유자 전용 기능입니다.";
 
 async function handler(request, env) {
@@ -549,7 +543,6 @@ async function handler(request, env) {
     return mcp(request, env, role);
   }
   if (!role) throw new HttpError(401, signInRequired);
-  if (role === "denied") throw new HttpError(403, notInvited);
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
   if (url.pathname === "/api/site-tools" || url.pathname === "/api/runtime") {
     if (!owner) throw new HttpError(403, ownerOnly);
