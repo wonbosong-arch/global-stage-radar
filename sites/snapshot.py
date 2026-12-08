@@ -276,8 +276,19 @@ def read_status(data):
                 "successful_symbols", "symbols_preserved_from_previous_snapshot", "latest_date",
                 "source", "rows", "symbol_count", "deferred_symbols", "error_count",
                 "failed_symbols", "missing_symbols", "fresh_data_symbol_count", "scheduled_slot",
+                "as_of_date_kst", "expected_session", "last_completed_scheduled_slot",
+                "last_intake_date_kst", "discovered_at_kst", "finished_at_utc", "status",
             ) if key in status
         }
+        dates = status.get("latest_date_by_symbol")
+        if "latest_date" not in statuses[name] and isinstance(dates, dict) and dates:
+            statuses[name]["latest_date"] = max(str(value) for value in dates.values())
+        if isinstance(errors, list) and errors:
+            # A short, symbol-level error log for the status page; texts are provider codes.
+            statuses[name]["error_log"] = [
+                {"symbol": str(item.get("symbol", "")), "error": str(item.get("error", item.get("category", "")))[:120]}
+                for item in errors[:30] if isinstance(item, dict)
+            ]
         if name in {"daily_prices", "candidate_daily_prices"}:
             statuses[name].setdefault("fresh_data_symbol_count", len(status.get("fresh_data_symbols", [])))
             statuses[name]["scheduled_completed_symbol_count"] = len(status.get("scheduled_completed_symbols", []))

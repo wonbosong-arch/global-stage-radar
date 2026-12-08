@@ -89,3 +89,31 @@
   .dash-sectors th:first-child { background: #f0f4f8; width: auto; }
   .dash-markets th { white-space: normal; line-height: 1.15; }
 }
+
+/* Data status: same cards and tables as the dashboard; only the state badges and details block are new. */
+.status-badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; font-weight: 700; border: 1px solid transparent; }
+.status-ok { color: var(--positive); background: #e4f2ea; border-color: #c4e0d0; }
+.status-error { color: var(--negative); background: #f9e6e8; border-color: #ecc3c7; }
+.status-late { color: #7a4b00; background: #fff1d6; border-color: #f0d79e; }
+.status-unknown { color: var(--secondary); background: #eef2f7; border-color: var(--border); }
+.status-jobs :is(th, td):first-child { white-space: normal; }
+.status-jobs td { overflow-wrap: anywhere; }
+.status-coverage .group-row th { height: 30px; background: #f7f9fc; font-size: 12px; text-align: right; }
+.status-coverage .group-row th:first-child { text-align: left; }
+.status-details > summary { cursor: pointer; font-size: 14px; font-weight: 700; }
+.status-details[open] > summary { margin-bottom: 8px; }
+.status-details h2 { margin: 12px 0 4px; }
+.status-details .metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+.status-details .metric { padding: 6px 9px; }
+.status-details .metric strong { font-size: 17px; }
+.status-details p { margin: 3px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.status-errors { margin: 0; padding-left: 18px; font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .status-jobs { font-size: 11.5px; }
+  .status-jobs :is(th, td) { white-space: normal; }
+}
+.status-badge { white-space: nowrap; }
+@media (max-width: 640px) {
+  .status-jobs td:nth-child(n+2) { white-space: nowrap; }
+  .status-badge { padding: 1px 6px; font-size: 11px; }
+}

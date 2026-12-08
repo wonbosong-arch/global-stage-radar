@@ -123,7 +123,11 @@ function syntheticSnapshot() {
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
-    us_research_histories: 105, us_research_stage_comparable: 105 }, status: {}, weekly_stage: {},
+    us_research_histories: 105, us_research_stage_comparable: 105 }, status: { daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", updated_at_kst: "2026-01-24T07:03:00+09:00",
+      requested_symbols: 3, error_count: 0, latest_date: "2026-01-23" },
+      candidate_daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", requested_symbols: 5, error_count: 1,
+      error_log: [{ symbol: "BAD", error: "empty_response" }] },
+      yahoo_master_cap_batch: { updated_at_utc: "2025-12-01T00:00:00+00:00", error_count: 0 } }, weekly_stage: {},
     rows: [...markets, ...sectors, ...stocks, ...pension] };
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
@@ -985,14 +989,35 @@ try {
     await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
     await navigate("관심 목록");
     await page.locator("tbody tr").first().waitFor();
-    await assertViewModeIcons(page.locator(".favorites-filter-panel"));
-    await page.locator(".favorites-filter-panel").getByRole("button", { name: "3×3" }).click();
+    await assertViewModeIcons(page.locator(".favorites-workspace .candidate-filter-panel"));
+    assert.deepEqual(await page.locator(".favorites-workspace .candidate-list-panel thead th").allTextContents(), ["☆", "이름", "Stage", "26주 수익률"]);
+    if (width === 1440) {
+      const [listBox, chartBox] = await Promise.all([".candidate-list-panel", ".chart"].map(selector =>
+        page.locator(".favorites-workspace " + selector).first().boundingBox()));
+      assert(Math.abs(listBox.height - chartBox.height) < 3, "favorites list and chart panels share one height");
+    }
+    if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/favorites-" + width + ".png" });
+    await page.locator(".favorites-workspace .candidate-filter-panel").getByRole("button", { name: "3×3" }).click();
     await page.locator(".grid-card").first().waitFor();
-    await page.locator(".favorites-filter-panel").getByRole("button", { name: "목록" }).click();
+    await page.locator(".favorites-workspace .candidate-filter-panel").getByRole("button", { name: "목록" }).click();
     await page.reload();
     await page.locator("tbody tr").first().waitFor();
     await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
+    await navigate("데이터 상태");
+    await page.locator(".status-workspace .status-jobs").first().waitFor();
+    assert.deepEqual(await page.locator(".status-workspace .dash-kpi-head strong").allTextContents(), ["3", "1", "2"]);
+    assert.deepEqual(await page.locator(".status-workspace .status-jobs").first().locator("thead th").allTextContents(),
+      ["수집 대상", "정기 수집 일정", "최근 수집 기준일", "수집 상태"]);
+    assert.deepEqual(await page.locator(".status-workspace .status-badge").allTextContents(), ["오류", "갱신 지연", "정상"]);
+    assert(await page.locator(".status-coverage tbody tr").count() > 0);
+    assert.equal(await page.locator(".status-details").getAttribute("open"), null);
+    assert((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, "no page-level horizontal scroll");
+    if (process.env.RADAR_SHOTS) {
+      await page.screenshot({ path: process.env.RADAR_SHOTS + "/status-" + width + ".png", fullPage: true });
+      await page.locator(".status-details > summary").click();
+      await page.screenshot({ path: process.env.RADAR_SHOTS + "/status-open-" + width + ".png", fullPage: true });
+    }
     assert.deepEqual(failures, []);
     console.log(JSON.stringify({ width, briefingMs, menus: 9, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
     await page.close();
