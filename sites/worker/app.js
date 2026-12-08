@@ -344,6 +344,7 @@ function tableColumns(view, rows) {
     sectors: ["sector", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
     stocks: ["ticker", "stage_label", "ret26_pct", "market_cap_usd", "ret1y_pct", "entry"],
     pension: ["name", "stage_label", "ret26_pct"],
+    favorites: ["name", "stage_label", "ret26_pct"],
     stage2: views.stage2.candidateMode !== "confirmed"
       ? ["name", "stage_label", "breakout_gap_pct", "ret26_pct",
         ...(views.stage2.candidateMode === "study" ? ["ret1y_pct"] : [])]
@@ -351,7 +352,7 @@ function tableColumns(view, rows) {
   };
   return ["favorite", ...(layout[view] || ["name", "ret26_pct", "stage_label", "ret1y_pct"]),
     ...["marketRS", "sectorRS", "slope4_pct", "ma30_distance_pct"].filter(key =>
-      view !== "overview" && view !== "pension" && rows.some(row => numeric(tableFields[key][1](row))))];
+      !["overview", "pension", "favorites"].includes(view) && rows.some(row => numeric(tableFields[key][1](row))))];
 }
 
 function showCellTooltip(control, container) {
@@ -865,37 +866,184 @@ function overview() {
   return node;
 }
 
+// Regular collection schedules (KST) mirror automation/stage-radar-scheduler.mjs; hours = how old a saved status may be
+// before the next regular run is considered overdue (weekend gaps included).
+const collectionJobs = {
+  daily_prices: ["운영 가격", "월~토 07:00", 60],
+  candidate_daily_prices: ["연구 후보 가격", "월~토 07:00", 60],
+  sector_benchmark_candidate_prices: ["업종 벤치마크", "월~토 07:00", 60],
+  crypto_daily_prices: ["BTC · ETH", "매일 09:15", 36],
+  korea_operating_prices: ["한국 운영 가격", "평일 16:30", 84],
+  japan_operating_prices: ["일본 운영 가격", "평일 17:30", 84],
+  japan_candidate_prices: ["일본 연구 후보", "평일 17:30", 84],
+  china_candidate_prices: ["본토 연구 파일 · 기존 저장", "평일 18:30", 84],
+  candidate_collection: ["후보 발굴", "월요일 07:00", 200],
+  yahoo_master_cap_batch: ["시가총액 보완", "월요일 07:00", 200],
+  large_cap_review_intake: ["대형주 검토", "월요일 07:00", 200],
+};
+
+function jobState(key, status) {
+  const stamp = status.updated_at_utc || status.generated_at_utc || status.finished_at_utc || status.updated_at_kst;
+  const updated = stamp ? Date.parse(stamp) : NaN;
+  const missing = Array.isArray(status.missing_symbols) ? status.missing_symbols.length : 0;
+  const errors = status.error_count ?? 0;
+  if (errors > 0 || missing > 0) return ["error", "오류"];
+  if (!Number.isFinite(updated)) return ["unknown", "확인 불가"];
+  const hours = (Date.parse(catalog.as_of) - updated) / 36e5;
+  if (!collectionJobs[key] || !Number.isFinite(hours)) return ["unknown", "확인 불가"];
+  return hours > collectionJobs[key][2] ? ["late", "갱신 지연"] : ["ok", "정상"];
+}
+
+function kstStamp(status) {
+  const stamp = status.updated_at_utc || status.generated_at_utc || status.finished_at_utc || status.updated_at_kst;
+  const time = stamp ? Date.parse(stamp) : NaN;
+  return Number.isFinite(time) ? new Date(time + 9 * 36e5).toISOString().replace("T", " ").slice(0, 16) + " KST" : "확인 불가";
+}
+
+function jobBaseDate(status) {
+  return status.latest_date || status.as_of_date_kst || status.expected_session || status.last_intake_date_kst
+    || status.discovered_at_kst || null;
+}
+
+const coverageMarkets = { Global: "글로벌", China: "중국(미국 상장 ETF)", Commodities: "원자재", Crypto: "가상자산", India: "인도",
+  Canada: "캐나다", Europe: "유럽", Taiwan: "대만", "Hong Kong": "홍콩(미국 상장 ETF)", Brazil: "브라질", Australia: "호주",
+  Mexico: "멕시코", "United Kingdom": "영국", Germany: "독일", France: "프랑스", Switzerland: "스위스", Singapore: "싱가포르",
+  Indonesia: "인도네시아", "South Africa": "남아프리카공화국" };
+const noStageLabel = /판정 보류|데이터 부족/;
+function coverageTable() {
+  const groups = new Map();
+  for (const row of catalog.rows) {
+    const scope = groups.get(row.scope) ?? new Map();
+    const market = coverageMarkets[row.market] || marketCaption(row.market) || "시장 미상";
+    const count = scope.get(market) ?? { assets: 0, charts: 0, stage: 0 };
+    count.assets += 1;
+    count.charts += row.price_available === true ? 1 : 0;
+    count.stage += row.stage_label && !noStageLabel.test(row.stage_label) ? 1 : 0;
+    scope.set(market, count);
+    groups.set(row.scope, scope);
+  }
+  const order = ["operating", "pension", ...Object.keys(scopes).filter(key => !["operating", "pension"].includes(key))];
+  const card = dashCard("데이터 커버리지", "운영 · 연금 ETF · 연구 자산을 따로 집계합니다.");
+  const wrap = div("dash-table-wrap");
+  const table = el("table", null, { class: "dash-table status-coverage" });
+  table.append(dashHead(["시장", "등록 자산", "차트 가능", "Stage 판정"]));
+  const body = el("tbody");
+  for (const scope of [...order, ...groups.keys()].filter((key, index, all) => all.indexOf(key) === index && groups.has(key))) {
+    const markets = groups.get(scope);
+    const total = [...markets.values()].reduce((sum, item) => ({ assets: sum.assets + item.assets,
+      charts: sum.charts + item.charts, stage: sum.stage + item.stage }), { assets: 0, charts: 0, stage: 0 });
+    const head = el("tr", null, { class: "group-row" });
+    head.append(el("th", (scopes[scope] || scope) + " 합계", { scope: "row" }),
+      ...[total.assets, total.charts, total.stage].map(value => el("th", number(value))));
+    body.append(head);
+    for (const [market, item] of [...markets].sort((a, b) => b[1].assets - a[1].assets)) {
+      const tr = el("tr");
+      tr.append(el("td", market), ...[item.assets, item.charts, item.stage].map(value => el("td", number(value), { class: "dash-num" })));
+      body.append(tr);
+    }
+  }
+  table.append(body);
+  wrap.append(table);
+  card.append(wrap);
+  return card;
+}
+
+function statusKpi(label, value, note) {
+  const card = div("card dash-kpi");
+  const head = div("dash-kpi-head");
+  head.append(el("span", label, { class: "dash-link" }), el("strong", number(value)));
+  card.append(head, el("small", note, { class: "dash-note" }));
+  return card;
+}
+
 function runtimeStatus() {
-  const node = div("section status-page");
-  node.append(heading("데이터 상태", "수집 기준일과 스냅샷 게시 시각은 서로 다를 수 있습니다."));
-  const metrics = div("metrics section");
+  const node = div("section analysis-page compact-workspace dashboard-workspace status-workspace");
+  node.append(el("h1", "데이터 상태", { class: "workspace-heading" }));
+  const jobs = Object.entries(catalog.status).map(([key, status]) => ({ key, status, state: jobState(key, status) }));
+  const count = name => jobs.filter(job => job.state[0] === name).length;
+  const bar = div("dash-bar");
+  bar.append(el("strong", "스냅샷 게시 " + (catalog.as_of || "—").replace("T", " ").slice(0, 16)),
+    el("span", "가격 기준일 " + date(catalog.latest_daily)),
+    dashInfo("수집 기준일(시장 거래일)과 스냅샷 게시 시각은 서로 다릅니다. 상태는 저장소에 기록된 수집 결과와 게시 시각을 비교한 값이며, 기록이 없는 항목은 확인 불가로 표시합니다."));
+  const kpis = div("dash-kpis");
+  kpis.append(statusKpi("전체 수집 작업", jobs.length, "저장된 수집 기록이 있는 작업"),
+    statusKpi("정상 수집", count("ok"), "오류 없이 정기 일정에 맞게 갱신됨"),
+    statusKpi("확인 필요", jobs.length - count("ok"), "오류 " + count("error") + " · 갱신 지연 " + count("late") + " · 확인 불가 " + count("unknown")));
+  node.append(bar, kpis);
+
+  const card = dashCard("수집 상태", "정기 수집 일정은 한국 시간(KST)입니다.");
+  const wrap = div("dash-table-wrap");
+  const table = el("table", null, { class: "dash-table status-jobs" });
+  table.append(dashHead(["수집 대상", "정기 수집 일정", "최근 수집 기준일", "수집 상태"]));
+  const body = el("tbody");
+  const rank = { error: 0, late: 1, unknown: 2, ok: 3 };
+  for (const job of [...jobs].sort((a, b) => rank[a.state[0]] - rank[b.state[0]])) {
+    const [name, schedule] = collectionJobs[job.key] || [job.key, "확인 불가"];
+    const tr = el("tr");
+    const badge = el("span", job.state[1], { class: "status-badge status-" + job.state[0] });
+    if (job.state[0] === "error") badge.title = "오류 " + number(job.status.error_count) + "건";
+    tr.append(el("td", name), el("td", schedule), el("td", jobBaseDate(job.status) ? date(jobBaseDate(job.status)) : "확인 불가"), el("td"));
+    tr.children[3].append(badge);
+    body.append(tr);
+  }
+  if (!jobs.length) {
+    const empty = el("tr");
+    empty.append(el("td", "저장된 수집 기록이 없습니다.", { colspan: "4" }));
+    body.append(empty);
+  }
+  table.append(body);
+  wrap.append(table);
+  card.append(wrap);
+  node.append(card, coverageTable());
+
+  const details = el("details", null, { class: "card status-details" });
+  details.append(el("summary", "상세 정보 · 수집 작업별 현황, 오류 기록, 데이터 출처"));
+  const metrics = div("metrics");
   const labels = { operating_assets: "운영 분석 자산", operating_stage_ready: "운영 Stage 판정 가능",
     us_operating_stocks: "미국 운영 주식", us_research_rows: "미국 연구 목록",
     us_research_histories: "미국 연구 차트", us_research_stage_comparable: "미국 연구 Stage 비교",
-    japan_research_histories: "일본 ETF 연구 차트", china_hk_research_histories: "중국·홍콩 연구 차트",
-    china_hk_research_stage_ready: "중국·홍콩 연구 Stage 가능" };
+    japan_research_histories: "일본 ETF 연구 차트",
+    china_hk_research_histories: "중국·홍콩 연구 차트", china_hk_research_stage_ready: "중국·홍콩 연구 Stage 가능" };
   if (Object.hasOwn(catalog.coverage, "japan_stock_research_rows")) Object.assign(labels, {
     japan_stock_research_rows: "일본 종목 연구 목록", japan_stock_research_histories: "일본 종목 연구 차트",
     japan_stock_research_stage_ready: "일본 종목 연구 Stage 가능",
   });
   for (const [key, caption] of Object.entries(labels)) metrics.append(metric(caption, number(catalog.coverage[key])));
-  node.append(metrics, el("p", "스냅샷 " + catalog.as_of + " · GitHub " + catalog.source_commit),
+  details.append(metrics);
+  const table2 = el("table", null, { class: "dash-table status-jobs" });
+  table2.append(dashHead(["수집 작업", "갱신 시각", "요청", "성공", "오류", "보존"]));
+  const body2 = el("tbody");
+  const errorLines = [];
+  for (const job of jobs) {
+    const { status } = job;
+    const tr = el("tr");
+    tr.append(el("td", (collectionJobs[job.key] || [job.key])[0]),
+      el("td", kstStamp(status)),
+      ...[status.requested_symbols, status.successful_symbols ?? status.fresh_data_symbol_count, status.error_count,
+        status.symbols_preserved_from_previous_snapshot?.length].map(value => el("td", number(value), { class: "dash-num" })));
+    body2.append(tr);
+    for (const item of status.error_log || []) errorLines.push((collectionJobs[job.key] || [job.key])[0] + " · " + item.symbol + " · " + item.error);
+    if (!status.error_log?.length && status.failed_symbols?.length) {
+      errorLines.push((collectionJobs[job.key] || [job.key])[0] + " · 실패 " + status.failed_symbols.join(", "));
+    }
+    if (status.missing_symbols?.length) errorLines.push((collectionJobs[job.key] || [job.key])[0] + " · 누락 " + status.missing_symbols.join(", "));
+  }
+  table2.append(body2);
+  const jobWrap = div("dash-table-wrap");
+  jobWrap.append(table2);
+  details.append(el("h2", "수집 작업별 현황"), jobWrap, el("h2", "상세 오류 기록"));
+  if (errorLines.length) {
+    const list = el("ul", null, { class: "status-errors" });
+    for (const line of errorLines) list.append(el("li", line));
+    details.append(list);
+  } else details.append(el("p", "저장된 오류 기록이 없습니다.", { class: "muted" }));
+  details.append(el("h2", "데이터 출처"),
+    el("p", "스냅샷 " + catalog.as_of + " · GitHub " + catalog.source_commit),
     el("p", catalog.sources.nasdaq ? "Nasdaq 승인 분류 파일 · " + catalog.sources.nasdaq : "Nasdaq 승인 분류 자료 연결 대기"),
     el("p", catalog.sources.china_retained ? "중국·홍콩 저장 이력 유지 · 최신 갱신 미확인"
       : catalog.sources.china_hong_kong ? "중국·홍콩 비공개 스냅샷 연결됨" : "중국·홍콩 현지 가격 연결 대기"));
-  for (const note of catalog.sources.china_notes) node.append(el("p", note, { class: "muted" }));
-  for (const [key, status] of Object.entries(catalog.status)) {
-    const details = el("details", null, { class: "card details" });
-    const labels = { daily_prices: "운영 가격", candidate_daily_prices: "연구 후보 가격",
-      crypto_daily_prices: "BTC · ETH", japan_candidate_prices: "일본", china_candidate_prices: "본토 연구 파일 · 기존 저장",
-      sector_benchmark_candidate_prices: "업종 벤치마크", candidate_collection: "후보 발굴",
-      yahoo_master_cap_batch: "시가총액 보완", large_cap_review_intake: "대형주 검토" };
-    details.append(el("summary", (labels[key] || key) + " · 오류 " + number(status.error_count)),
-      el("p", "갱신 " + (status.updated_at_kst || status.updated_at_utc || status.generated_at_utc || "확인 대기")),
-      el("p", "요청 " + number(status.requested_symbols) + " · 성공 " + number(status.successful_symbols) + " · 보존 " +
-        number(status.symbols_preserved_from_previous_snapshot?.length)));
-    node.append(details);
-  }
+  for (const note of catalog.sources.china_notes) details.append(el("p", note, { class: "muted" }));
+  node.append(details);
   return node;
 }
 
@@ -1020,10 +1168,10 @@ function listPage() {
   const isSector = active === "sectors";
   const isStock = active === "stocks";
   const isPension = active === "pension";
-  const compactWorkspace = isStage2 || isMarket || isSector || isStock || isPension;
   const isFavorites = active === "favorites";
+  const compactWorkspace = isStage2 || isMarket || isSector || isStock || isPension || isFavorites;
   const marketOnly = isStage2 && state.assetGroup === "markets";
-  if (isStage2 && state.market && !rows.some(row => row.market === state.market)) state.market = "";
+  if ((isStage2 || isFavorites) && state.market && !rows.some(row => row.market === state.market)) state.market = "";
   const marketRows = state.market ? rows.filter(row => inMarket(row, state.market)) : rows;
   if (isStage2 && (marketOnly || !marketRows.some(row => row.sector === state.sector))) state.sector = "";
   const query = state.query.trim().toLocaleLowerCase();
@@ -1041,8 +1189,7 @@ function listPage() {
     state.order, state.ascending);
   const node = div("section analysis-page");
   node.append(heading(title[active] || "전체 자산 검색"));
-  const filterBox = compactWorkspace ? div("candidate-filter-panel")
-    : isFavorites ? div("favorites-filter-panel") : node;
+  const filterBox = compactWorkspace ? div("candidate-filter-panel") : node;
   if (compactWorkspace) {
     node.classList.add("compact-workspace", active + "-workspace");
     node.firstElementChild.classList.add("workspace-heading");
@@ -1085,12 +1232,12 @@ function listPage() {
     }
     node.append(global);
   }
-  if (compactWorkspace || isFavorites) node.append(filterBox);
-  const placeholder = isPension ? "ETF명·종목코드 검색" : isStage2 ? "이름·티커 검색" : isMarket ? "국가·원자재·티커 검색"
+  if (compactWorkspace) node.append(filterBox);
+  const placeholder = isPension ? "ETF명·종목코드 검색" : isStage2 || isFavorites ? "이름·티커 검색" : isMarket ? "국가·원자재·티커 검색"
     : active === "sectors" ? "업종명·티커 검색" : "종목명·심볼 검색";
   const search = el("form", null, { role: "search" });
   const textSearch = el("input", null, { type: "search", value: state.query, placeholder,
-    "aria-label": isStage2 ? placeholder : "이 목록에서 검색" });
+    "aria-label": isStage2 || isFavorites ? placeholder : "이 목록에서 검색" });
   search.addEventListener("submit", event => {
     event.preventDefault();
     if (search.isConnected && state.query !== textSearch.value) update("query", textSearch.value);
@@ -1121,14 +1268,14 @@ function listPage() {
     }, false));
     filter.append(select("자산 유형", state.assetGroup, candidateGroups, value => update("assetGroup", value), false));
   }
-  if (!isFavorites) filter.append(select("국가 / 시장", state.market, [["", compactWorkspace ? "전체 국가·시장" : "전체"], ...market], value => {
+  filter.append(select("국가 / 시장", state.market, [["", compactWorkspace ? "전체 국가·시장" : "전체"], ...market], value => {
     state.sector = "";
     state.route = null;
     update("market", value);
   }, !compactWorkspace));
   if (!marketOnly && (isFavorites || isMarket || active === "sectors" || active === "stocks" || isStage2 || isPension)) {
     filter.append(select(isFavorites ? "자산군" : isMarket ? "그룹" : "업종", state.sector,
-      [["", isStage2 || isSector || isStock || isPension ? "전체 업종" : isMarket ? "전체 그룹" : "전체"], ...allowedGroups], value => {
+      [["", isStage2 || isSector || isStock || isPension ? "전체 업종" : isMarket ? "전체 그룹" : isFavorites ? "전체 자산군" : "전체"], ...allowedGroups], value => {
         state.route = null;
         update("sector", value);
       }, !compactWorkspace));
@@ -1152,7 +1299,7 @@ function listPage() {
   }
   filterBox.append(filter);
 
-  const modes = compactWorkspace || isFavorites
+  const modes = compactWorkspace
     ? listViewControls(state.display, mode => update("display", mode, false))
     : div("controls segmented");
   if (compactWorkspace) {
@@ -1165,14 +1312,14 @@ function listPage() {
         button("전체 종목", () => { state.route = null; update("market", state.market); }));
       filterBox.append(links);
     }
-  } else if (!isFavorites) {
+  } else {
     for (const [mode, label] of Object.entries(listModes)) {
       modes.append(button(label, () => update("display", mode, false), { "aria-pressed": String(mode === state.display) }));
     }
   }
   filterBox.append(modes);
   if (!matches.length) {
-    node.append(notice("조건에 해당하는 자산이 없습니다."));
+    node.append(notice(isFavorites && !favorites.size ? "조건에 해당하는 자산이 없습니다. 다른 메뉴에서 ☆를 눌러 관심종목을 추가하세요." : "조건에 해당하는 자산이 없습니다."));
     return node;
   }
   const pageSize = 100;
@@ -1190,12 +1337,12 @@ function listPage() {
     const grid = div("grid");
     for (const row of matches.slice(state.page * 9, (state.page + 1) * 9)) grid.append(chartCard(row, state, true));
     node.append(grid);
-    if (end > 1) addPager(compactWorkspace || isFavorites ? node : modes, state.page, end, delta => {
+    if (end > 1) addPager(compactWorkspace ? node : modes, state.page, end, delta => {
       state.page += delta;
       render();
     }, compactWorkspace);
   } else {
-    const pagerTarget = compactWorkspace ? div("candidate-list-panel") : isFavorites ? node : modes;
+    const pagerTarget = compactWorkspace ? div("candidate-list-panel") : modes;
     if (paginated) {
       const move = delta => {
         state.listPage += delta;
@@ -1210,7 +1357,7 @@ function listPage() {
     const list = isMarket ? marketLists(matches, chosen.id, state) : makeTable(visible, chosen.id, selectAsset, state);
     if (compactWorkspace) {
       const table = list.querySelector("table");
-      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isStock ? 4 : isPension ? 4 : 5)));
+      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isStock || isPension || isFavorites ? 4 : 5)));
       pagerTarget.prepend(list);
     }
     split.append(compactWorkspace ? pagerTarget : list, chartCard(chosen, state));
