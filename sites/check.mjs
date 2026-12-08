@@ -129,6 +129,17 @@ assert.equal((await writeSource(sourcePath, "second", { "If-Match": version })).
 assert.equal((await writeSource(sourcePath, "outdated", { "If-Match": version })).status, 409);
 assert.equal((await writeSource(sourceFile, "replacement", { "If-Match": version })).status, 400);
 assert.equal((await invoke("/api/ingest/china-source/global-prices.csv", { headers: writer })).status, 400);
+for (const name of ["china_stocks.json", "china_stock_prices_shs.csv.gz", "china_stock_prices_hks.csv.gz"]) {
+  const stockSource = "/api/ingest/china-source/" + name;
+  assert.equal((await invoke(stockSource, { headers })).status, 403);
+  assert.deepEqual(await (await invoke(stockSource, { headers: writer })).json(), { missing: true });
+  assert.equal((await writeSource(stockSource, "synthetic stock", { "If-None-Match": "*" })).status, 200);
+  const stored = await invoke(stockSource, { headers: writer });
+  assert.equal(stored.headers.get("Cache-Control"), "private, no-store");
+  assert.equal((await writeSource(stockSource, "next", { "If-Match": stored.headers.get("ETag") })).status, 200);
+  assert.equal((await writeSource(stockSource, "outdated", { "If-Match": stored.headers.get("ETag") })).status, 409);
+}
+assert.equal((await invoke("/api/ingest/china-source/china_stock_prices_xxx.csv.gz", { headers: writer })).status, 400);
 const japanSource = "/api/ingest/japan-source/japan_candidate_prices.csv";
 assert.equal((await invoke(japanSource, { headers })).status, 403);
 assert.equal((await invoke(japanSource, { headers: writer })).status, 404);
