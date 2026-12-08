@@ -103,7 +103,7 @@ automation grants no additional rights or permission to expand those outputs.
 | 09:15 | 매일 | BTC·ETH 전일 UTC 완성 일봉 (Coinbase) | `15 0 * * *` |
 | 16:30 | 월~금 | 국내 운영 ETF 종가(KIS) → 연금 ETF 종가 (`korea_prices.yml`) | `30 7 * * 1-5` |
 | 17:30 | 월~금 | 일본 현지 운영·연구 ETF 및 기준 ETF 종가 (KIS) | `30 8 * * 1-5` |
-| 18:30 | 월~금 | 중국 본토·홍콩 현지 ETF 종가 (KIS), 공표된 참고 환율 (Frankfurter ECB) | `30 9 * * 1-5` |
+| 18:30 | 월~금 | 중국 본토·홍콩 현지 ETF 종가 (KIS), 공표된 참고 환율 (Frankfurter ECB), 정기 갱신이 켜진 CSI 800·HSCI 종목 | `30 9 * * 1-5` |
 
 - Cloudflare `stage-radar-scheduler`가 정기 실행을 요청하고 GitHub Actions가 실행한다. 07:00 워크플로는 운영·연구 수집과 월요일 발굴 순서가 끝날 때까지 기존 공유 KIS 큐를 유지한다. 한국, 일본, 중국·홍콩은 각각 독립 워크플로이며 같은 큐에서 순서대로 대기한다. 한국 워크플로는 국내 운영 ETF 후 연금 ETF를 수집하고(한국 거래일·휴장일 기준), 일본은 일본 거래일 기준으로 별도 수집한다. 가격 수집을 위한 push 실행은 없다. 기존 운영 유니버스의 일본 현지 ETF는 당일 오후에 갱신한다. 다음 운영 수집에서는 해당 종가가 저장된 종목을 건너뛴다.
 - 국내·해외 정기 수집과 통합 브랜치의 수동 KIS 수집은 공통 인증 모듈을 사용한다. 승인 후 전용 저장소를 설정하면 프로세스 간에 만료 전 토큰을 재사용한다. 저장 권한, 오류 시 동작 및 검증 범위는 [KIS 토큰 공유](KIS_SETUP.md#정기-수집의-kis-토큰-공유)를 참조한다.
@@ -156,6 +156,33 @@ JPX 목록과 KIS 가격은 인증된 Sites 비공개 저장 경로를 사용한
 [JPX 이용 조건](https://www.jpx.co.jp/english/term-of-use/index.html),
 [JPX 지수 라이선스](https://www.jpx.co.jp/english/markets/indices/licence/index.html),
 [Global X Japan 사이트 이용 조건](https://globalxetfs.co.jp/notice/index.html).
+
+### 중국 본토·홍콩 개별 종목 연구
+
+개인·비상업 연구용 유니버스는 중국 본토 [CSI 800](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000906)
+전체와 홍콩 [항셍종합지수(HSCI)](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsci)
+전체이며 시가총액 하한은 두지 않는다. CSI 공식 구성 파일과 항셍지수회사의 일일 구성 보고서를
+비공개 저장본에 기준일·원본 SHA-256과 함께 저장하고, 구성 종목 수는 CSI 800 800개와
+항셍지수회사가 공표한 HSCI 구성 수와 정확히 일치해야 한다. 중국 본토 매매 가능 여부는
+[HKEX 후강퉁·선강퉁 매수·매도 가능 목록](https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Eligible-Stocks/View-All-Eligible-Securities?sc_lang=en)과
+KIS 종목 마스터로, 홍콩은 KIS HKS 보통주 마스터로 확인한다. 매매 불가와 KIS 확인 불가 종목은 따로 집계한다.
+
+시장 기준은 중국 본토 510300(CSI 300), 홍콩 2800(항셍지수)이다. 2828(HSCEI)은 본토 기업 H주·레드칩만 포함하므로
+홍콩 상장 전 종목을 포함하는 HSCI에는 기존 홍콩 넓은 범위 기준인 2800을 쓴다. 중국 본토 종목은
+[CSI 지수 연계 상품 목록](https://www.csindex.com.cn/#/indices/indexProduct)에서 확인한 기존 업종 ETF의 추종 지수
+구성 파일에 포함된 경우에만 그 ETF에 연결하며, 여러 ETF에 포함되면 구성 종목 수가 가장 적은 지수의 ETF를 기본 업종으로 쓴다.
+같은 지수를 추종하는 512800/512700과 512170/159828은 각각 앞의 ETF로 연결한다. CSI 지수가 아닌 561380, 159755, 159732는
+공식 구성 파일이 없어 종목을 연결하지 않는다. 홍콩 종목은 항셍 산업분류를 업종명으로 표시하고, 항셍 TECH(03033)·
+항셍 바이오테크(03069) 구성 종목만 해당 ETF에 연결한다. 연결되지 않은 종목은 Stage를 표시하되 업종 상대강도가 없어
+기존 기준에 따라 Stage 2 후보에서 제외된다. A주·H주는 각각 별도 상장 종목으로 유지하며, 동일 발행사 식별은
+공식 근거 확인 후 추가한다.
+
+준비와 초기 수집은 기존 중국·홍콩 Actions 작업의 수동 입력 `stock_action`을 사용한다. `import`로 공식 목록을 가져오고,
+`1`~`10`으로 KIS 확인 종목의 초기 이력(조정 일봉 3쪽)을 150개씩 나눠 수집한다. 같은 번호를 다시 실행하면 이미 완료된
+거래일은 건너뛴다. 확인 후 `enable`로 기존 18:30 수집에 이력이 있는 종목의 누락 거래일 갱신을 추가하고 `disable`로
+종목 갱신만 멈춘다. 정기 갱신은 오래된 저장본부터 30분 예산 안에서 처리하고 남은 종목은 다음 실행에서 이어서 처리한다.
+KIS가 과거 조정주가를 정정하면 서로 다른 조정 기준을 잇지 않고 최근 3쪽 이력으로 교체한다. 목록과 가격은 인증된
+Sites 비공개 저장 경로(`china-source/china_stocks.json`, `china_stock_prices_{shs,szs,hks}.csv.gz`)에만 저장하고 실행 기록에는 건수만 남긴다.
 
 ## Tests
 

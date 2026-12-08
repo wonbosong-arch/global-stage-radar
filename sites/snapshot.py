@@ -20,6 +20,7 @@ from analysis_controls import analysis_metrics
 from candidate_refresh_state import validate_prices
 from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, mainland_session, sectors_for
 from china_private_delivery import sync
+from china_stock_research import SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
 from favorite_assets import asset_id
 from hong_kong_etf_research import completed_session
 from japan_sector_research import (
@@ -56,6 +57,7 @@ FIELDS = (
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
+    "broker_tradable", "index_membership",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
@@ -302,6 +304,39 @@ def china_snapshot_rows(rows, histories, operating_symbols):
     return result.loc[private_chart | ~result.symbol.isin(operating_symbols)].copy()
 
 
+def china_stock_snapshot_rows(buckets, china_stocks, china, china_history, now):
+    """CSI 800/HSCI research rows; sector names come from the linked local ETF rows."""
+    if china_stocks is None or china_stocks[0] is None:
+        return []
+    sector_names = dict(zip(china.symbol, china.sector))
+    stock_rows, stock_charts = china_research_stocks(*china_stocks, china_history, sector_names, now)
+    stock_rows = add_histories(buckets, CHINA_STOCK_SCOPE, analysis_metrics(stock_rows), stock_charts)
+    rows = wire_rows(mark_stale_closes(stock_rows, now))
+    for row in rows:
+        row["stage2_research_comparable"] = row["stage_ready"]
+    return rows
+
+
+def china_stock_coverage(rows):
+    """Per-market counts, each market reported independently."""
+    summary = {}
+    for key, index in (("mainland_csi800", "CSI 800"), ("hong_kong_hsci", "HSCI")):
+        members = [row for row in rows if row["index_membership"] == index]
+        if not members:
+            continue
+        summary.update({
+            f"{key}_members": len(members),
+            f"{key}_broker_tradable": sum(bool(row["broker_tradable"]) for row in members),
+            f"{key}_kis_master_verified": sum(bool(row["kis_master_verified"]) for row in members),
+            f"{key}_histories": sum(row["price_available"] for row in members),
+            f"{key}_stale_histories": sum(bool(row["data_stale"]) for row in members if row["price_available"]),
+            f"{key}_stage_ready": sum(bool(row["stage_ready"]) for row in members),
+            f"{key}_sector_linked": sum(bool(row["sector_benchmark"]) for row in members),
+            f"{key}_stage2_candidates": sum(bool(row["stage2_candidate"]) for row in members),
+        })
+    return summary
+
+
 def complete_week_symbols(prices, universe, end):
     """Find saved series with every expected session in the completed week."""
     import exchange_calendars as xcals
@@ -391,11 +426,11 @@ def discovery_counts(rows):
 
 
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
-          japan_stocks=None, topix=None, japan_legacy=None, pension_private=None):
+          japan_stocks=None, topix=None, japan_legacy=None, pension_private=None, china_stocks=None):
     statuses = read_status(data)
     inputs = dict(classification=classification, china_root=china_root, japan_private=japan_private,
                   japan_stocks=japan_stocks, topix=topix, japan_legacy=japan_legacy,
-                  pension_private=pension_private)
+                  pension_private=pension_private, china_stocks=china_stocks)
     catalog, buckets = build_projection(data, now, revision, **inputs)
     weeks = completed_week_ends(now)
     completed = {}
@@ -417,7 +452,8 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
 
 
 def build_projection(data, now, revision, *, classification, china_root, japan_private,
-                     japan_stocks, topix, japan_legacy=None, completed_market=None, pension_private=None):
+                     japan_stocks, topix, japan_legacy=None, completed_market=None, pension_private=None,
+                     china_stocks=None):
     as_of = now.date().isoformat()
     universe, prices = load_saved_inputs(data, now)
     # The deployed Streamlit process uses UTC for the operating as-of date.
@@ -533,6 +569,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     china, china_history, china_notes = load_explorer(
         china_root, now, include_study=True, completed_week=bool(completed_market),
     )
+    china_stock_rows = china_stock_snapshot_rows(buckets, china_stocks, china, china_history, now)
     china = china_snapshot_rows(china, china_history, operating.symbol)
     china["display_name"] = [market_asset_name(row) or row["name"] for row in china.to_dict("records")]
     china = add_histories(buckets, "china-research", analysis_metrics(china), china_history)
@@ -556,7 +593,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     stage2_symbols = set(candidate.index)
     for row in research_rows:
         row["stage2_research_comparable"] = row["symbol"] in stage2_symbols
-    rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china), *pension_rows]
+    rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china), *china_stock_rows, *pension_rows]
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
@@ -595,6 +632,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             japan_stock_research_stage_ready=sum(row["stage_ready"] for row in japan_stock_rows),
             japan_stock_research_stage2_candidates=sum(bool(row["stage2_candidate"]) for row in japan_stock_rows),
         )
+    summaries.update(china_stock_coverage(china_stock_rows))
     if topix:
         members = [row for row in japan_stock_rows if row["topix_size"]]
         summaries.update(
@@ -735,6 +773,13 @@ def main():
                 topix_prices = read_topix_prices(payload, now.date(), cutoff)
                 japan_legacy = japan_stocks
                 japan_stocks = merge_stock_prices(topix_prices, japan_stocks)
+        china_stocks = None
+        if args.china_from_site:
+            try:
+                china_stocks = load_private_stocks(SiteChinaStore(os.environ), now.date())
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, requests.RequestException) as error:
+                # Existing menus still publish when the private stock input is invalid.
+                print(f"::warning::Private China stock input unavailable ({type(error).__name__})")
         pension_private = None
         if args.pension_from_site:
             try:
@@ -743,7 +788,8 @@ def main():
                 print(f"::warning::Private pension ETF input unavailable ({type(error).__name__})")
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
                                  china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks,
-                                 topix=topix, japan_legacy=japan_legacy, pension_private=pension_private)
+                                 topix=topix, japan_legacy=japan_legacy, pension_private=pension_private,
+                                 china_stocks=china_stocks)
         if args.require_china_hk:
             require_china_hk_histories(catalog)
         write_bundle(output, catalog, buckets)
