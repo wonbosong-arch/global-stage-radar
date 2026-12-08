@@ -1,7 +1,8 @@
 import { page, script, styles, fonts } from "./assets.mjs";
 
-const identity = "oai-authenticated-user-id";
 const verifiedEmail = "oai-authenticated-user-email";
+// One plain address only: a joined or padded value means a second, untrusted copy of the header.
+const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+$/;
 const filePattern = /^(catalog|bars-[a-f\d]{2})\.json\.gz$/;
 const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
@@ -444,7 +445,7 @@ async function callTool(name, args, env) {
   throw new HttpError(404, "등록된 읽기 전용 도구가 아닙니다.");
 }
 
-async function mcp(request, env, user) {
+async function mcp(request, env, role) {
   const body = await parseJson(request, 16384);
   const { id, method, params } = body ?? {};
   const respond = result => json({ jsonrpc: "2.0", id: id ?? null, result });
@@ -458,7 +459,7 @@ async function mcp(request, env, user) {
   if (method === "notifications/initialized") return new Response(null, { status: 202, headers: noCache });
   if (method === "tools/list") return respond({ tools });
   if (method === "tools/call") {
-    if (!user) return error(-32001, "Authentication required");
+    if (!role) return error(-32001, "Authentication required");
     try {
       const result = await callTool(params?.name, params?.arguments ?? {}, env);
       return respond({ content: [{ type: "text", text: JSON.stringify(result) }] });
@@ -501,23 +502,54 @@ async function runtime(env) {
   return result;
 }
 
+function addressOf(value) {
+  if (typeof value !== "string") return null;
+  const address = value.trim().toLowerCase();
+  return address.length <= 254 && emailPattern.test(address) ? address : null;
+}
+
+// Roles come only from the email header that the Sites gateway sets after sign-in,
+// checked against the owner and viewer addresses kept in deployment secrets. Any
+// missing, malformed or duplicated identity is treated as signed out.
+async function principal(request, env) {
+  const ownerEmail = addressOf(env.RADAR_OWNER_EMAIL);
+  if (!ownerEmail) return { configured: false, role: null };
+  const email = addressOf(request.headers.get(verifiedEmail));
+  if (!email) return { configured: true, role: null };
+  if (email === ownerEmail) return { configured: true, role: "owner", user: "owner" };
+  const viewers = new Set(String(env.RADAR_VIEWER_EMAILS ?? "").split(/[\s,;]+/).map(addressOf).filter(Boolean));
+  viewers.delete(ownerEmail);
+  // Favorites are keyed by a digest so the database never holds a viewer's address.
+  if (viewers.has(email)) return { configured: true, role: "viewer", user: "viewer:" + await hash(email) };
+  return { configured: true, role: "denied" };
+}
+
+const signInRequired = "ChatGPT 계정 로그인이 필요합니다.";
+const notInvited = "이 계정은 GSR 이용 권한이 없습니다. 소유자에게 초대를 요청하세요.";
+const ownerOnly = "소유자 전용 기능입니다.";
+
 async function handler(request, env) {
   const url = new URL(request.url);
-  // The authenticated email header is supplied by the Sites gateway. The owner
-  // namespace gives the same favorites across user-ID and email-only requests.
-  const email = request.headers.get(verifiedEmail)?.trim().toLowerCase();
-  const ownerEmail = env.RADAR_OWNER_EMAIL?.trim().toLowerCase();
-  const owner = Boolean(ownerEmail && email === ownerEmail);
-  const user = ownerEmail ? (owner ? "owner" : null) : request.headers.get(identity);
   if (japanSourcePath.test(url.pathname) || pensionSourcePath.test(url.pathname)
       || url.pathname.startsWith("/api/ingest/china-source/")) {
     return ingestSource(request, env, url);
   }
+  const { configured, role, user } = await principal(request, env);
+  const owner = role === "owner";
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
-  if (url.pathname === "/mcp" && request.method === "POST") return mcp(request, env, user);
-  if (!user) throw new HttpError(401, "ChatGPT 계정 로그인이 필요합니다.");
+  if (!configured) throw new HttpError(503, "접근 설정이 완료되지 않았습니다. 소유자 계정 설정이 필요합니다.");
+  if (url.pathname === "/mcp" && request.method === "POST") {
+    // Viewers may use the dashboard but not the ChatGPT connector or its tools.
+    if (role && !owner) return json({ jsonrpc: "2.0", id: null, error: { code: -32003, message: ownerOnly } }, 403);
+    return mcp(request, env, role);
+  }
+  if (!role) throw new HttpError(401, signInRequired);
+  if (role === "denied") throw new HttpError(403, notInvited);
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
-  if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, user);
+  if (url.pathname === "/api/site-tools" || url.pathname === "/api/runtime") {
+    if (!owner) throw new HttpError(403, ownerOnly);
+    if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, role);
+  }
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");

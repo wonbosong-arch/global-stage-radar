@@ -32,6 +32,18 @@ summaries can be committed.
 
 These sources make the practical result clear: none of the above is automatically approved for a public production dashboard on the basis of a free API key. Confirm the applicable terms for private personal use as well.
 
+
+## Sharing with invited viewers
+
+Letting invited ChatGPT accounts open Radar Sites ([access roles](sites/README.md#access-and-roles))
+is third-party display, not personal consultation. As of 2026-12-08 no source in the
+published catalog has confirmed rights for it: KIS Open API prices and the Stage,
+return and RS values derived from them (KIS offers a separate partner program for
+serving others), Yahoo-based market-cap estimates (redistribution prohibited), the KIS
+pension ETF list, JPX/TOPIX lists and Coinbase candles (terms unreviewed). Viewer access
+therefore stays inactive (`RADAR_VIEWER_EMAILS` empty) until the owner confirms the
+applicable terms or accepts the decision explicitly, and that decision is recorded here.
+
 ## Gate 1 — rights and intended use
 - Confirm terms allow the exact purpose, audience, hosted dashboard, derived metrics, storage/cache, and CSV export.
 - Confirm whether public or private access changes the license requirements.
