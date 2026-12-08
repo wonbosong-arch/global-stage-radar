@@ -18,7 +18,7 @@ HOLD = dict(stage2_new_entry=False, stage2_candidate=False, stage2_rs_new_qualif
 
 def load_private_stocks(store, today):
     """Read the private roster and price shards; (None, empty) before the import."""
-    roster = read_roster(store.get(ROSTER, missing_ok=True)[0], today)
+    roster = read_roster(store.get(ROSTER, missing_ok=True, legacy_path_ok=True)[0], today)
     if roster is None:
         return None, pd.DataFrame()
     frames = []

@@ -253,7 +253,8 @@ def main():
         if action and not action.isdecimal():
             raise ValueError("Invalid China stock action")
         batch = int(action or 0)
-        roster = read_roster(store.get(ROSTER, missing_ok=True)[0], now.date())
+        # Before the Sites Worker allows the stock paths, the scheduled job is a no-op.
+        roster = read_roster(store.get(ROSTER, missing_ok=True, legacy_path_ok=not batch)[0], now.date())
         if roster is None:
             if batch:
                 raise ValueError("China stock roster has not been prepared")
