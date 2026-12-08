@@ -316,3 +316,21 @@ class ChinaStockSnapshotTests(TestCase):
         self.assertEqual((coverage["hong_kong_hsci_members"], coverage["hong_kong_hsci_histories"],
                           coverage["hong_kong_hsci_stage_ready"]), (500, 1, 1))
         self.assertEqual(china_stock_coverage([]), {})
+
+
+class PredeploymentWorkerTests(TestCase):
+    def test_scheduled_stock_step_is_a_no_op_until_the_worker_allows_its_paths(self):
+        import refresh_china_stock_prices
+
+        with patch("sites.china_store.writer_config", return_value=("https://example.invalid", {})), \
+                patch("sites.china_store.requests.get") as get:
+            response = get.return_value.__enter__.return_value
+            response.status_code = 400
+            response.json.return_value = {"error": "비공개 저장 경로를 확인하세요."}
+            with patch.dict("os.environ", {"CHINA_STOCK_ACTION": ""}):
+                self.assertEqual(refresh_china_stock_prices.main(), 0)
+            with patch.dict("os.environ", {"CHINA_STOCK_ACTION": "1"}):
+                self.assertEqual(refresh_china_stock_prices.main(), 1)
+            response.json.return_value = {"error": "other"}
+            with patch.dict("os.environ", {"CHINA_STOCK_ACTION": ""}):
+                self.assertEqual(refresh_china_stock_prices.main(), 1)

@@ -7,6 +7,11 @@ from china_private_delivery import MAX_BYTES
 from sites.upload import writer_config
 
 
+# Exact responses of a Worker deployed before a new private path was allowed:
+# the generic writer route and the private source route respectively.
+LEGACY_PATH_ERRORS = ({"error": "스냅샷 경로를 확인하세요."}, {"error": "비공개 저장 경로를 확인하세요."})
+
+
 class SiteInputStore:
     def __init__(self, credentials, source):
         origin, self.headers = writer_config(credentials)
@@ -19,7 +24,7 @@ class SiteInputStore:
                 # The previous Worker sends this exact response for an unrecognized
                 # writer path. Other client or gateway failures still block publishing.
                 try:
-                    if response.json() == {"error": "스냅샷 경로를 확인하세요."}:
+                    if response.json() in LEGACY_PATH_ERRORS:
                         return None, None
                 except ValueError:
                     pass
