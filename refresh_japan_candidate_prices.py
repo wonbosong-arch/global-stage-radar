@@ -307,10 +307,16 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
     if not batch:
         if histories_written:
             write_step_outputs(changed="true")
-        if counts:
+        # Retained adjustment conflicts are known holds: the saved history is protected and
+        # reported, but they alone do not make the scheduled close incomplete.
+        held = counts.get("retained_adjustment_conflict", 0)
+        if sum(counts.values()) - held:
             write_step_outputs(incomplete="true")
             print(f"::warning::TOPIX 500 {target}: {sum(counts.values())} symbol(s) not fully updated; "
                   "validated progress preserved.")
+        elif held:
+            print(f"::notice::TOPIX 500 {target}: {held} symbol(s) held for adjustment conflict; "
+                  "saved history preserved.")
     if "authentication_failed" in outcome.values():
         if batch:
             raise ValueError("KIS authentication failed during TOPIX collection")
