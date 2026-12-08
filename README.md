@@ -68,11 +68,9 @@ CSV templates are in `data/`. Price history should include each stock and the be
 - Preserve previously saved data and original observation dates. Flag retained
   history as stale when the expected completed session is missing and withhold
   new Stage-2 signals. See [Sites publication and recovery](sites/README.md#data-flow).
-- Keep API limits and credentials protected. Keep restricted or rights-uncertain
-  raw files, proprietary stock-level datasets, licensed index histories and
-  redistributable derived files out of public Git, CI artifacts and external
-  displays pending applicable permission. See the [provider rights checklist](DATA_PROVIDER_VALIDATION.md)
-  and [KIS credential setup](KIS_SETUP.md).
+- Keep API limits and credentials protected. See [KIS credential setup](KIS_SETUP.md).
+  The owner decided (2026-12-08) that data-rights uncertainty does not block
+  storing, sharing or displaying data; see the [provider notes](DATA_PROVIDER_VALIDATION.md).
 
 ### US market-cap sources
 
@@ -87,10 +85,8 @@ evidence and the existing review gates. A query or quote
 timestamp does not establish a market-cap as-of date.
 
 The current workflow writes secondary observations and review files to GitHub.
-Permission for the current public outputs requires separate confirmation.
-Public storage, redistribution and display must meet the applicable terms in the
-[provider rights checklist](DATA_PROVIDER_VALIDATION.md). The documented
-automation grants no additional rights or permission to expand those outputs.
+Provider terms are recorded in the [provider notes](DATA_PROVIDER_VALIDATION.md) for
+information; they do not gate storage, sharing or display (owner decision 2026-12-08).
 
 ## 정기 데이터 수집 일정
 
@@ -195,7 +191,6 @@ See [GLOBAL_EXPANSION_PLAN.md](GLOBAL_EXPANSION_PLAN.md) for the phased route to
 For the private Streamlit dashboard, see the [hosting guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
 and [credential setup](KIS_SETUP.md). For the protected Sites snapshot and its
 verification path, see [Sites operation and recovery](sites/README.md).
-Public live display requires the applicable provider and hosting permissions.
 
 Stage labels are research heuristics. The rules have not been backtested or
 proven profitable.

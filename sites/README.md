@@ -181,8 +181,8 @@ The Worker reads the email that Sites sets after ChatGPT sign-in and uses
 Without `RADAR_OWNER_EMAIL`, the dashboard answers 503. The unattended writer
 still uses the Sites bypass token and `RADAR_INGEST_SECRET` with no user identity.
 Keep client-supplied identity headers outside the trusted Sites identity boundary.
-See the [provider rights checklist](../DATA_PROVIDER_VALIDATION.md#sharing-with-invited-viewers)
-before changing the audience or adding data sources.
+Data-rights uncertainty does not gate the audience or new data sources
+([owner decision](../DATA_PROVIDER_VALIDATION.md#sharing-with-invited-viewers)).
 
 ## Verification and recovery
 

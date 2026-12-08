@@ -67,8 +67,8 @@ routing/model switching; separate API costs or external routers require approval
 - Follow [data operating policy](README.md#data-operating-policy) and linked provider,
   classification and Stage policies. Do not change Stage criteria or extrapolate
   market-specific policies without approval. The code repository is public: protect
-  credentials, private snapshots, user identifiers and rights-uncertain raw/derived
-  data in commits, logs, artifacts and external prompts.
+  credentials, private snapshots and user identifiers in commits, logs, artifacts and
+  external prompts. Data-rights uncertainty is not a sharing gate (owner, 2026-12-08).
 
 ## Execution, regression and resumption
 
