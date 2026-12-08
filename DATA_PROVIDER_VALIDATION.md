@@ -1,8 +1,8 @@
 # Market Data Provider Validation Checklist
 
-Status: **in progress**. No provider is approved for live public display.
+Status: **informational**. Provider terms below are recorded for reference; they do not block storage, sharing or display (owner decision 2026-12-08).
 
-## Why the license gate comes first
+## Background on provider terms (advisory)
 
 [The operating dashboard](README.md) serves personal, non-commercial research
 through private access. GitHub and public CI artifacts are public distribution
@@ -36,15 +36,15 @@ These sources make the practical result clear: none of the above is automaticall
 ## Sharing with invited viewers
 
 The owner confirmed on 2026-12-08 that all data then served by Radar Sites may be
-shared with invited viewers. This decision covers the existing private Sites
-audience and catalog. Check the applicable rights before adding new sources or
-expanding the audience beyond invited viewers.
+shared with invited viewers. On 2026-12-08 the owner further decided that no
+data-rights check gates new sources, a wider audience or public repository storage.
+The provider notes in this file are advisory.
 
-## Gate 1 — rights and intended use
+## Gate 1 — rights and intended use (advisory)
 - Confirm terms allow the exact purpose, audience, hosted dashboard, derived metrics, storage/cache, and CSV export.
 - Confirm whether public or private access changes the license requirements.
 - Confirm attribution requirements and exchange-level licensing.
-- Never commit API keys to GitHub. Use hosting secrets only after a provider is approved.
+- Never commit API keys to GitHub. Use hosting secrets.
 
 ## Gate 2 — data requirements
 - Daily adjusted OHLCV, preferably 5+ years of history.
@@ -85,9 +85,6 @@ for those accepted inputs.
 
 ## Decision rule
 
-Before enabling a new source, verify quality and rights for the exact use.
-Keep unapproved sources in approved local research, synthetic or user-supplied
-CSV workflows as applicable. [Existing private operation](README.md#data-operating-policy)
-continues within its approved scope. The [US market-cap policy](README.md#us-market-cap-sources)
-describes the existing Yahoo supplement. Its implementation does not establish
-rights to publish or redistribute its outputs.
+Before enabling a new source, verify data quality for the exact use. Rights notes
+are advisory (owner decision 2026-12-08). The [US market-cap policy](README.md#us-market-cap-sources)
+describes the existing Yahoo supplement.
