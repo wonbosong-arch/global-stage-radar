@@ -138,8 +138,7 @@ before and after a rejected write. A push to the migration branch triggers it.
 
 The Sites Worker serves a catalog and per-asset chart shards from private R2.
 The writer checks sizes and SHA-256 digests before atomically publishing a
-generation. D1 stores favorites. The Sites owner policy and verified owner
-identity protect reads. The unattended writer requires the Sites service token
+generation. D1 stores favorites per account. Reads follow the [access roles](#access-and-roles). The unattended writer requires the Sites service token
 and the separate ingestion secret. Before the first publication the signed-in
 owner can import a prepared snapshot from the private Site. The Worker checks
 the same manifest and each file's digest, then atomically commits the snapshot.
@@ -164,6 +163,37 @@ between, the cursor is refused with a message to restart. Omitting every
 option keeps the earlier behavior. A changed tool schema needs a Sites
 redeploy and a refresh of the MCP connection in ChatGPT. The browser route requires the
 same signed-in owner as the dashboard.
+
+## Access and roles
+
+The Sites sharing setting decides who reaches the Worker; the Worker then decides
+what each signed-in account may do. It reads only the `oai-authenticated-user-email`
+header that Sites sets after ChatGPT sign-in and compares it with two deployment
+secrets. No address is stored in Git, logs or D1.
+
+| Account | Dashboard, menus, charts | Favorites | MCP, page tools, diagnostics, uploads |
+| --- | --- | --- | --- |
+| Owner (`RADAR_OWNER_EMAIL`) | Yes | Own list (key `owner`, unchanged) | Yes |
+| Viewer (in `RADAR_VIEWER_EMAILS`) | Yes | Own list (key is a SHA-256 digest of the address) | No (403) |
+| Signed in, not listed | No (403, "이용 권한이 없습니다") | No | No |
+| Signed out or unreadable identity | No (401, "로그인이 필요합니다") | No | No |
+
+- `RADAR_VIEWER_EMAILS` holds comma-separated addresses. Unset or empty, only the owner
+  is served, which is the default. Removing an address ends that account's access at
+  the next request; removing the Sites invitation as well is recommended.
+- Without `RADAR_OWNER_EMAIL` the Site answers 503 to everyone except the writer.
+  `oai-authenticated-user-id` alone grants nothing.
+- The header must be one plain address. A joined, padded or otherwise malformed value,
+  such as a client copy that a proxy appended, counts as signed out.
+- The unattended writer uses the Sites bypass token plus `RADAR_INGEST_SECRET`, as before.
+- Sites documents the identity headers but not, as of 2026-12-08, that it removes
+  client-supplied copies. Before adding any viewer, confirm on the live Site that a
+  forged header sent from the owner's signed-in browser is ignored (the GPT deployment
+  instruction carries the exact check). If the forged address is honored, keep
+  `RADAR_VIEWER_EMAILS` empty.
+- Sharing with viewers is third-party display of provider data. Keep
+  `RADAR_VIEWER_EMAILS` empty until the owner records the rights decision in the
+  [provider rights checklist](../DATA_PROVIDER_VALIDATION.md#sharing-with-invited-viewers).
 
 ## Verification and recovery
 

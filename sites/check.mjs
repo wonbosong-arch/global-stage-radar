@@ -14,9 +14,23 @@ const wrap = entry => entry && ({
   body: new Blob([entry.value]).stream(),
   json: () => JSON.parse(new TextDecoder().decode(entry.value)),
 });
+// Minimal D1 stand-in for the three favorites statements the Worker issues.
+const saved = new Map();
+const DB = {
+  prepare: sql => ({ bind: (user, asset) => ({
+    all: async () => ({ results: [...(saved.get(user) ?? [])].map(asset_id => ({ asset_id })) }),
+    run: async () => {
+      const list = saved.get(user) ?? new Set();
+      if (sql.startsWith("INSERT")) list.add(asset); else if (sql.startsWith("DELETE")) list.delete(asset);
+      else throw new Error("unexpected statement");
+      saved.set(user, list);
+    },
+  }) }),
+};
 const env = {
   RADAR_INGEST_SECRET: "test-only",
   RADAR_OWNER_EMAIL: "owner@example.invalid",
+  DB,
   BUCKET: {
     get: async key => wrap(values.get(key)),
     head: async key => wrap(values.get(key)),
@@ -187,6 +201,89 @@ assert.equal(history.rows.length, 3);
 assert.ok(history.rows[2][0] > history.rows[1][0]);
 const forbidden = await rpc("tools/call", { name: "publish", arguments: {} });
 assert.equal(forbidden.isError, true);
+
+// Roles: owner, invited viewer, signed-in but not invited, signed out, forged and unset configuration.
+{
+  const viewerEnv = { ...env, RADAR_VIEWER_EMAILS: " Friend@Example.invalid, second@example.invalid;owner@example.invalid " };
+  const as = (email, path, options = {}, which = viewerEnv) => worker.fetch(new Request("https://private.invalid" + path, {
+    ...options, headers: { ...(email === undefined ? {} : { "oai-authenticated-user-email": email }), ...options.headers },
+  }), which);
+  const friend = "friend@example.invalid", second = "second@example.invalid", stranger = "stranger@example.invalid";
+  const owner = "OWNER@example.invalid";
+  const viewerPaths = ["/", "/app.js", "/app.css", "/api/catalog", "/api/favorites",
+    "/api/history?" + new URLSearchParams({ snapshot: catalog.snapshot_id, id: market.id })];
+  for (const path of viewerPaths) {
+    assert.equal((await as(owner, path)).status, 200, "owner " + path);
+    assert.equal((await as(friend, path)).status, 200, "viewer " + path);
+    assert.equal((await as(friend, path, {}, env)).status, 403, "viewer before activation " + path);
+    const denied = await as(stranger, path);
+    assert.equal(denied.status, 403, "stranger " + path);
+    assert.match((await denied.json()).error, /권한이 없습니다/);
+    const signedOut = await as(undefined, path);
+    assert.equal(signedOut.status, 401, "signed out " + path);
+    assert.match((await signedOut.json()).error, /로그인이 필요합니다/);
+    // A second copy of the identity header, or a non-address value, never matches anyone.
+    for (const forged of [owner + ", " + stranger, stranger + ", " + owner, friend + " " + owner, "owner", "<owner@example.invalid>"]) {
+      assert.equal((await as(forged, path)).status, 401, "forged " + forged + " " + path);
+    }
+    assert.equal((await worker.fetch(new Request("https://private.invalid" + path, {
+      headers: { "oai-authenticated-user-id": "anyone" } }), viewerEnv)).status, 401);
+  }
+  // Without the owner address the Site serves nobody instead of every signed-in account.
+  const unset = { ...viewerEnv, RADAR_OWNER_EMAIL: "" };
+  for (const path of ["/", "/api/catalog", "/api/favorites"]) {
+    assert.equal((await as(owner, path, {}, unset)).status, 503);
+    assert.equal((await worker.fetch(new Request("https://private.invalid" + path, {
+      headers: { "oai-authenticated-user-id": "anyone" } }), unset)).status, 503);
+  }
+  // Favorites stay separate per account, and the owner's saved list is the same key as before.
+  saved.set("owner", new Set(["operating/US:QQQ"]));
+  const favorites = async email => (await as(email, "/api/favorites")).json();
+  const change = (email, method, id) => as(email, "/api/favorites", { method, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }) });
+  assert.deepEqual(await favorites(owner), ["operating/US:QQQ"]);
+  assert.deepEqual(await favorites(friend), []);
+  assert.equal((await change(friend, "PUT", market.id)).status, 200);
+  assert.equal((await change(second, "PUT", "operating/US:IWM")).status, 200);
+  assert.deepEqual(await favorites(friend), [market.id]);
+  assert.deepEqual(await favorites("FRIEND@example.invalid"), [market.id]);
+  assert.deepEqual(await favorites(second), ["operating/US:IWM"]);
+  assert.deepEqual(await favorites(owner), ["operating/US:QQQ"]);
+  assert.equal((await change(friend, "DELETE", "operating/US:QQQ")).status, 200);
+  assert.deepEqual(await favorites(owner), ["operating/US:QQQ"]);
+  assert.equal((await change(stranger, "PUT", market.id)).status, 403);
+  assert.equal((await change(undefined, "PUT", market.id)).status, 401);
+  assert.ok([...saved.keys()].every(key => !key.includes("@")), "no address is stored");
+  // Viewers cannot reach the ChatGPT connector, the page tools, diagnostics or any upload route.
+  const call = (email, path) => as(email, path, { method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "market_data_status" } }) });
+  for (const email of [friend, stranger]) {
+    for (const path of ["/mcp", "/api/site-tools"]) {
+      const blocked = await call(email, path);
+      assert.equal(blocked.status, 403, email + " " + path);
+      assert.equal((await blocked.text()).includes("snapshot"), false);
+    }
+    const listed = await as(email, "/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    assert.equal(listed.status, 403);
+  }
+  assert.equal((await as(friend, "/api/runtime")).status, 403);
+  assert.notEqual((await as(owner, "/api/runtime")).status, 403);
+  assert.equal((await call(owner, "/mcp")).status, 200);
+  assert.ok(!(await (await call(owner, "/api/site-tools")).json()).result.isError);
+  assert.equal((await (await call(undefined, "/mcp")).json()).error.code, -32001);
+  const viewerUpload = { "Origin": "https://private.invalid", "X-Radar-Initial-Upload": "1", "X-Radar-SHA256": "0".repeat(64) };
+  for (const email of [friend, stranger, undefined]) {
+    assert.equal((await as(email, "/api/ingest/current")).status, 403);
+    assert.equal((await as(email, "/api/ingest/probe")).status, 403);
+    assert.equal((await as(email, prefix(manifest.id) + "publish", { method: "POST", headers: viewerUpload,
+      body: JSON.stringify(manifest) })).status, 403);
+    assert.equal((await as(email, prefix(manifest.id) + manifest.files[0].name, { method: "PUT", headers: viewerUpload,
+      body: "x" })).status, 403);
+    assert.equal((await as(email, "/api/ingest/pension-source/pension_etf_status.json")).status, 403);
+  }
+  // The unattended writer keeps working through the bypass token, which carries no identity.
+  assert.equal((await as(undefined, "/api/ingest/current", { headers: writer })).status, 200);
+}
 
 if (!bundle) {
   const activeCatalog = JSON.parse(gunzipSync(files.get("catalog.json.gz")));
