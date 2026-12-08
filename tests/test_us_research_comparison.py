@@ -163,7 +163,8 @@ def test_specialist_sector_charts_and_related_stock_route(monkeypatch):
         frame = read_csv(path, *args, **kwargs)
         if str(path) == 'data/daily_prices.csv':
             spy = history.assign(symbol='SPY', date=history.date.dt.strftime('%Y-%m-%d'))
-            frame = pd.concat([frame.loc[frame.symbol.ne('SPY')], spy], ignore_index=True)
+            # Saved operating data may already hold these ETFs; this test covers the research fetch path.
+            frame = pd.concat([frame.loc[~frame.symbol.isin(['SPY', *tickers])], spy], ignore_index=True)
         return frame
 
     monkeypatch.setattr(pd, 'read_csv', with_fixture_market_snapshot)
