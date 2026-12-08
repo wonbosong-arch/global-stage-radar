@@ -47,6 +47,42 @@ MXI,iShares Global Materials ETF,Global,Materials,sector_etf,,ACWI,MXI,NYS,Globa
 JXI,iShares Global Utilities ETF,Global,Utilities,sector_etf,,ACWI,JXI,NYS,Global,USD,America/New_York,KIS,,,,true
 IXP,iShares Global Comm Services ETF,Global,Communication Services,sector_etf,,ACWI,IXP,NYS,Global,USD,America/New_York,KIS,,,,true
 REET,iShares Global REIT ETF,Global,Real Estate,sector_etf,,ACWI,REET,NYS,Global,USD,America/New_York,KIS,,,,true
+CIBR,First Trust Nasdaq Cybersecurity ETF,Global,Cybersecurity,sector_etf,,ACWI,CIBR,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+SKYY,First Trust Cloud Computing ETF,Global,Cloud Computing,sector_etf,,ACWI,SKYY,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+BOTZ,Global X Robotics & Artificial Intelligence ETF,Global,Robotics & Automation,sector_etf,,ACWI,BOTZ,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+DTCR,Global X Data Center & Digital Infrastructure ETF,Global,Data Centers,sector_etf,,ACWI,DTCR,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+GRID,First Trust NASDAQ Clean Edge Smart Grid Infrastructure Index Fund,Global,Power Grid,sector_etf,,ACWI,GRID,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+PAVE,Global X U.S. Infrastructure Development ETF,United States,Infrastructure,sector_etf,,SPY,PAVE,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+NLR,VanEck Uranium and Nuclear ETF,Global,Nuclear Energy,sector_etf,,ACWI,NLR,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+URA,Global X Uranium ETF,Global,Uranium,sector_etf,,ACWI,URA,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+COPX,Global X Copper Miners ETF,Global,Copper Miners,sector_etf,,ACWI,COPX,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+LIT,Global X Lithium & Battery Tech ETF,Global,Lithium & Batteries,sector_etf,,ACWI,LIT,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+UFO,Procure Space ETF,Global,Space,sector_etf,,ACWI,UFO,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+QTUM,Defiance Quantum ETF,Global,Quantum Computing,sector_etf,,ACWI,QTUM,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+FINX,Global X FinTech ETF,Global,Fintech,sector_etf,,ACWI,FINX,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+IGV,iShares Expanded Tech-Software Sector ETF,United States,Software,sector_etf,,SPY,IGV,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XBI,SPDR S&P Biotech ETF,United States,Biotechnology,sector_etf,,SPY,XBI,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+IHI,iShares U.S. Medical Devices ETF,United States,Medical Devices,sector_etf,,SPY,IHI,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XAR,SPDR S&P Aerospace & Defense ETF,United States,Aerospace & Defense,sector_etf,,SPY,XAR,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+KRE,SPDR S&P Regional Banking ETF,United States,Regional Banks,sector_etf,,SPY,KRE,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XHB,SPDR S&P Homebuilders ETF,United States,Homebuilders,sector_etf,,SPY,XHB,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XRT,SPDR S&P Retail ETF,United States,Retail,sector_etf,,SPY,XRT,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XOP,SPDR S&P Oil & Gas Exploration & Production ETF,United States,Oil & Gas E&P,sector_etf,,SPY,XOP,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+IYT,iShares U.S. Transportation ETF,United States,Transportation,sector_etf,,SPY,IYT,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+TAN,Invesco Solar ETF,Global,Solar,sector_etf,,ACWI,TAN,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+DRIV,Global X Autonomous & Electric Vehicles ETF,Global,EV & Autonomous Driving,sector_etf,,ACWI,DRIV,NAS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+FDN,First Trust Dow Jones Internet Index Fund,United States,Internet,sector_etf,,SPY,FDN,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+GDX,VanEck Gold Miners ETF,Global,Gold Miners,sector_etf,,ACWI,GDX,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+SIL,Global X Silver Miners ETF,Global,Silver Miners,sector_etf,,ACWI,SIL,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+SLX,VanEck Steel ETF,Global,Steel,sector_etf,,ACWI,SLX,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XME,SPDR S&P Metals & Mining ETF,United States,Metals & Mining,sector_etf,,SPY,XME,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+OIH,VanEck Oil Services ETF,United States,Oil Services,sector_etf,,SPY,OIH,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+AMLP,Alerian MLP ETF,United States,Energy Infrastructure,sector_etf,,SPY,AMLP,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+KIE,SPDR S&P Insurance ETF,United States,Insurance,sector_etf,,SPY,KIE,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+KCE,SPDR S&P Capital Markets ETF,United States,Capital Markets,sector_etf,,SPY,KCE,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XPH,SPDR S&P Pharmaceuticals ETF,United States,Pharmaceuticals,sector_etf,,SPY,XPH,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+XHS,SPDR S&P Health Care Services ETF,United States,Health Care Services,sector_etf,,SPY,XHS,AMS,United States,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
+JETS,U.S. Global Jets ETF,Global,Airlines,sector_etf,,ACWI,JETS,AMS,Global,USD,America/New_York,KIS,,Issuer fund page (data/us_theme_industry_etf_review.csv),ETF,true
 GLD,SPDR Gold Shares,Commodities,Gold,commodity_etf,,SPY,GLD,NYS,United States,USD,America/New_York,KIS,,,,true
 SLV,iShares Silver Trust,Commodities,Silver,commodity_etf,,SPY,SLV,NYS,United States,USD,America/New_York,KIS,,,,true
 USO,United States Oil Fund,Commodities,Crude Oil,commodity_etf,,SPY,USO,NYS,United States,USD,America/New_York,KIS,,,,true

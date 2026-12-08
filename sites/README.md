@@ -60,6 +60,8 @@ current partial week is excluded, so a mid-week republication changes nothing.
   ETFs excluded). Sectors are one representative ETF per country and sector, chosen
   by the fixed priority in `COMMON_SECTORS`, never by return. Stocks follow the
   operating or Stage-comparable research rule and are deduplicated by listing.
+- Sector ETFs with a global index (market `Global`) have no country here, including
+  US-listed theme ETFs such as URA or GDX; see [the region rule](../docs/us-theme-industry-etfs.md).
 - Global sector strength lists every `COMMON_SECTORS` sector with at least two comparable
   markets, including those with no Stage 2 market. Country cells show the 1, 4 or 26-week
   return of the representative ETF in its own currency. The leading market takes the

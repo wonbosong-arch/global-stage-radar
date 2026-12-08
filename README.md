@@ -61,6 +61,7 @@ CSV templates are in `data/`. Price history should include each stock and the be
   type, source support and market/sector mapping. Reuse validated mappings and
   existing KIS sector ETFs. Hold ambiguous or conflicting mappings for review.
   Research ETF proposals may only replace an operational benchmark with approval.
+  US theme and industry ETFs follow the [region rule](docs/us-theme-industry-etfs.md).
   See [US mapping review](docs/us-sector-mapping-batch-20261105.md) and the
   [Nasdaq classification policy](docs/nasdaq-single-source-offline.md). See also
   the [private China analysis](docs/china-private-analysis.md).
