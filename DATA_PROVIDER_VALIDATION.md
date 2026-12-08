@@ -35,14 +35,10 @@ These sources make the practical result clear: none of the above is automaticall
 
 ## Sharing with invited viewers
 
-Letting invited ChatGPT accounts open Radar Sites ([access roles](sites/README.md#access-and-roles))
-is third-party display, not personal consultation. As of 2026-12-08 no source in the
-published catalog has confirmed rights for it: KIS Open API prices and the Stage,
-return and RS values derived from them (KIS offers a separate partner program for
-serving others), Yahoo-based market-cap estimates (redistribution prohibited), the KIS
-pension ETF list, JPX/TOPIX lists and Coinbase candles (terms unreviewed). Viewer access
-therefore stays inactive (`RADAR_VIEWER_EMAILS` empty) until the owner confirms the
-applicable terms or accepts the decision explicitly, and that decision is recorded here.
+The owner confirmed on 2026-12-08 that all data then served by Radar Sites may be
+shared with invited viewers. This decision covers the existing private Sites
+audience and catalog. Check the applicable rights before adding new sources or
+expanding the audience beyond invited viewers.
 
 ## Gate 1 — rights and intended use
 - Confirm terms allow the exact purpose, audience, hosted dashboard, derived metrics, storage/cache, and CSV export.
