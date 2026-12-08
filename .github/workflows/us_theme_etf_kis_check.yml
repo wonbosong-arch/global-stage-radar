@@ -1,0 +1,52 @@
+name: Read-only KIS check for US theme and industry ETFs
+
+# Verifies the owner-approved ETF list (KIS master venue/type and a bounded
+# history request) before the 07:00 collection stores real prices. Logs carry
+# counts and dates only. Runs when the list or this check changes.
+on:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/us_theme_etf_kis_check.yml
+      - us_theme_etf_kis_check.py
+      - data/us_theme_industry_etf_review.csv
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Share the KIS queue with scheduled collection; never interrupt it.
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'wonbosong-arch/global-stage-radar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: KIS master and bounded history check (no prices saved)
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
+        run: |
+          if [ -n "$KIS_APP_KEY" ] && [ -n "$KIS_APP_SECRET" ]; then
+            python us_theme_etf_kis_check.py --execute
+          else
+            echo 'KIS credentials unavailable; master check only.'
+            python us_theme_etf_kis_check.py
+          fi
+      - name: Confirm no data files changed
+        if: always()
+        run: git diff --exit-code -- data/

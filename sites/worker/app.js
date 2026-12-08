@@ -41,6 +41,16 @@ const sectorNames = {
   "Communication Services - Communications Equipment": "통신장비", "Healthcare - Biomedicine": "바이오의약",
   "Consumer Staples - Food & Beverage": "식음료", "Consumer Discretionary - Consumer 50": "소비 50",
   "Energy - Photovoltaics": "태양광",
+  // US theme and industry ETFs (data/us_theme_industry_etf_review.csv).
+  "Cybersecurity": "사이버보안", "Cloud Computing": "클라우드", "Robotics & Automation": "로봇·자동화",
+  "Data Centers": "데이터센터", "Power Grid": "전력망", "Infrastructure": "인프라",
+  "Nuclear Energy": "원자력", "Uranium": "우라늄", "Copper Miners": "구리 광산",
+  "Lithium & Batteries": "리튬·배터리", "Space": "우주산업", "Quantum Computing": "양자컴퓨팅", "Fintech": "핀테크",
+  "Software": "소프트웨어", "Medical Devices": "의료기기", "Aerospace & Defense": "항공우주·방산",
+  "Regional Banks": "지역은행", "Homebuilders": "주택건설", "Oil & Gas E&P": "석유·가스 생산",
+  "Transportation": "운송", "Solar": "태양광", "EV & Autonomous Driving": "전기차·자율주행",
+  "Gold Miners": "금광", "Silver Miners": "은광", "Metals & Mining": "금속·광산", "Oil Services": "유전 서비스",
+  "Energy Infrastructure": "에너지 인프라", "Health Care Services": "헬스케어 서비스", "Airlines": "항공사",
 };
 
 const sectorIndexLabels = {
