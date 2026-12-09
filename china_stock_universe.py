@@ -48,6 +48,7 @@ HK_BENCHMARK = "02800"
 BATCH_SIZE = 150
 EXPECTED_CSI800 = 800
 HSCI_RANGE = (450, 800)
+HSCI_COUNT_TOLERANCE = 2
 
 # Tracked indexes from CSI's official fund-index product list, checked
 # 2026-12-08. Order resolves funds tracking the same index: 512800 is the
@@ -98,6 +99,7 @@ def _shape(text):
     text = re.sub(r"[A-Za-z]", "a", re.sub(r"\d", "9", _CJK.sub("C", text)))
     return " ".join(text.split())[:160]
 _HK_CODE = re.compile(r"\b(\d{1,5})\.HK\b")
+_MAIN_SECTION = re.compile(r"Hang\s*Seng\s*Composite\s*Index\s*$")
 _CJK = re.compile(r"[　-鿿＀-￯]")
 EXCHANGE_NAMES = {"shanghai stock exchange": "SHS", "shenzhen stock exchange": "SZS",
                   "hong kong exchanges and clearing ltd": "HKS", "hong kong stock exchange": "HKS"}
@@ -197,8 +199,11 @@ def parse_hsi_constituents(payload):
 def hsi_members_from_text(text):
     """Each row starts at a ``NNNN.HK`` code; rows may wrap across extracted lines."""
     matches = list(_HK_CODE.finditer(text))
-    members, missing = {}, []
+    members, missing, main = {}, [], set()
     for index, match in enumerate(matches):
+        before = text[matches[index - 1].end() if index else 0:match.start()]
+        if _MAIN_SECTION.search(before):
+            main.add(match.group(1).zfill(5))
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         window = text[match.end():end]
         industry = _INDUSTRY.search(window)
@@ -222,6 +227,10 @@ def hsi_members_from_text(text):
                           f"({len(missing)} of {len(matches)} rows); first row layout: {_shape(unclassified[0][1])}")
     if not members or any(not name for name, _ in members.values()):
         raise RosterError("Hang Seng constituent identity missing")
+    # A composite report lists the whole index first and sub-indexes after it; when the report labels
+    # rows with the whole index, only those rows are members (a sub-index may hold other stocks).
+    if len(main) >= HSCI_RANGE[0]:
+        members = {code: members[code] for code in sorted(main)}
     return members
 
 
@@ -272,7 +281,9 @@ def build_roster(*, csi, connect, hsci, hsci_count, sectors, masters, sources, t
     """Combine parsed official inputs into the private roster."""
     csi_as_of, mainland = csi
     hsci_as_of, hong_kong = hsci
-    if len(hong_kong) != hsci_count:
+    # The live constituent count can already reflect a change effective after the dated report;
+    # the dated official report decides membership when the two differ by at most two stocks.
+    if abs(len(hong_kong) - hsci_count) > HSCI_COUNT_TOLERANCE:
         raise RosterError(f"HSCI report has {len(hong_kong)} listings; the index reports {hsci_count}")
     constituents = {index: set(listings) for index, (_, listings) in sectors.items()}
     keys = [*mainland, *(("HKS", code) for code in hong_kong)]
@@ -297,7 +308,8 @@ def build_roster(*, csi, connect, hsci, hsci_count, sectors, masters, sources, t
     roster = {
         "as_of": {"csi800": csi_as_of, "hsci": hsci_as_of, "connect": connect_dates,
                   "sector_indexes": {index: as_of for index, (as_of, _) in sectors.items()}},
-        "sources": sources, "scheduled": False, "official_counts": {"CSI 800": EXPECTED_CSI800, "HSCI": hsci_count},
+        "sources": sources, "scheduled": False, "official_counts": {"CSI 800": EXPECTED_CSI800, "HSCI": len(hong_kong)},
+        "hsci_live_count": hsci_count,
         "members": sorted(records, key=lambda row: (row["exchange"], row["symbol"])),
     }
     return read_roster(json.dumps(roster).encode(), today)
