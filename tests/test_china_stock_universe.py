@@ -135,8 +135,12 @@ class ChinaStockUniverseTests(TestCase):
             "00005": ("HSBC HOLDINGS", "Financials"), "00700": ("TENCENT", "Information Technology")})
         with self.assertRaises(RosterError):
             hsi_members_from_text(text.replace("Financials 金融業 HKD 128.5 -0.54", "Utilities HKD 1"))
+        # A repeated row without an industry is covered by the stock's other section.
+        self.assertEqual(hsi_members_from_text(text.replace("50 Financials 金融業 HKD 128.5 -0.54", "HKD 128.5"))
+                         ["00005"], ("HSBC HOLDINGS", "Financials"))
         with self.assertRaises(RosterError) as missing:
-            hsi_members_from_text(text.replace("50 Financials 金融業 HKD 128.5 -0.54", "HKD 128.5"))
+            hsi_members_from_text(text.replace("50 Financials 金融業 HKD 128.5", "HKD 128.5"))
+        self.assertIn("missing for 1 stocks", str(missing.exception))
         self.assertNotIn("HSBC", str(missing.exception))
 
     def test_hang_seng_industry_spellings_map_to_canonical_names(self):
