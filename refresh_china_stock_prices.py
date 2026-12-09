@@ -78,7 +78,11 @@ def prepare(store, today):
     count = json.loads(_download(HSI_COUNT.format(series=HSCI)))["data"]["numOfConsList"][0]["count"]
     sectors = {}
     for index in sorted(set(MAINLAND_SECTOR_INDEXES.values())):
-        as_of, held = parse_csi_constituents(fetch("csi_" + index.lower(), CSI_CONS.format(code=index)))
+        try:
+            as_of, held = parse_csi_constituents(fetch("csi_" + index.lower(), CSI_CONS.format(code=index)),
+                                                 other_venues_ok=True)
+        except RosterError as error:
+            raise RosterError(f"CSI index {index}: {error}") from error
         sectors[index] = (as_of, set(held))
     for series in sorted(set(HK_SECTOR_SERIES.values())):
         as_of, report = hsi_report(series)
