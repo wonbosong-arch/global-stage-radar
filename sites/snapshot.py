@@ -21,6 +21,7 @@ from candidate_refresh_state import validate_prices
 from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, mainland_session, sectors_for
 from china_private_delivery import sync
 from china_stock_research import SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
+from etf_constituents import apply_links as apply_etf_constituents, coverage as etf_constituent_coverage, read_constituents, us_context
 from favorite_assets import asset_id
 from hong_kong_etf_research import completed_session
 from japan_sector_research import (
@@ -608,6 +609,11 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
+    # Saved holdings of the US theme/industry ETFs add ETF links to stock rows already built here.
+    constituents = read_constituents(data / "us_theme_etf_constituents.csv")
+    etf_links = apply_etf_constituents(
+        rows, constituents, *us_context(data / "stock_universe_candidates.csv",
+                                        data / "yahoo_unranked_master_market_caps.csv"))
     apply_market_leader_rank(rows)
     if completed_market:
         return rows
@@ -644,6 +650,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             japan_stock_research_stage2_candidates=sum(bool(row["stage2_candidate"]) for row in japan_stock_rows),
         )
     summaries.update(china_stock_coverage(china_stock_rows))
+    summaries.update(etf_constituent_coverage(etf_links, rows))
     if topix:
         members = [row for row in japan_stock_rows if row["topix_size"]]
         summaries.update(
@@ -669,6 +676,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             "china_notes": china_notes,
         },
         "rows": rows,
+        "etf_constituents": etf_links,
     }
     if topix:
         catalog["sources"]["japan_topix500"] = {

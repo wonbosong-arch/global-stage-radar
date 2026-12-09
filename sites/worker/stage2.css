@@ -177,6 +177,7 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 :is(.sectors-workspace,.stocks-workspace,.pension-workspace,.favorites-workspace) .candidate-filter-panel .filters { flex-basis: min(100%,620px); }
 .sector-back,.stock-route button { min-height: 33px; font-size: 12px; white-space: nowrap; }
 .stock-route { display: flex; gap: 6px; }
+.stock-route .route-note { align-self: center; font-size: 12px; opacity: .75; }
 .candidate-list-panel { border-radius: var(--panel-radius); }
 .candidate-list-panel :is(th,td) { height: 33px; border-bottom-color: #e8edf3; }
 .candidate-list-panel th {

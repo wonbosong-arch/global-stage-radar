@@ -1,0 +1,39 @@
+listing_market,local_code,us_symbol,relation,note
+AU,BHP,BHP,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+AU,RIO,RIO,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+CA,AG,AG,same_shares,Same share class also listed on a US exchange
+CA,ASM,ASM,same_shares,Same share class also listed on a US exchange
+CA,ATS,ATS,same_shares,Same share class also listed on a US exchange
+CA,AYA,AYA,same_shares,Same share class also listed on a US exchange
+CA,CCO,CCJ,same_shares,Same share class also listed on a US exchange
+CA,DML,DNN,same_shares,Same share class also listed on a US exchange
+CA,EFR,UUUU,same_shares,Same share class also listed on a US exchange
+CA,ERO,ERO,same_shares,Same share class also listed on a US exchange
+CA,EU,EU,same_shares,Same share class also listed on a US exchange
+CA,FTS,FTS,same_shares,Same share class also listed on a US exchange
+CA,FVI,FSM,same_shares,Same share class also listed on a US exchange
+CA,HBM,HBM,same_shares,Same share class also listed on a US exchange
+CA,HUT,HUT,same_shares,Same share class also listed on a US exchange
+CA,ISO,ISOU,same_shares,Same share class also listed on a US exchange
+CA,ITR,ITRG,same_shares,Same share class also listed on a US exchange
+CA,LAC,LAC,same_shares,Same share class also listed on a US exchange
+CA,LAR,LAR,same_shares,Same share class also listed on a US exchange
+CA,NUAG,NEWP,same_shares,Same share class also listed on a US exchange
+CA,NXE,NXE,same_shares,Same share class also listed on a US exchange
+CA,OR,OR,same_shares,Same share class also listed on a US exchange
+CA,OTEX,OTEX,same_shares,Same share class also listed on a US exchange
+CA,SLI,SLI,same_shares,Same share class also listed on a US exchange
+CA,SVM,SVM,same_shares,Same share class also listed on a US exchange
+CA,TECK/B,TECK,same_shares,Same share class also listed on a US exchange
+CA,TFPM,TFPM,same_shares,Same share class also listed on a US exchange
+CA,USA,USAS,same_shares,Same share class also listed on a US exchange
+CA,VZLA,VZLA,same_shares,Same share class also listed on a US exchange
+DE,SAP,SAP,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+FR,STMPA,STM,same_shares,NYSE line of the same shares (New York registry)
+IL,NYAX,NYAX,same_shares,Same share class also listed on a US exchange
+IT,STLAM,STLA,same_shares,Same share class also listed on a US exchange
+MX,GAPB,PAC,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+TW,2330,TSM,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+UK,NG/,NGG,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+UK,RIO,RIO,adr,US depositary receipt of the same issuer; ratio is not applied to weights
+ZA,SSW,SBSW,adr,US depositary receipt of the same issuer; ratio is not applied to weights
