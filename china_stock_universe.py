@@ -114,8 +114,12 @@ def _iso(value):
     return date.fromisoformat(value[:10]).isoformat()
 
 
-def parse_csi_constituents(payload):
-    """Return (as_of, {(exchange, symbol): english_name}) from a CSI cons.xls file."""
+def parse_csi_constituents(payload, other_venues_ok=False):
+    """Return (as_of, {(exchange, symbol): english_name}) from a CSI cons.xls file.
+
+    Sector indexes may hold listings outside Shanghai, Shenzhen and Hong Kong (for example
+    Beijing); with ``other_venues_ok`` those rows are left out, since no CSI 800 stock can match them.
+    """
     try:
         frame = pd.read_excel(BytesIO(payload), dtype=str, engine="xlrd")
     except Exception as error:
@@ -134,8 +138,10 @@ def parse_csi_constituents(payload):
     members = {}
     for code, name, exchange in frame[[columns["code"], columns["name"], columns["exchange"]]].itertuples(
             index=False, name=None):
-        venue = EXCHANGE_NAMES.get(str(exchange).strip().lower())
+        venue = EXCHANGE_NAMES.get(" ".join(str(exchange).split()).lower())
         code = str(code).strip().removesuffix(".0")
+        if venue is None and other_venues_ok:
+            continue
         if venue in {"SHS", "SZS"}:
             code = code.zfill(6)
             valid = re.fullmatch(r"\d{6}", code)
@@ -143,7 +149,7 @@ def parse_csi_constituents(payload):
             code = code.zfill(5)
             valid = venue == "HKS" and re.fullmatch(r"\d{5}", code)
         if not valid or (venue, code) in members:
-            raise RosterError("CSI constituent identity is invalid or duplicated")
+            raise RosterError(f"CSI constituent identity is invalid or duplicated (exchange {str(exchange).strip()!r})")
         members[venue, code] = str(name).strip()
     if len(dates) != 1 or not members:
         raise RosterError("CSI constituent dates disagree")

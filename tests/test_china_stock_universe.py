@@ -29,7 +29,7 @@ CSI_HEADER = ["日期Date", "指数代码 Index Code", "指数名称 Index Name"
 
 
 def csi_frame(codes, day="20261207"):
-    venues = {"SHS": "Shanghai Stock Exchange", "SZS": "Shenzhen Stock Exchange"}
+    venues = {"SHS": "Shanghai Stock Exchange", "SZS": "Shenzhen Stock Exchange", "BJ": "Beijing Stock Exchange"}
     return pd.DataFrame([[day, "000906", "中证800", "CSI 800", code, "名称", f"Company {code}", "交易所", venues[venue]]
                          for venue, code in codes], columns=CSI_HEADER)
 
@@ -112,6 +112,13 @@ class ChinaStockUniverseTests(TestCase):
         broken = csi_frame([("SHS", "600519")]).rename(columns={CSI_HEADER[8]: "Venue"})
         with patch("china_stock_universe.pd.read_excel", return_value=broken), self.assertRaises(RosterError):
             parse_csi_constituents(b"xls")
+        # A sector index may hold Beijing listings: CSI 800 rejects them, sector indexes leave them out.
+        mixed = csi_frame([("SHS", "600519"), ("BJ", "920001")])
+        with patch("china_stock_universe.pd.read_excel", return_value=mixed), self.assertRaises(RosterError):
+            parse_csi_constituents(b"xls")
+        with patch("china_stock_universe.pd.read_excel", return_value=mixed):
+            self.assertEqual(parse_csi_constituents(b"xls", other_venues_ok=True)[1],
+                             {("SHS", "600519"): "Company 600519"})
 
     def test_hkex_buy_and_sell_list_in_utf8_and_utf16(self):
         lines = ["List of SSE Securities/China Connect Securities (eligible for both buy and sell)", "",
