@@ -79,6 +79,7 @@ CTAS,equity_candidate_unverified,,2026-10-26,,88.301559808,,not_provided_by_yaho
 CVS,equity_candidate_unverified,,2026-10-26,,110.09875968,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/CVS/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 DASH,equity_candidate_unverified,,2026-10-26,,74.721984512,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/DASH/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 DDOG,equity_candidate_unverified,,2026-10-26,,67.348877312,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/DDOG/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+DDS,common_stock_candidate_unverified,7.82,2026-12-09,https://finance.yahoo.com/quote/DDS/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 DELL,equity_candidate_unverified,,2026-10-26,,225.821622272,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/DELL/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 DHR,equity_candidate_unverified,,2026-10-26,,163.641278464,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/DHR/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 EBAY,equity_candidate_unverified,,2026-10-26,,47.416389632,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/EBAY/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
@@ -99,6 +100,7 @@ HON,equity_candidate_unverified,,2026-10-26,,73.862029312,,not_provided_by_yahoo
 HONA,equity_candidate_unverified,,2026-10-26,,52.284891136,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/HONA/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 HOOD,equity_candidate_unverified,,2026-10-26,,62.187925504,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/HOOD/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 HSBC,adr_candidate,,2026-10-26,,283.387854848,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/HSBC/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+IBOC,common_stock_candidate_unverified,3.82,2026-12-09,https://finance.yahoo.com/quote/IBOC/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 IMO,equity_candidate_unverified,,2026-10-26,,57.915846656,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/IMO/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 INTC,equity_candidate_unverified,,2026-10-26,,310.980640768,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/INTC/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 INTU,equity_candidate_unverified,,2026-10-26,,72.888795136,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/INTU/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
@@ -120,6 +122,7 @@ META,equity_candidate_unverified,,2026-10-26,,1599.44015872,,not_provided_by_yah
 MFG,adr_candidate,,2026-10-26,,120.381128704,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MFG/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 MNST,equity_candidate_unverified,,2026-10-26,,88.381669376,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MNST/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 MO,equity_candidate_unverified,,2026-10-26,,131.8772736,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MO/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+MOG/A,common_stock_candidate_unverified,10.764,2026-12-09,https://finance.yahoo.com/quote/MOG-A/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 MPC,equity_candidate_unverified,,2026-10-26,,102.43530752,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MPC/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 MPWR,equity_candidate_unverified,,2026-10-26,,65.336438784,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MPWR/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 MRK,equity_candidate_unverified,,2026-10-26,,356.37592064,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/MRK/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
@@ -139,6 +142,7 @@ NVDA,equity_candidate_unverified,,2026-10-26,,3351.845011456,,not_provided_by_ya
 NVO,adr_candidate,,2026-10-26,,181.624193024,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/NVO/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 NVS,adr_candidate,,2026-10-26,,295.399620608,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/NVS/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 NXPI,equity_candidate_unverified,,2026-10-26,,67.701436416,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/NXPI/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+OBK,common_stock_candidate_unverified,1.492,2026-12-09,https://finance.yahoo.com/quote/OBK/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 ORLY,equity_candidate_unverified,,2026-10-26,,73.04257536,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/ORLY/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 PANW,equity_candidate_unverified,,2026-10-26,,383.086788608,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/PANW/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 PCAR,equity_candidate_unverified,,2026-10-26,,59.858395136,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/PCAR/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
@@ -171,7 +175,9 @@ SONY,adr_candidate,,2026-10-26,,152.762400768,,not_provided_by_yahoo,2026-12-06T
 SPCX,equity_candidate_unverified,,2026-10-26,,1792.83623936,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/SPCX/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 SPGI,equity_candidate_unverified,,2026-10-26,,136.00948224,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/SPGI/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 SPOT,equity_candidate_unverified,,2026-10-26,,129.587912704,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/SPOT/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+SQM,common_stock_candidate_unverified,13.379,2026-12-09,https://finance.yahoo.com/quote/SQM/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 STX,equity_candidate_unverified,,2026-10-26,,124.679225344,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/STX/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+SUN,common_stock_candidate_unverified,12.196,2026-12-09,https://finance.yahoo.com/quote/SUN/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 SYK,equity_candidate_unverified,,2026-10-26,,120.40876032,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/SYK/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 T,equity_candidate_unverified,,2026-10-26,,154.265239552,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/T/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 TD,equity_candidate_unverified,,2026-10-26,,182.789046272,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/TD/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
@@ -181,12 +187,15 @@ TMO,equity_candidate_unverified,,2026-10-26,,261.554552832,,not_provided_by_yaho
 TRI,equity_candidate_unverified,,2026-10-26,,47.797510144,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/TRI/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 TSLA,equity_candidate_unverified,,2026-10-26,,1623.200104448,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/TSLA/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 TTE,common_stock_candidate_unverified,,2026-10-26,,191.283347456,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/TTE/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+TXCP,common_stock_candidate_unverified,3.756,2026-12-09,https://finance.yahoo.com/quote/TXCP/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 TXN,equity_candidate_unverified,,2026-10-26,,257.856847872,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/TXN/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 UBER,equity_candidate_unverified,,2026-10-26,,131.824934912,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/UBER/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 UBS,equity_candidate_unverified,,2026-10-26,,134.513057792,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/UBS/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+UHAL/B,common_stock_candidate_unverified,9.589,2026-12-09,https://finance.yahoo.com/quote/UHAL-B/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 UL,adr_candidate,,2026-10-26,,143.672705024,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/UL/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 UNH,equity_candidate_unverified,,2026-10-26,,324.503535616,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/UNH/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 UNP,equity_candidate_unverified,,2026-10-26,,179.60624128,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/UNP/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
+USAC,common_stock_candidate_unverified,3.461,2026-12-09,https://finance.yahoo.com/quote/USAC/,,,,,,,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 V,equity_candidate_unverified,,2026-10-26,,804.103847936,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/V/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 VLO,equity_candidate_unverified,,2026-10-26,,99.3888256,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/VLO/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
 VRTX,equity_candidate_unverified,,2026-10-26,,138.771316736,,not_provided_by_yahoo,2026-12-06T23:03:35.734603+00:00,https://finance.yahoo.com/quote/VRTX/,observed_usd,,,single_source_only,한 출처 값만 존재; 교차 대조 불가,False,False
