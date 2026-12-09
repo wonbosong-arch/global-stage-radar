@@ -102,6 +102,7 @@ def prepare(store, today):
     if existing:
         roster["scheduled"] = existing["scheduled"]
     summary = roster_summary(roster)
+    summary["hsci_report_vs_live_count"] = [roster["official_counts"]["HSCI"], roster.get("hsci_live_count")]
     summary["kis_master_kind_codes"] = {exchange: dict(counter) for exchange, counter in kinds.items()}
     print(json.dumps(summary, sort_keys=True))
     supported = summary["mainland"]["kis_supported"] + summary["hong_kong"]["kis_supported"]

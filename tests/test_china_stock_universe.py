@@ -157,6 +157,26 @@ class ChinaStockUniverseTests(TestCase):
         self.assertEqual(hsi_members_from_text(text), {
             "00016": ("SHK PPT", "Properties and Construction"), "01177": ("SINO BIOPHARM", "Healthcare")})
 
+    def test_hang_seng_main_section_decides_members_and_live_count_may_lag(self):
+        row = "20261207 Hang Seng Composite Index {code}.HK CO {code} Hong Kong 香港 50 Financials 金融業 HKD 1\n"
+        text = "".join(row.format(code=i) for i in range(1, 501))
+        text += "Hang Seng Stock Connect Index\n20261207 Hang Seng Stock Connect Index 9999.HK OTHER Hong Kong 50 Financials\n"
+        members = hsi_members_from_text(text)
+        self.assertEqual(len(members), 500)
+        self.assertNotIn("09999", members)
+        self.assertEqual(roster(hk=500)["official_counts"]["HSCI"], 500)
+        hong_kong = {f"{i:05d}": (f"HK {i}", "Financials") for i in range(1, 502)}
+        mainland = {key: f"Company {key[1]}" for key in mainland_codes()}
+        connect = {"SHS": ("2026-12-07", {}), "SZS": ("2026-12-07", {})}
+        built = build_roster(csi=("2026-12-07", mainland), connect=connect, hsci=("2026-12-07", hong_kong),
+                             hsci_count=500, sectors={}, masters={"SHS": set(), "SZS": set(), "HKS": set()},
+                             sources={}, today=date(2026, 12, 8))
+        self.assertEqual((built["official_counts"]["HSCI"], built["hsci_live_count"]), (501, 500))
+        with self.assertRaises(RosterError):
+            build_roster(csi=("2026-12-07", mainland), connect=connect, hsci=("2026-12-07", hong_kong),
+                         hsci_count=498, sectors={}, masters={"SHS": set(), "SZS": set(), "HKS": set()},
+                         sources={}, today=date(2026, 12, 8))
+
     def test_hang_seng_rows_without_spaces_or_exchange_column(self):
         text = ("20261207 Hang Seng Composite Index 0322.HK TINGYI HOLDING CORP LT 25 ConsumerStaples HKD 12.3 "
                 "1.20 0.01 0.02\n20261207 Hang Seng Composite Index 0700.HK TENCENT 騰訊控股 Hong Kong 香港 70 "
@@ -208,7 +228,7 @@ class ChinaStockUniverseTests(TestCase):
             read_roster(json.dumps(payload).encode(), date(2026, 12, 8))
         with self.assertRaises(RosterError):
             build_roster(csi=("2026-12-07", {}), connect={}, hsci=("2026-12-07", {"00001": ("A", "Energy")}),
-                         hsci_count=2, sectors={}, masters={}, sources={}, today=date(2026, 12, 8))
+                         hsci_count=5, sectors={}, masters={}, sources={}, today=date(2026, 12, 8))
 
 
 class ChinaStockCollectionTests(TestCase):
