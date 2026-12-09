@@ -1482,6 +1482,40 @@ function getHistory(row) {
   return cache.get(row.id);
 }
 
+const capUnits = {
+  KRW: ["원", "KRW"], JPY: ["엔", "JPY"], CNY: ["위안", "CNY"], HKD: ["HKD", "HKD"],
+};
+const usExchanges = new Set(["NAS", "NYS", "AMS"]);
+
+// Local-currency market cap text: US uses M/B/T, other markets use 억/조.
+function capAmount(value, currency) {
+  if (currency === "USD") {
+    const [divisor, suffix] = value >= 1e12 ? [1e12, "T"] : value >= 1e9 ? [1e9, "B"] : [1e6, "M"];
+    return "$" + new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      .format(value / divisor) + suffix;
+  }
+  const unit = capUnits[currency];
+  if (!unit) return null;
+  const number = (amount, digits) => new Intl.NumberFormat("ko", { maximumFractionDigits: digits }).format(amount);
+  const text = value >= 1e12 ? number(value / 1e12, 1) + "조"
+    : value >= 1e8 ? number(value / 1e8, value >= 1e10 ? 0 : 1) + "억"
+    : number(value, 0);
+  return text + " " + unit[0];
+}
+
+// Only individual stocks show a market cap. A value without a known currency stays unconfirmed.
+function marketCapLabel(row) {
+  if (category(row) !== "stocks") return null;
+  const currency = row.currency || (row.market === "United States" || usExchanges.has(row.exchange) ? "USD" : "");
+  const local = numeric(row.market_cap_local) && row.market_cap_local > 0 ? row.market_cap_local
+    : currency === "USD" && numeric(row.market_cap_usd) && row.market_cap_usd > 0 ? row.market_cap_usd : null;
+  const amount = local === null ? null : capAmount(local, currency);
+  if (amount === null) return { text: "시가총액 미확인", title: "" };
+  const usd = currency !== "USD" && numeric(row.market_cap_usd) && row.market_cap_usd > 0
+    ? "달러 환산 약 " + capAmount(row.market_cap_usd, "USD") : "";
+  return { text: "시가총액 " + amount, title: usd };
+}
+
 function chartCard(row, state, compact = false, shared = null, picker = null) {
   const node = div("card chart" + (compact ? " grid-card" : ""));
   const head = div("chart-title");
@@ -1553,7 +1587,13 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (category(row) === "sectors" && (row.scope === "japan-research" || row.scope === "china-research") && benchmark) {
     details.push("시장 대비 26주 (" + benchmark + ") " + pct(relativeStrength(row)));
   }
-  footer.textContent = details.join(" · ");
+  const cap = marketCapLabel(row);
+  if (cap) {
+    footer.classList.add("with-cap");
+    const capNode = el("span", cap.text, { class: "chart-cap" });
+    if (cap.title) capNode.title = cap.title;
+    footer.append(el("span", details.join(" · "), { class: "chart-footer-text" }), capNode);
+  } else footer.textContent = details.join(" · ");
   if (!row.price_available) {
     node.append(notice("저장된 차트 이력이 없습니다."), footer);
     return node;

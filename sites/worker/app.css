@@ -402,6 +402,9 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   font-variant-numeric:tabular-nums;
 }
 .chart-footer { border-top:1px solid var(--border); padding-top:.2rem; }
+.chart-footer.with-cap { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; column-gap:.75rem; }
+.chart-footer-text { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.chart-cap { flex:0 0 auto; margin-left:auto; white-space:nowrap; text-align:right; }
 .split > :is(.chart,.table-wrap) { height:var(--pane-height); }
 .data-range { margin-top:.45rem; background:#edf1f7; padding:.4rem .65rem; border-radius:5px; }
 .analysis-page > .section { margin-bottom:.6rem; }
