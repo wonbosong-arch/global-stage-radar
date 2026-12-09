@@ -135,6 +135,16 @@ class ChinaStockUniverseTests(TestCase):
             "00005": ("HSBC HOLDINGS", "Financials"), "00700": ("TENCENT", "Information Technology")})
         with self.assertRaises(RosterError):
             hsi_members_from_text(text.replace("Financials 金融業 HKD 128.5 -0.54", "Utilities HKD 1"))
+        with self.assertRaises(RosterError) as missing:
+            hsi_members_from_text(text.replace("50 Financials 金融業 HKD 128.5 -0.54", "HKD 128.5"))
+        self.assertNotIn("HSBC", str(missing.exception))
+
+    def test_hang_seng_industry_spellings_map_to_canonical_names(self):
+        text = ("20261207 Hang Seng Composite Index 0016.HK SHK PPT 新鴻基地產 Hong Kong 香港 60 Properties &\n"
+                "Construction 地產建築業 HKD 98\n20261207 Hang Seng Composite Index 1177.HK SINO BIOPHARM 中國生物製藥 "
+                "Hong Kong 香港 28 Health Care 醫療保健業 HKD 3.1")
+        self.assertEqual(hsi_members_from_text(text), {
+            "00016": ("SHK PPT", "Properties and Construction"), "01177": ("SINO BIOPHARM", "Healthcare")})
 
     def test_kis_master_requires_one_local_currency_stock_row(self):
         def row(country, exchange, symbol, kind, currency):

@@ -77,7 +77,26 @@ HS_INDUSTRIES = (
     "Telecommunications", "Conglomerates", "Healthcare", "Financials", "Industrials", "Materials",
     "Utilities", "Energy",
 )
-_INDUSTRY = re.compile(r"\b(" + "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in HS_INDUSTRIES) + r")\b")
+# Hang Seng reports spell some industries with "&" or split words ("Health Care"); match those
+# spellings and keep the canonical names above.
+_INDUSTRY_PATTERNS = {name: re.escape(name).replace(r"\ ", r"\s+") for name in HS_INDUSTRIES}
+_INDUSTRY_PATTERNS["Properties and Construction"] = r"Properties\s*(?:and|&|&amp;)\s*Construction"
+_INDUSTRY_PATTERNS["Healthcare"] = r"Health\s*-?\s*care"
+_INDUSTRY_PATTERNS["Telecommunications"] = r"Telecommunications?(?:\s+Services)?"
+_INDUSTRY = re.compile(r"(?<![A-Za-z])(" + "|".join(_INDUSTRY_PATTERNS.values()) + r")(?![A-Za-z])", re.IGNORECASE)
+
+
+def _industry_name(text):
+    for name, pattern in _INDUSTRY_PATTERNS.items():
+        if re.fullmatch(pattern, text, re.IGNORECASE):
+            return name
+    raise RosterError("Hang Seng constituent industry not recognised")
+
+
+def _shape(text):
+    """Text layout with letters, digits and CJK masked, so a failure log carries no constituent names."""
+    text = re.sub(r"[A-Za-z]", "a", re.sub(r"\d", "9", _CJK.sub("C", text)))
+    return " ".join(text.split())[:160]
 _HK_CODE = re.compile(r"\b(\d{1,5})\.HK\b")
 _CJK = re.compile(r"[　-鿿＀-￯]")
 EXCHANGE_NAMES = {"shanghai stock exchange": "SHS", "shenzhen stock exchange": "SZS",
@@ -172,20 +191,24 @@ def parse_hsi_constituents(payload):
 def hsi_members_from_text(text):
     """Each row starts at a ``NNNN.HK`` code; rows may wrap across extracted lines."""
     matches = list(_HK_CODE.finditer(text))
-    members = {}
+    members, missing = {}, []
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         window = text[match.end():end]
         industry = _INDUSTRY.search(window)
         if industry is None:
-            raise RosterError("Hang Seng constituent industry missing")
+            missing.append(window)
+            continue
         name = re.split(r"\bHong\s+Kong\b", window, maxsplit=1)[0]
         name = " ".join(_CJK.split(name)[0].split())
-        record = (name, " ".join(industry.group(1).split()))
+        record = (name, _industry_name(" ".join(industry.group(1).split())))
         code = match.group(1).zfill(5)
         if code in members and members[code][1] != record[1]:
             raise RosterError("Hang Seng constituent industry disagrees across sections")
         members.setdefault(code, record)
+    if missing:
+        raise RosterError(f"Hang Seng constituent industry missing in {len(missing)} of {len(matches)} rows; "
+                          f"first row layout: {_shape(missing[0])}")
     if not members or any(not name for name, _ in members.values()):
         raise RosterError("Hang Seng constituent identity missing")
     return members
