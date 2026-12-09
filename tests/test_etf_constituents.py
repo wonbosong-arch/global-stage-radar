@@ -197,6 +197,33 @@ class RefreshTests(unittest.TestCase):
                          [("CCJ", "CCJ", "2026-12-11"), ("DML", "DNN", "2026-12-11")])
 
 
+class GlobalXCsvTests(unittest.TestCase):
+    def test_latest_dated_csv_is_used_and_missing_days_are_skipped(self):
+        import requests
+        body = ("Global X Uranium ETF\nFund Holdings Data as of 12/10/2026\n"
+                "% of Net Assets,Ticker,Name,SEDOL,Market Price ($),Shares Held,Market Value ($)\n"
+                '60.0,CCO CN,CAMECO CORP,2166160,65.0,"1.00","1.00"\n'
+                '35.0,NXE CN,NEXGEN ENERGY LTD,B987K72,7.0,"1.00","1.00"\n'
+                '0.04,"",KOREAN WON,"",0.0007,"1.00","1.00"\n'
+                '0.10,NQZ6 Index,NASDAQ 100 E-MINI DEC26,"",1,"1","1"\n'
+                '"The information contained herein may not be reproduced."\n')
+        requested = []
+
+        def getter(url, binary=False):
+            requested.append(url)
+            if url.endswith("20261210.csv"):
+                return body
+            error = requests.HTTPError("missing")
+            error.response = type("R", (), {"status_code": 404})()
+            raise error
+
+        url, as_of, items = E.read_holdings("URA", getter, datetime(2026, 12, 12).date())
+        self.assertEqual([u[-12:] for u in requested], ["20261212.csv", "20261211.csv", "20261210.csv"])
+        rows = E.normalize("URA", as_of, items, CROSS)
+        self.assertEqual((as_of, [(r["local_code"], r["gsr_symbol"]) for r in rows]),
+                         ("2026-12-10", [("CCO", "CCJ"), ("NXE", "NXE")]))
+
+
 class LinkTests(unittest.TestCase):
     def test_links_existing_rows_across_markets_and_explains_the_rest(self):
         constituents = [

@@ -288,6 +288,28 @@ def parse_global_x(text: str):
     return as_of, out
 
 
+def parse_global_x_csv(text: str):
+    lines = text.lstrip("\ufeff").splitlines()
+    as_of = parse_date(re.search(r"as of (\d{1,2}/\d{1,2}/\d{4})", "\n".join(lines[:3]), re.I).group(1))
+    start = next(i for i, line in enumerate(lines) if line.startswith("% of Net Assets,"))
+    out = []
+    for row in csv.DictReader(lines[start:]):
+        ticker = (row.get("Ticker") or "").strip()
+        weight = number(row.get("% of Net Assets"))
+        if not ticker or weight is None or re.search(r" (Index|Curncy|Comdty)$", ticker):
+            continue
+        out.append(holding(ticker, row.get("Name"), weight, row.get("SEDOL", "")))
+    return as_of, out
+
+
+def global_x_csv_urls(key: str, today: date):
+    """The issuer's dated full-holdings CSV for the last ten calendar days, newest first."""
+    from datetime import timedelta
+    for back in range(10):
+        day = today - timedelta(days=back)
+        yield f"https://assets.globalxetfs.com/funds/holdings/{key}_full-holdings_{day:%Y%m%d}.csv"
+
+
 def procure_csv_url(page: str) -> str:
     match = re.search(r'https?://[^"\'\s]+Holdings[^"\'\s]*\.csv', page)
     if not match:
@@ -442,18 +464,36 @@ def write_constituents(rows: list[dict], path: Path = CONSTITUENTS_PATH) -> None
 
 
 def fetch(url: str, binary: bool = False):
+    import time
     import requests
-    response = requests.get(url, timeout=60, headers={
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
-        "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9",
-    })
+    accept = "application/json" if "invesco.com" in url else "*/*"
+    for attempt in range(3):
+        response = requests.get(url, timeout=60, headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+            "Accept": accept, "Accept-Language": "en-US,en;q=0.9",
+        })
+        if response.status_code != 429 or attempt == 2:
+            break
+        time.sleep(min(float(response.headers.get("Retry-After") or 10 * (attempt + 1)), 60))
     response.raise_for_status()
     return response.content if binary else response.text
 
 
-def read_holdings(etf: str, getter=fetch):
+def is_missing(error: Exception) -> bool:
+    return getattr(getattr(error, "response", None), "status_code", None) == 404
+
+
+def read_holdings(etf: str, getter=fetch, today: date | None = None):
     kind, key = SOURCES[etf]
     url = source_url(kind, key)
+    if kind == "global_x":
+        # The dated CSV is served from the issuer's asset host; the fund page is the fallback.
+        for csv_url in global_x_csv_urls(key, today or date.today()):
+            try:
+                return csv_url, *parse_global_x_csv(getter(csv_url))
+            except Exception as error:  # noqa: BLE001 - try the previous day, then the page
+                if not is_missing(error):
+                    break
     if kind == "procure":
         url = procure_csv_url(getter(url))
     if kind in BINARY_PARSERS:
@@ -473,7 +513,7 @@ def refresh(etfs, previous_rows, previous_status, cross_listings, getter=fetch, 
         previous_as_of = previous[0]["as_of"] if previous else None
         entry = {"checked_at_utc": now.isoformat(timespec="seconds")}
         try:
-            url, as_of, items = read_holdings(etf, getter)
+            url, as_of, items = read_holdings(etf, getter, now.date())
             fresh = normalize(etf, as_of, items, cross_listings)
             problem = validate(fresh, previous, as_of, previous_as_of)
         except Exception as error:  # noqa: BLE001 - any source failure keeps the saved list
