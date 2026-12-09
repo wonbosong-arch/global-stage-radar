@@ -97,6 +97,7 @@ information; they do not gate storage, sharing or display (owner decision 2026-1
 | 07:00 | 월~토 | 미국 운영 유니버스 (KIS). 국내 ETF는 포함하지 않는다. 운영 수집 단계가 종료되면 미국 연구 종목 전체 가격을 순차 수집한다. | `0 22 * * 0-5` |
 | 오전 가격 수집 후 | 월 | KIS 주간 신규 종목 발굴 → Yahoo 시가총액 보완 | 07:00 워크플로에 포함 |
 | 09:15 | 매일 | BTC·ETH 전일 UTC 완성 일봉 (Coinbase) | `15 0 * * *` |
+| 09:15 수집 후 | 토 | 미국 테마·산업 ETF 구성 종목 (발행사 공식 파일, 가격 수집 없음). 실패한 ETF는 기존 목록 유지 ([정책](docs/us-theme-industry-etfs.md#holdings-and-stock-links)) | 09:15 워크플로 완료 후 (`etf_constituents.yml`) |
 | 16:30 | 월~금 | 국내 운영 ETF 종가(KIS) → 연금 ETF 종가 (`korea_prices.yml`) | `30 7 * * 1-5` |
 | 17:30 | 월~금 | 일본 현지 운영·연구 ETF 및 기준 ETF 종가 (KIS) | `30 8 * * 1-5` |
 | 18:30 | 월~금 | 중국 본토·홍콩 현지 ETF 종가 (KIS), 공표된 참고 환율 (Frankfurter ECB), 정기 갱신이 켜진 CSI 800·HSCI 종목 | `30 9 * * 1-5` |

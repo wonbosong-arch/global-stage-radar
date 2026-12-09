@@ -10,6 +10,7 @@ on:
       - .github/workflows/us_theme_etf_kis_check.yml
       - us_theme_etf_kis_check.py
       - data/us_theme_industry_etf_review.csv
+      - data/us_theme_etf_us_candidate_review.csv
   workflow_dispatch:
 
 permissions:
@@ -43,9 +44,11 @@ jobs:
         run: |
           if [ -n "$KIS_APP_KEY" ] && [ -n "$KIS_APP_SECRET" ]; then
             python us_theme_etf_kis_check.py --execute
+            python us_theme_etf_kis_check.py --execute --stocks
           else
             echo 'KIS credentials unavailable; master check only.'
             python us_theme_etf_kis_check.py
+            python us_theme_etf_kis_check.py --stocks
           fi
       - name: Confirm no data files changed
         if: always()

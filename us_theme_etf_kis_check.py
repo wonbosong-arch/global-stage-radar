@@ -13,17 +13,26 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import json
+import time
 from pathlib import Path
 
 import pandas as pd
 
 REVIEW_PATH = Path(__file__).resolve().parent / "data" / "us_theme_industry_etf_review.csv"
+STOCK_REVIEW_PATH = Path(__file__).resolve().parent / "data" / "us_theme_etf_us_candidate_review.csv"
 MIN_WEEKS = 35  # GSR minimum completed weekly bars for Stage (README)
 
 
 def registered(path: Path = REVIEW_PATH) -> pd.DataFrame:
     review = pd.read_csv(path, dtype=str).fillna("")
     return review[review.decision.eq("registered")].reset_index(drop=True)
+
+
+def added_stocks(path: Path = STOCK_REVIEW_PATH) -> pd.DataFrame:
+    """US-listed ETF holdings added as review candidates (same check, stock master type)."""
+    review = pd.read_csv(path, dtype=str).fillna("")
+    review = review[review.decision.eq("add")].rename(columns={"exchange": "kis_exchange"})
+    return review.reset_index(drop=True)
 
 
 def master_venues(master: pd.DataFrame, symbols) -> dict:
@@ -40,12 +49,12 @@ def master_venues(master: pd.DataFrame, symbols) -> dict:
     return found
 
 
-def assess(review: pd.DataFrame, venues: dict) -> list[dict]:
+def assess(review: pd.DataFrame, venues: dict, security_type: str = "3") -> list[dict]:
     details = []
     for row in review.itertuples():
         hits = venues.get(row.symbol, [])
-        etp = [hit for hit in hits if hit[1] == "3"]
-        status = ("master_missing" if not hits else "master_not_etp" if not etp
+        etp = [hit for hit in hits if hit[1] == security_type]
+        status = ("master_missing" if not hits else ("master_not_etp" if security_type == "3" else "master_not_stock") if not etp
                   else "master_ambiguous" if len(etp) > 1
                   else "master_venue_matches" if etp[0][0] == row.kis_exchange
                   else "master_venue_differs")
@@ -64,6 +73,7 @@ def history(client, details, now, max_pages, pause_seconds):
 
     for item in details:
         venue = item["master_venue"] or item["configured_exchange"]
+        started = time.monotonic()
         try:
             raw = client.daily_bars(item["symbol"], exchange=venue, max_pages=max_pages,
                                     pause_seconds=pause_seconds)
@@ -84,6 +94,7 @@ def history(client, details, now, max_pages, pause_seconds):
             )
         except Exception as exc:  # noqa: BLE001 - report per-symbol, never the payload
             item.update(price_status=f"error_{type(exc).__name__}", daily_rows=0, completed_weeks=0)
+        item["request_seconds"] = round(time.monotonic() - started, 2)
     return details
 
 
@@ -92,11 +103,12 @@ def main():
     parser.add_argument("--execute", action="store_true", help="also query KIS daily history")
     parser.add_argument("--max-pages", type=int, default=3)
     parser.add_argument("--pause-seconds", type=float, default=1.0)
+    parser.add_argument("--stocks", action="store_true", help="check the added ETF-holding stocks instead")
     args = parser.parse_args()
     from kis_universe import fetch_us_security_master
 
-    review = registered()
-    details = assess(review, master_venues(fetch_us_security_master(), review.symbol))
+    review = added_stocks() if args.stocks else registered()
+    details = assess(review, master_venues(fetch_us_security_master(), review.symbol), "2" if args.stocks else "3")
     if args.execute:
         from kis_provider import KISOverseasPrices
         details = history(KISOverseasPrices(), details, datetime.now(timezone.utc),
@@ -105,6 +117,7 @@ def main():
         "requested": len(details),
         "master": dict(Counter(item["master_status"] for item in details)),
         "prices": dict(Counter(item.get("price_status", "not_queried") for item in details)),
+        "history_request_seconds": round(sum(item.get("request_seconds", 0) for item in details), 1),
         "details": details, "prices_saved": False,
     }, ensure_ascii=False, indent=1))
 

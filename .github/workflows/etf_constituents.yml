@@ -1,0 +1,111 @@
+name: Weekly US theme ETF holdings refresh
+
+# Reads the official issuer holdings of the 36 registered US theme/industry ETFs
+# once a week and saves data/us_theme_etf_constituents.csv. It adds no candidates
+# and collects no prices. An ETF whose file fails keeps its previous verified rows.
+# No new schedule: it follows the existing 09:15 KST crypto run on Saturdays.
+on:
+  workflow_run:
+    workflows: ["Daily crypto closing-price snapshot"]
+    types: [completed]
+  workflow_dispatch:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/etf_constituents.yml
+      - etf_constituents.py
+      - data/etf_constituent_cross_listings.csv
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: us-theme-etf-constituents
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.repository == 'wonbosong-arch/global-stage-radar' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Decide whether this is the weekly slot
+        id: slot
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$(TZ=Asia/Seoul date +%u)" != "6" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Not Saturday (KST); the weekly refresh runs after Saturday's crypto collection."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.slot.outputs.run == 'true'
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'data-validation-mvp' }}
+          persist-credentials: ${{ github.event_name != 'pull_request' }}
+      - uses: actions/setup-python@v5
+        if: steps.slot.outputs.run == 'true'
+        with:
+          python-version: '3.11'
+          cache: pip
+      - if: steps.slot.outputs.run == 'true'
+        run: pip install -r requirements.txt
+      - name: Skip a second refresh on the same Saturday
+        id: done
+        if: steps.slot.outputs.run == 'true' && github.event_name == 'workflow_run'
+        run: |
+          python - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, datetime
+          from zoneinfo import ZoneInfo
+          saved = json.load(open("data/us_theme_etf_constituents_status.json"))["updated_at_utc"]
+          kst = ZoneInfo("Asia/Seoul")
+          same = datetime.datetime.fromisoformat(saved).astimezone(kst).date() == datetime.datetime.now(kst).date()
+          print(f"skip={'true' if same else 'false'}")
+          EOF
+      - name: Read issuer files (pull request check, nothing saved)
+        if: steps.slot.outputs.run == 'true' && github.event_name == 'pull_request'
+        run: |
+          python etf_constituents.py check
+          git diff --exit-code -- data/
+      - name: Refresh holdings (failed ETFs keep the previous list)
+        if: steps.slot.outputs.run == 'true' && github.event_name != 'pull_request' && steps.done.outputs.skip != 'true'
+        run: python etf_constituents.py refresh
+      - name: Commit holdings when changed
+        id: publish
+        if: steps.slot.outputs.run == 'true' && github.event_name != 'pull_request' && steps.done.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/us_theme_etf_constituents.csv data/us_theme_etf_constituents_status.json
+          if git diff --cached --quiet; then
+            echo "No holdings changes to commit."
+            exit 0
+          fi
+          git commit -m "Refresh US theme ETF holdings"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin data-validation-mvp
+            if ! git rebase origin/data-validation-mvp; then
+              git rebase --abort || true
+              echo "Concurrent update conflict; retrying ($attempt/5)." >&2
+              sleep "$((attempt * 2))"
+              continue
+            fi
+            if git push origin HEAD:data-validation-mvp; then
+              echo "Holdings committed."
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Concurrent target-branch update; retrying ($attempt/5)." >&2
+            sleep "$((attempt * 2))"
+          done
+          echo "Could not publish holdings after 5 retries." >&2
+          exit 1
+      - name: Republish the Sites snapshot with the new links
+        if: steps.publish.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sites_snapshot.yml --ref data-validation-mvp

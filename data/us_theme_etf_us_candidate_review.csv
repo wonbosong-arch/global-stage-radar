@@ -1,0 +1,42 @@
+symbol,exchange,kis_master_name,etfs,holdings_as_of,market_cap_usd_b,market_cap_source_url,market_cap_observed_on,decision,reason
+ASR,NYS,GPO AEROPORTUARIO DEL SURESTE SAB ADS EACH REPR 10 SER B  SH,JETS,2026-12-07,7.925,https://finance.yahoo.com/quote/ASR/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+BIDU,NAS,BAIDU INC SPON ADS EACH REP 8 ORD SHS,BOTZ DRIV QTUM,2026-12-07,21.305,https://finance.yahoo.com/quote/BIDU/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+BVN,NYS,COMPANIA DE MINAS BUENAVENTURA S.A SPON ADR REP 1 COM PEN10,GDX SIL,2026-12-07,5.585,https://finance.yahoo.com/quote/BVN/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+CRH,NYS,CRH,PAVE,2026-12-07,61.654,https://finance.yahoo.com/quote/CRH/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+DDS,AMS,DILLARDS INC,XRT,2026-12-07,7.82,https://finance.yahoo.com/quote/DDS/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+EMBJ,NYS,EMBRAER SA SPON ADS EACH REP 1 ORD SHS,JETS,2026-12-07,13.995,https://finance.yahoo.com/quote/EMBJ/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+GDS,NAS,GDS HOLDINGS LTD SPON ADS EACH REP 8 ORD CL A,DTCR,2026-12-07,2.623,https://finance.yahoo.com/quote/GDS/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+GFI,NYS,GOLD FIELDS LTD SPON ADR EACH REPR 1 ORD ZAR0.50 LVL II,GDX,2026-12-07,33.447,https://finance.yahoo.com/quote/GFI/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+GGB,NYS,GERDAU SA SPONS ADR EACH REP 1 PRF SHS NPV,SLX,2026-12-07,8.767,https://finance.yahoo.com/quote/GGB/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+HMY,NYS,HARMONY GOLD MINING CO SPON ADR EACH REP 1 ZAR0.50(BNY),GDX,2026-12-07,9.242,https://finance.yahoo.com/quote/HMY/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+HSAI,NAS,HESAI GROUP SPON ADS EA REP 8 ORD CL B,BOTZ,2026-12-07,1.979,https://finance.yahoo.com/quote/HSAI/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+IBOC,AMS,INTERNATIONAL BANCSHARES CORP,KRE,2026-12-07,3.82,https://finance.yahoo.com/quote/IBOC/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+INFY,NYS,INFOSYS LTD SPON ADR EACH REP 1 ORD SHS,CIBR,2026-12-07,54.846,https://finance.yahoo.com/quote/INFY/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+LTM,NYS,LATAM AIRLINES GROUP SA SPON ADS EACH REP 2000 SHS,JETS,2026-12-07,13.683,https://finance.yahoo.com/quote/LTM/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+MOG/A,NYS,MOOG INC,BOTZ XAR,2026-12-07,10.764,https://finance.yahoo.com/quote/MOG-A/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+NGG,NYS,NATIONAL GRID SPON ADR EACH REP 5 ORD SHS(POST SPLT),GRID,2026-12-07,83.106,https://finance.yahoo.com/quote/NGG/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+NIO,NYS,NIO INC SPON ADS EACH REP 1 ORD SHS CLASS A,DRIV,2026-12-07,5.813,https://finance.yahoo.com/quote/NIO/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+NOK,NYS,NOKIA OYJ ADR EACH REPR 1 ORD NPV,QTUM,2026-12-07,44.366,https://finance.yahoo.com/quote/NOK/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+OBK,AMS,ORIGIN BANCORP INC,KRE,2026-12-07,1.492,https://finance.yahoo.com/quote/OBK/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+OMAB,NAS,GRUPO AEROPORTUARIO DEL CENTRO NORT SPON ADR EA REP 8 SER  B,JETS,2026-12-07,4.943,https://finance.yahoo.com/quote/OMAB/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+PAC,NYS,GPO AEROPORTUARIO DEL PACIFICO SAB ADS EA REPR 10 SER  B  NP,JETS,2026-12-07,13.33,https://finance.yahoo.com/quote/PAC/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+PAYP,NAS,PAYPAY CORPORATION SPON ADS EACH REP 1 SHS,FINX,2026-12-07,8.724,https://finance.yahoo.com/quote/PAYP/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+PKX,NYS,POSCO HOLDINGS INC ADR EACH REP 1/4 ORD KRW5000 (BNY),SLX,2026-12-07,16.216,https://finance.yahoo.com/quote/PKX/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+PONY,NAS,PONY AI INC SPON ADS EACH REP 1 COM CL A,BOTZ,2026-12-07,1.288,https://finance.yahoo.com/quote/PONY/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+RIO,NYS,RIO TINTO ADR EACH REP 1 ORD,DRIV LIT SLX,2026-12-07,130.201,https://finance.yahoo.com/quote/RIO/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+RYAAY,NAS,RYANAIR HOLDINGS PLC SPON ADS EACH REP 2 ORD SHS,JETS,2026-12-07,28.895,https://finance.yahoo.com/quote/RYAAY/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+SBSW,NYS,SIBANYE STILLWATER LTD SPON ADR EACH REP 4 ORD SHS,URA,2026-12-07,6.192,https://finance.yahoo.com/quote/SBSW/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+SID,NYS,COMPANHIA SIDERURGICA NACIONAL CSN SPONS ADR(1 ADR REP 1 ORD,SLX,2026-12-07,0.715162,https://finance.yahoo.com/quote/SID/,2026-12-09,exclude,Fresh Yahoo cap below USD 1B floor (research estimate was above)
+SQM,NYS,SOCIEDAD QUIMICA Y MINERA DE CHILE ADS-EACH REPR 1 PRF SER B,DRIV LIT,2026-12-07,13.379,https://finance.yahoo.com/quote/SQM/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+SUN,AMS,SUNOCO LP,AMLP,2026-12-07,12.196,https://finance.yahoo.com/quote/SUN/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+TCOM,NAS,TRIP COM GROUP LTD SPON ADS EACH REP 1 ORD SHS,JETS,2026-12-07,26.152,https://finance.yahoo.com/quote/TCOM/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+TS,NYS,TENARIS S.A. SPONS ADS EACH REP 2 ORD SHS,OIH SLX,2026-12-07,29.764,https://finance.yahoo.com/quote/TS/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+TX,NYS,TERNIUM SA ADS EACH REPR 10 ORD,SLX,2026-12-07,10.341,https://finance.yahoo.com/quote/TX/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+TXCP,AMS,TEXAS CAPITAL BANCSHARES INC,KRE,2026-12-07,3.756,https://finance.yahoo.com/quote/TXCP/,2026-12-09,add,"KIS master stock row; fresh cap >= USD 1B; KRE holds TXCP, the KIS master also lists legacy TCBI (not added)"
+UHAL/B,NYS,U HAUL HOLDING COMPANY,IYT,2026-12-07,9.589,https://finance.yahoo.com/quote/UHAL-B/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B; non-voting class of the U-Haul issuer already a candidate as UHAL
+USAC,AMS,USA COMPRESSION PARTNERS LP,AMLP,2026-12-07,3.461,https://finance.yahoo.com/quote/USAC/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+VALE,NYS,VALE S.A. SPONS ADS REPR 1 COM NPV,SLX,2026-12-07,43.451,https://finance.yahoo.com/quote/VALE/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+VNET,NAS,VNET GROUP INC SPON ADS EACH REPR 6 ORD SHS A,DTCR,2026-12-07,0.592443,https://finance.yahoo.com/quote/VNET/,2026-12-09,exclude,Fresh Yahoo cap below USD 1B floor (research estimate was above)
+WIT,NYS,WIPRO LTD SPON ADR REP 1 ORD SHS INR2,QTUM,2026-12-07,22.559,https://finance.yahoo.com/quote/WIT/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+WRD,NAS,WERIDE INC SPON ADS EACH REP 3 CL A ORD SHS,BOTZ,2026-12-07,1.049,https://finance.yahoo.com/quote/WRD/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B
+XPEV,NYS,XPENG INC SPON ADS EACH REP 2 CL A ORD SHS,BOTZ DRIV,2026-12-07,7.635,https://finance.yahoo.com/quote/XPEV/,2026-12-09,add,KIS master stock row; fresh cap >= USD 1B

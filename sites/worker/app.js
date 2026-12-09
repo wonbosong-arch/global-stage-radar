@@ -1124,6 +1124,21 @@ function matchesSectorBenchmark(row, symbol) {
     .includes(symbol) || Boolean(row.theme_etfs?.includes(symbol));
 }
 
+// Theme ETF holdings can span several countries (global index ETFs): then list them across all markets.
+function linkedStockMarket(row) {
+  const linked = catalog.rows.filter(item => category(item) === "stocks" && matchesSectorBenchmark(item, row.symbol));
+  const exact = linked.find(item => sameStockMarket(item, row)) ?? linked[0];
+  if (!exact) return { exact: null, market: row.market };
+  const markets = new Set(linked.map(item => hongKongMarkets.has(item.market) ? "홍콩" : item.market));
+  return { exact, market: markets.size === 1 ? exact.market : "" };
+}
+
+function constituentNote(symbol) {
+  const entry = catalog.etf_constituents?.[symbol];
+  if (!entry) return null;
+  return `구성 종목 ${entry.holdings}개 중 ${entry.linked}개 연결 · 편입 비중 ${entry.linked_weight_pct}% · ${entry.as_of} 기준`;
+}
+
 function setCandidateMode(state, mode) {
   if (state.candidateMode === mode) return;
   state.candidateMode = mode;
@@ -1310,6 +1325,8 @@ function listPage() {
       const links = div("stock-route");
       links.append(button("← 업종 목록", () => openView("sectors")),
         button("전체 종목", () => { state.route = null; update("market", state.market); }));
+      const note = state.route ? constituentNote(state.route) : null;
+      if (note) links.append(el("span", note, { class: "route-note" }));
       filterBox.append(links);
     }
   } else {
@@ -1494,9 +1511,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   }
   if (category(row) === "sectors") {
     head.append(button("종목 보기 →", () => {
-      const exact = catalog.rows.find(item => category(item) === "stocks" && sameStockMarket(item, row)
-        && matchesSectorBenchmark(item, row.symbol));
-      openView("stocks", { market: exact ? exact.market : row.market, route: exact ? row.symbol : null, sectorRoute: true,
+      const { exact, market } = linkedStockMarket(row);
+      openView("stocks", { market, route: exact ? row.symbol : null, sectorRoute: true,
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
         chosen: null, page: 0, listPage: 0, scroll: [0, 0] });
     }, { class: "drilldown" }));

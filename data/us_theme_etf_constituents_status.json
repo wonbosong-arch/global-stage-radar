@@ -1,0 +1,293 @@
+{
+  "updated_at_utc": "2026-12-09T00:00:00+00:00",
+  "etfs": {
+    "AMLP": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 14,
+      "stock_weight_pct": 100.01,
+      "source_url": "https://www.alpsfunds.com/_hcms/api/getData?api_url=https://secure.alpsinc.com/MarketingAPI/api/v1/Holding/AMLP/Full",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "BOTZ": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 81,
+      "stock_weight_pct": 99.66,
+      "source_url": "https://www.globalxetfs.com/funds/botz?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "CIBR": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 45,
+      "stock_weight_pct": 99.82,
+      "source_url": "https://www.ftportfolios.com/retail/etf/ETFholdings.aspx?Ticker=CIBR",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "COPX": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 41,
+      "stock_weight_pct": 99.98,
+      "source_url": "https://www.globalxetfs.com/funds/copx?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "DRIV": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 74,
+      "stock_weight_pct": 99.84,
+      "source_url": "https://www.globalxetfs.com/funds/driv?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "DTCR": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 25,
+      "stock_weight_pct": 99.82,
+      "source_url": "https://www.globalxetfs.com/funds/dtcr?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "FDN": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 41,
+      "stock_weight_pct": 99.94,
+      "source_url": "https://www.ftportfolios.com/retail/etf/ETFholdings.aspx?Ticker=FDN",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "FINX": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 79,
+      "stock_weight_pct": 100.01,
+      "source_url": "https://www.globalxetfs.com/funds/finx?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "GDX": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 58,
+      "stock_weight_pct": 99.78,
+      "source_url": "https://www.vaneck.com/us/en/investments/gold-miners-etf-gdx/downloads/holdings/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "GRID": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 121,
+      "stock_weight_pct": 99.69,
+      "source_url": "https://www.ftportfolios.com/retail/etf/ETFholdings.aspx?Ticker=GRID",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "IGV": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 105,
+      "stock_weight_pct": 99.88,
+      "source_url": "https://www.ishares.com/us/products/239771/x/latest-holdings.csv",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "IHI": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 47,
+      "stock_weight_pct": 99.94,
+      "source_url": "https://www.ishares.com/us/products/239516/x/latest-holdings.csv",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "IYT": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 44,
+      "stock_weight_pct": 99.78,
+      "source_url": "https://www.ishares.com/us/products/239501/x/latest-holdings.csv",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "JETS": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 48,
+      "stock_weight_pct": 99.16,
+      "source_url": "https://usglobaletfs.com/fund/u-s-global-jets-etf/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "KCE": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 66,
+      "stock_weight_pct": 99.82,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-kce.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "KIE": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 54,
+      "stock_weight_pct": 99.84,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-kie.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "KRE": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 167,
+      "stock_weight_pct": 99.79,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-kre.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "LIT": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 39,
+      "stock_weight_pct": 100.08,
+      "source_url": "https://www.globalxetfs.com/funds/lit?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "NLR": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 25,
+      "stock_weight_pct": 99.99,
+      "source_url": "https://www.vaneck.com/us/en/investments/uranium-nuclear-energy-etf-nlr/downloads/holdings/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "OIH": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 24,
+      "stock_weight_pct": 99.51,
+      "source_url": "https://www.vaneck.com/us/en/investments/oil-services-etf-oih/downloads/holdings/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "PAVE": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 98,
+      "stock_weight_pct": 99.94,
+      "source_url": "https://www.globalxetfs.com/funds/pave?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "QTUM": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 86,
+      "stock_weight_pct": 99.68,
+      "source_url": "https://www.defianceetfs.com/qtum-full-holdings/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "SIL": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 40,
+      "stock_weight_pct": 99.86,
+      "source_url": "https://www.globalxetfs.com/funds/sil?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "SKYY": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 65,
+      "stock_weight_pct": 99.9,
+      "source_url": "https://www.ftportfolios.com/retail/etf/ETFholdings.aspx?Ticker=SKYY",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "SLX": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 39,
+      "stock_weight_pct": 99.76,
+      "source_url": "https://www.vaneck.com/us/en/investments/steel-etf-slx/downloads/holdings/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "TAN": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 35,
+      "stock_weight_pct": 99.89,
+      "source_url": "https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/46138G706/holdings/fund?idType=cusip&productType=ETF",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "UFO": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-08",
+      "holdings": 63,
+      "stock_weight_pct": 99.77,
+      "source_url": "https://www.procureetfs.com/ufo/",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "URA": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 57,
+      "stock_weight_pct": 91.1,
+      "source_url": "https://www.globalxetfs.com/funds/ura?download_full_holdings=true",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XAR": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 50,
+      "stock_weight_pct": 99.83,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xar.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XBI": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 157,
+      "stock_weight_pct": 99.96,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xbi.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XHB": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 34,
+      "stock_weight_pct": 99.93,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xhb.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XHS": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 61,
+      "stock_weight_pct": 99.83,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xhs.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XME": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 38,
+      "stock_weight_pct": 99.85,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xme.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XOP": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 51,
+      "stock_weight_pct": 99.62,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xop.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XPH": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 59,
+      "stock_weight_pct": 99.88,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xph.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    },
+    "XRT": {
+      "status": "seeded_from_owner_study",
+      "as_of": "2026-12-07",
+      "holdings": 73,
+      "stock_weight_pct": 99.92,
+      "source_url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-xrt.xlsx",
+      "last_success_utc": "2026-12-09T00:00:00+00:00"
+    }
+  }
+}

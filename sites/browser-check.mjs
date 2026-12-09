@@ -80,6 +80,7 @@ function syntheticSnapshot() {
     row("03033", "research_sector_etf", { ...hkMarket, market: "홍콩 상장 중국기업", sector: "홍콩 상장 기술주",
       market_benchmark: "02828", market_rs_26w_pct: 1, hk_wide_rs_26w_pct: 7 }),
     row("03102", "research_sector_etf", { ...hkMarket, sector: "역외 중국 인터넷", hk_wide_rs_26w_pct: 5 }),
+    row("URA", "sector_etf", { market: "Global", exchange: "AMS", sector: "Uranium", market_benchmark: "ACWI" }),
     ...Array.from({ length: 100 }, (_, index) => row("SECT" + index, "sector_etf", {
       market: "테스트 업종 시장", sector: "테스트 업종 " + index, ret26_pct: -index,
       stage_label: "Stage 4", stage2_candidate: false,
@@ -91,11 +92,13 @@ function syntheticSnapshot() {
     stage_label: index === 0 ? "Stage 2A" : index === 1 ? "Stage 2B-"
       : index === 102 ? "Stage 4B-" : index === 103 ? "가격 이력 부족 · 연구 판정 보류" : stage,
     stage2_candidate: index !== 1 && index !== 102 && index !== 103,
+    ...(index === 10 ? { theme_etfs: ["URA"] } : {}),
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
   stocks.push(row("9766", "stock", { ...japan, ...study, study_breakout_gap_pct: 2,
-    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true }),
+    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true,
+    theme_etfs: ["URA"] }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   stocks.push(row("00700", "stock", { scope: "china-stock-research", market: "홍콩", exchange: "HKS", currency: "HKD",
     name: "TENCENT", sector: "Information Technology", market_benchmark: "02800", sector_benchmark: "03033",
@@ -128,7 +131,9 @@ function syntheticSnapshot() {
       candidate_daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", requested_symbols: 5, error_count: 1,
       error_log: [{ symbol: "BAD", error: "empty_response" }] },
       yahoo_master_cap_batch: { updated_at_utc: "2025-12-01T00:00:00+00:00", error_count: 0 } }, weekly_stage: {},
-    rows: [...markets, ...sectors, ...stocks, ...pension] };
+    rows: [...markets, ...sectors, ...stocks, ...pension],
+    etf_constituents: { URA: { as_of: "2026-01-22", holdings: 4, linked: 2, linked_pct: 50, linked_weight_pct: 61.5,
+      linked_by_market: { US: 1, JP: 1 }, unlinked_by_reason: { non_kis_market: 2 }, unlinked: [] } } };
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
     const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? (step === 1 ? 1e7 : 100) : 1;
@@ -562,6 +567,15 @@ try {
       assert.equal(await marketFilter.inputValue(), "홍콩");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "03033");
       assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["00700"]);
+      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      // A global theme ETF lists its linked holdings across every market.
+      await marketFilter.selectOption("Global");
+      await table.locator(".asset-name").first().click();
+      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      assert.equal(await marketFilter.inputValue(), "");
+      assert.equal(new URL(page.url()).searchParams.get("benchmark"), "URA");
+      assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["9766", "ST010"]);
+      await page.locator(".route-note").filter({ hasText: "구성 종목 4개 중 2개 연결 · 편입 비중 61.5%" }).waitFor();
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       await marketFilter.selectOption("Japan");
       await chart.filter({ hasText: /^2640$/ }).waitFor();
