@@ -79,16 +79,16 @@ HS_INDUSTRIES = (
 )
 # Hang Seng reports spell some industries with "&" or split words ("Health Care"); match those
 # spellings and keep the canonical names above.
-_INDUSTRY_PATTERNS = {name: re.escape(name).replace(r"\ ", r"\s+") for name in HS_INDUSTRIES}
+_INDUSTRY_PATTERNS = {name: re.escape(name).replace(r"\ ", r"\s*") for name in HS_INDUSTRIES}
 _INDUSTRY_PATTERNS["Properties and Construction"] = r"Properties\s*(?:and|&|&amp;)\s*Construction"
-_INDUSTRY_PATTERNS["Healthcare"] = r"Health\s*-?\s*care"
+_INDUSTRY_PATTERNS["Healthcare"] = r"Health\s*-?\s*[Cc]are"
 _INDUSTRY_PATTERNS["Telecommunications"] = r"Telecommunications?(?:\s+Services)?"
-_INDUSTRY = re.compile(r"(?<![A-Za-z])(" + "|".join(_INDUSTRY_PATTERNS.values()) + r")(?![A-Za-z])", re.IGNORECASE)
+_INDUSTRY = re.compile(r"(?<![A-Za-z])(" + "|".join(_INDUSTRY_PATTERNS.values()) + r")(?![A-Za-z])")
 
 
 def _industry_name(text):
     for name, pattern in _INDUSTRY_PATTERNS.items():
-        if re.fullmatch(pattern, text, re.IGNORECASE):
+        if re.fullmatch(pattern, text):
             return name
     raise RosterError("Hang Seng constituent industry not recognised")
 
@@ -199,8 +199,10 @@ def hsi_members_from_text(text):
         if industry is None:
             missing.append(window)
             continue
-        name = re.split(r"\bHong\s+Kong\b", window, maxsplit=1)[0]
-        name = " ".join(_CJK.split(name)[0].split())
+        # Some rows lose the exchange and Chinese columns in extraction; the name then ends at the
+        # two-digit industry code.
+        name = re.split(r"Hong\s*Kong", window[:industry.start()], maxsplit=1)[0]
+        name = re.sub(r"\s\d{2}\s*$", "", " ".join(_CJK.split(name)[0].split()))
         record = (name, _industry_name(" ".join(industry.group(1).split())))
         code = match.group(1).zfill(5)
         if code in members and members[code][1] != record[1]:

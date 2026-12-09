@@ -146,6 +146,16 @@ class ChinaStockUniverseTests(TestCase):
         self.assertEqual(hsi_members_from_text(text), {
             "00016": ("SHK PPT", "Properties and Construction"), "01177": ("SINO BIOPHARM", "Healthcare")})
 
+    def test_hang_seng_rows_without_spaces_or_exchange_column(self):
+        text = ("20261207 Hang Seng Composite Index 0322.HK TINGYI HOLDING CORP LT 25 ConsumerStaples HKD 12.3 "
+                "1.20 0.01 0.02\n20261207 Hang Seng Composite Index 0700.HK TENCENT 騰訊控股 Hong Kong 香港 70 "
+                "Information Technology 資訊科技業 HKD 339.2")
+        self.assertEqual(hsi_members_from_text(text), {
+            "00322": ("TINGYI HOLDING CORP LT", "Consumer Staples"),
+            "00700": ("TENCENT", "Information Technology")})
+        upper = "20261207 Hang Seng Composite Index 0123.HK CHINA ENERGY MATERIALS 中國 Hong Kong 香港 05 Materials HKD 1"
+        self.assertEqual(hsi_members_from_text(upper), {"00123": ("CHINA ENERGY MATERIALS", "Materials")})
+
     def test_kis_master_requires_one_local_currency_stock_row(self):
         def row(country, exchange, symbol, kind, currency):
             fields = [country, "", exchange, "", symbol, exchange + symbol, "name", "", kind, currency] + [""] * 14
