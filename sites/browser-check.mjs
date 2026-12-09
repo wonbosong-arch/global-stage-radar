@@ -16,6 +16,22 @@ const { default: worker } = await import(pathToFileURL(resolve("sites/dist/serve
 const fixture = bundle ? null : syntheticSnapshot();
 const manifestBytes = bundle ? await readFile(resolve(bundle, "manifest.json")) : fixture.get("manifest.json");
 
+// Individual stocks show a market cap at the bottom right of every chart; the footer never overlaps or clips.
+async function assertChartCap(page, expected, tooltip = "") {
+  const caps = page.locator(".chart-cap");
+  await caps.first().waitFor();
+  assert.deepEqual(await caps.allTextContents(), expected);
+  if (tooltip) assert.equal(await caps.first().getAttribute("title"), tooltip);
+  const boxes = await page.locator(".chart-footer.with-cap").evaluateAll(items => items.map(item => {
+    const [text, cap] = [item.querySelector(".chart-footer-text"), item.querySelector(".chart-cap")];
+    const [frame, left, right] = [item, text, cap].map(node => node.getBoundingClientRect());
+    return { clipped: right.right > frame.right + 1 || right.left < frame.left - 1,
+      overlap: left.width > 0 && left.height > 0 && left.right > right.left + 1
+        && left.bottom > right.top + 1 && left.top < right.bottom - 1 };
+  }));
+  for (const box of boxes) assert(!box.clipped && !box.overlap, JSON.stringify(box));
+}
+
 async function assertViewModeIcons(toolbar) {
   const modes = toolbar.getByRole("group", { name: "보기 방식" });
   assert.deepEqual(await modes.getByRole("button").allTextContents(), ["", ""]);
@@ -97,12 +113,13 @@ function syntheticSnapshot() {
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
   stocks.push(row("9766", "stock", { ...japan, ...study, study_breakout_gap_pct: 2,
+    market_cap_local: 3.5e12, market_cap_usd: 2.3e10,
     name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true,
     theme_etfs: ["URA"] }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   stocks.push(row("00700", "stock", { scope: "china-stock-research", market: "홍콩", exchange: "HKS", currency: "HKD",
     name: "TENCENT", sector: "Information Technology", market_benchmark: "02800", sector_benchmark: "03033",
-    stage2_research_comparable: true }));
+    market_cap_local: 4.2e10, stage2_research_comparable: true }));
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
   stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
@@ -460,6 +477,7 @@ try {
         await page.locator("tbody").getByRole("button", { name: sectorLabel, exact: true }).click();
         await page.getByRole("img", { name: sectorSymbol + " 가격과 거래량" }).waitFor();
         await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+        assert.equal(await page.locator(".chart-cap").count(), 0, "ETFs and markets show no market cap");
         assert.match(await page.locator(".asset-heading strong").textContent(), /Stage 2/);
         const footer = await page.locator(".chart-footer").textContent();
         assert(footer.includes("시장 대비 26주 (" + benchmark + ")") && footer.includes(strength), footer);
@@ -556,6 +574,7 @@ try {
       await table.getByRole("button", { name: "9766", exact: true }).click();
       await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
+      await assertChartCap(page, ["시가총액 3.5조 엔"], "달러 환산 약 $23.0B");
       await table.getByRole("button", { name: "4816", exact: true }).click();
       await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
       assert.equal(await table.locator('[aria-selected="true"] td.col-stage_label').textContent(), "보류");
@@ -567,6 +586,7 @@ try {
       assert.equal(await marketFilter.inputValue(), "홍콩");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "03033");
       assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["00700"]);
+      await assertChartCap(page, ["시가총액 420억 HKD"]);
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       // A global theme ETF lists its linked holdings across every market.
       await marketFilter.selectOption("Global");
@@ -617,6 +637,7 @@ try {
       await page.locator("tbody .asset-name").first().focus();
       await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
+      await assertChartCap(page, ["시가총액 $2.1B"]);
       await page.getByRole("button", { name: "일봉", exact: true }).click();
       await page.getByRole("switch", { name: "로그", checked: false }).click();
       await page.reload();
@@ -806,6 +827,7 @@ try {
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "1년 수익률"]);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH", "9766"]);
+      await assertChartCap(page, ["시가총액 미확인", "시가총액 3.5조 엔"]);
       await viewModes.getByRole("button", { name: "목록" }).click();
       await candidateTable.getByRole("button", { name: "남은 상승률" }).click();
       await candidateTable.getByRole("button", { name: "남은 상승률" }).click();
