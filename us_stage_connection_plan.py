@@ -101,10 +101,18 @@ class OfflineStageReplay:
                     calendar_name="XNYS" if self.completed_symbols is not None else None,
                 )
 
-    def replay(self, symbol, mapping, *, include_study=False):
-        needed = [symbol, text(mapping.get("market_benchmark")), text(mapping.get("sector_benchmark"))]
+    def replay(self, symbol, mapping, *, include_study=False, allow_market_only=False):
+        """allow_market_only: a blank sector ETF uses market RS alone (research display)."""
+        sector_benchmark = text(mapping.get("sector_benchmark"))
+        market_only = allow_market_only and not sector_benchmark
+        needed = [symbol, text(mapping.get("market_benchmark")), sector_benchmark]
+        engine_inputs = needed[1:]
+        required = MAPPING
+        if market_only:
+            needed = needed[:2]
+            required = ("market", "asset_type", "market_benchmark")
         reasons = []
-        if not all(text(mapping.get(k)) for k in MAPPING) or mapping.get("asset_type") != "stock":
+        if not all(text(mapping.get(k)) for k in required) or mapping.get("asset_type") != "stock":
             reasons.append("mapping_incomplete_or_not_stock")
         counts = {s: len(self.weekly[s]) if self.weekly.get(s) is not None else 0 for s in needed}
         if any(counts[s] < MIN_COMPLETED_WEEKLY_BARS for s in needed):
@@ -113,7 +121,7 @@ class OfflineStageReplay:
             reasons.append("valid_daily150_missing")
         if symbol in needed[1:]:
             reasons.append("self_benchmark")
-        freshness = stage_data_freshness_status(symbol, "stock", *needed[1:], self.latest, self.as_of)
+        freshness = stage_data_freshness_status(symbol, "stock", *engine_inputs, self.latest, self.as_of)
         bridge_fresh = all(s in self.latest and 0 <= (self.as_of - self.latest[s]).days <= 7 for s in needed)
         completed = self.completed_symbols is None or set(needed).issubset(self.completed_symbols)
         if freshness != "fresh" or not bridge_fresh or not completed:
@@ -123,11 +131,11 @@ class OfflineStageReplay:
         if not reasons:
             w = self.weekly[symbol]
             _, stage = weekly_stage_metrics(
-                symbol, "stock", *needed[1:], w, self.weekly,
+                symbol, "stock", *engine_inputs, w, self.weekly,
                 self.latest, as_of_date=self.as_of, include_study=include_study,
             )
             rs = [stage["rs_market_26w_pct"], stage["rs_sector_26w_pct"]]
-            if not np.isfinite(rs).all():
+            if not np.isfinite(rs[:len(needed) - 1]).all():
                 reasons.append("aligned_rs_missing")
             elif not np.isfinite(w.iloc[-1][["ma30", "slope4_pct"]].to_numpy(dtype=float)).all():
                 reasons.append("ma30_or_slope4_missing")
@@ -138,7 +146,8 @@ class OfflineStageReplay:
                 "latest_sessions": {s: str(self.latest[s].date()) if s in self.latest else None for s in needed},
                 "bridge_fresh_through": str((min(self.latest[s] for s in needed) + pd.Timedelta(days=7)).date()) if all(s in self.latest for s in needed) else None,
                 "engine_freshness": freshness, "bridge_fresh7": bridge_fresh,
-                "rs_finite": bool(rs and np.isfinite(rs).all()),
+                "rs_finite": bool(rs and np.isfinite(rs[:len(needed) - 1]).all()),
+                "rs_basis": "market_only" if market_only else "market_sector",
                 "relative_strength": rs,
                 "review_only_stage_label": stage.get("stage_label"),
                 "breakout_watch_status": stage.get("breakout_watch_status"),

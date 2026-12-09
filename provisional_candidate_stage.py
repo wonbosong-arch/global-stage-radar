@@ -139,11 +139,6 @@ def build_provisional_stage_report(
         review_note = ""
         if not market_benchmark:
             review_note = "시장 벤치마크 미지정: 시장 대비 상대강도 계산 불가"
-        elif not sector_benchmark:
-            if not _clean_text(candidate.get("proposed_sector", candidate.get("sector", ""))):
-                review_note = "업종 분류 미확정: 업종 벤치마크와 업종 대비 상대강도 계산 불가"
-            else:
-                review_note = "적합한 업종 벤치마크 미지정: 억지로 ETF를 연결하지 않고 판정 보류"
         elif freshness == "asset_stale":
             review_note = "종목 가격 데이터가 오래됨"
         elif freshness == "market_benchmark_stale":
@@ -152,8 +147,11 @@ def build_provisional_stage_report(
             review_note = "업종 벤치마크 데이터가 오래됨"
         elif pd.isna(market_rs):
             review_note = "시장 대비 상대강도 계산에 필요한 데이터 부족"
-        elif pd.isna(sector_rs):
+        elif sector_benchmark and pd.isna(sector_rs):
             review_note = "업종 대비 상대강도 계산에 필요한 데이터 부족"
+        elif not sector_benchmark:
+            # Not linked is not a data error: market RS alone, sector stays unknown.
+            review_note = "업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인)"
         if len(asset_weekly) < 35:
             label = "완료 주봉 35개 미만 · 판정 보류"
             review_note = "완료된 주봉 35개 미만: 추세 판정에 필요한 이력 부족"
@@ -166,7 +164,7 @@ def build_provisional_stage_report(
             "volume_context": metrics["volume_confirmation"],
             "provisional_stage_label": label,
             "stage2_candidate": len(asset_weekly) >= 35 and metrics["stage2_candidate"],
-            "data_status": freshness if market_benchmark and sector_benchmark else "benchmark_mapping_missing",
+            "data_status": freshness if market_benchmark else "benchmark_mapping_missing",
             "review_note": review_note,
         })
         rows.append(result)

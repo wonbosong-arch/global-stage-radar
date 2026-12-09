@@ -84,6 +84,26 @@ class JapanTopixResearchTests(TestCase):
         self.assertTrue(rows.loc["9766", "stage2_candidate"])
         self.assertEqual(set(charts), {"9766"})
 
+    def test_member_without_sector_etf_uses_market_relative_strength_only(self):
+        frame = workbook()
+        frame.loc[1, "17 Sector(Code)"] = "10"  # 110A: no valid TOPIX-17 sector ETF
+        roster = roster_for(frame, {"9766", "110A"})
+        symbol = "110A"
+        self.assertEqual(sector_mapping(next(m for m in roster["members"] if m["symbol"] == symbol)), {})
+        history = pd.concat([make_prices("9766", START, TARGET), make_prices(symbol, START, TARGET)])
+        market = make_prices("1306", START, TARGET)
+        market[["open", "high", "low", "close"]] += 200
+        rows, _ = japan_research_stocks(history, market, NOW.date(), TARGET, topix=roster)
+        rows = rows.set_index("symbol")
+        self.assertTrue(pd.isna(rows.loc[symbol].get("sector_benchmark")))
+        self.assertTrue(rows.loc[symbol, "stage_ready"])
+        self.assertTrue(rows.loc[symbol, "stage2_candidate"])
+        self.assertEqual(rows.loc[symbol, "rs_basis"], "market_only")
+        self.assertTrue(pd.isna(rows.loc[symbol, "sector_rs_26w_pct"]))
+        # 9766 is linked to 1625, whose prices are missing here: still held.
+        self.assertFalse(rows.loc["9766", "stage_ready"])
+        self.assertFalse(rows.loc["9766", "stage2_candidate"])
+
     def test_backfill_reuses_legacy_and_retries_only_unfinished_members(self):
         store, client = Mock(), Mock()
         legacy = make_prices("9766", START, TARGET)

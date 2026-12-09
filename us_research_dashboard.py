@@ -173,7 +173,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         symbol = row["symbol"]
         mapping, basis, packet = mappings[symbol]
         preferred_etf = find_etf_alternative(packet, mapping["sector_benchmark"], universe)
-        run = replay.replay(symbol, mapping, include_study=include_study)
+        run = replay.replay(symbol, mapping, include_study=include_study, allow_market_only=True)
         reasons = list(run["reasons"])
         listing_end = reviewed_listing_end(
             symbol, row["exchange"], row["name"], row.get("asset_type"), as_of.date()
@@ -189,7 +189,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         identity_pass = identity["identity_basis"] == "kis_master_consistent"
         if not identity_pass:
             reasons.append("kis_identity_review_required")
-        for kind in ("market", "sector"):
+        # A blank sector ETF is "not linked" (market-only RS); an assigned one must be valid.
+        for kind in ("market", "sector") if mapping["sector_benchmark"] else ("market",):
             bench = metadata.get(mapping[kind + "_benchmark"], {})
             if (bench.get("provider") != "KIS" or str(bench.get("active")).lower() != "true"
                     or bench.get("asset_type") != kind + "_etf"

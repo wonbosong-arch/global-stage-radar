@@ -331,13 +331,26 @@ class ChinaStockResearchRowsTests(TestCase):
         hk = rows.loc["00001"]
         self.assertEqual((hk.market, hk.market_benchmark, hk.sector, hk.currency), ("홍콩", "02800", "Financials", "HKD"))
         self.assertTrue(pd.isna(hk.sector_benchmark))
-        # As with unmapped TOPIX members, a missing sector benchmark withholds Stage.
-        self.assertEqual((hk.stage_ready, bool(hk.stage2_candidate)), (False, False))
+        # No linked sector ETF: market (02800) RS alone; sector RS stays unknown.
+        self.assertTrue(hk.stage_ready)
+        self.assertEqual(hk.rs_basis, "market_only")
+        self.assertTrue(pd.isna(hk.sector_rs_26w_pct))
+        self.assertFalse(hk.benchmark_data_missing)
+        self.assertFalse(hk.benchmark_data_stale)
+        self.assertEqual(linked.rs_basis, "market_sector")
         stale = rows.loc["600002"]
         self.assertFalse(stale.stage_ready)
         self.assertFalse(bool(stale.stage2_candidate))
         self.assertEqual(rows.loc["600003"].stage_label, "가격 데이터 미확인 · 연구 보류")
         self.assertEqual(set(charts), {"600001", "600002", "00001"})
+        missing = {key: value for key, value in benchmarks.items() if key != "512800"}
+        held = china_research_stocks(result, prices, missing, {}, NOW)[0].set_index("symbol")
+        self.assertFalse(held.loc["600001"].stage_ready)
+        self.assertTrue(held.loc["600001"].benchmark_data_missing)
+        self.assertTrue(held.loc["00001"].stage_ready)
+        no_market = {key: value for key, value in benchmarks.items() if key != "02800"}
+        held = china_research_stocks(result, prices, no_market, {}, NOW)[0].set_index("symbol")
+        self.assertFalse(held.loc["00001"].stage_ready)
 
 
 class ChinaStockSnapshotTests(TestCase):

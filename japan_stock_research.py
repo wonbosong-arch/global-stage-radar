@@ -174,8 +174,9 @@ def japan_research_stocks(prices, benchmarks, as_of, cutoff, *, topix=None, incl
                 )
                 metrics.update(stage, market_rs_26w_pct=stage["rs_market_26w_pct"],
                                sector_rs_26w_pct=stage["rs_sector_26w_pct"])
+                # An unlinked sector ETF is not a stale input (market-only RS).
                 stale_benchmark = any(dates.get(bench, "") < cutoff
-                                      for bench in (JAPAN_MARKET_BENCHMARK, sector_benchmark))
+                                      for bench in (JAPAN_MARKET_BENCHMARK, sector_benchmark) if bench)
                 metrics["benchmark_data_stale"] |= stale_benchmark and not stage["benchmark_data_missing"]
                 if latest < cutoff or stale_benchmark or stage["benchmark_data_missing"]:
                     metrics.update(stage_label="가격 또는 비교 기준 확인 · 연구 보류", stage2_new_entry=False,
