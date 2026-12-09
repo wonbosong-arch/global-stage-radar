@@ -197,7 +197,7 @@ def hsi_members_from_text(text):
         window = text[match.end():end]
         industry = _INDUSTRY.search(window)
         if industry is None:
-            missing.append(window)
+            missing.append((match.group(1).zfill(5), window))
             continue
         # Some rows lose the exchange and Chinese columns in extraction; the name then ends at the
         # two-digit industry code.
@@ -208,9 +208,12 @@ def hsi_members_from_text(text):
         if code in members and members[code][1] != record[1]:
             raise RosterError("Hang Seng constituent industry disagrees across sections")
         members.setdefault(code, record)
-    if missing:
-        raise RosterError(f"Hang Seng constituent industry missing in {len(missing)} of {len(matches)} rows; "
-                          f"first row layout: {_shape(missing[0])}")
+    # The report repeats each stock in several sections; a row without a readable industry is fine
+    # when the same stock is classified in another section.
+    unclassified = [(code, window) for code, window in missing if code not in members]
+    if unclassified:
+        raise RosterError(f"Hang Seng constituent industry missing for {len({code for code, _ in unclassified})} stocks "
+                          f"({len(missing)} of {len(matches)} rows); first row layout: {_shape(unclassified[0][1])}")
     if not members or any(not name for name, _ in members.values()):
         raise RosterError("Hang Seng constituent identity missing")
     return members
