@@ -345,6 +345,7 @@ function tableColumns(view, rows) {
     stocks: ["ticker", "stage_label", "ret26_pct", "market_cap_usd", "ret1y_pct", "entry"],
     pension: ["name", "stage_label", "ret26_pct"],
     favorites: ["name", "stage_label", "ret26_pct"],
+    search: ["name", "stage_label", "ret26_pct"],
     stage2: views.stage2.candidateMode !== "confirmed"
       ? ["name", "stage_label", "breakout_gap_pct", "ret26_pct",
         ...(views.stage2.candidateMode === "study" ? ["ret1y_pct"] : [])]
@@ -352,7 +353,7 @@ function tableColumns(view, rows) {
   };
   return ["favorite", ...(layout[view] || ["name", "ret26_pct", "stage_label", "ret1y_pct"]),
     ...["marketRS", "sectorRS", "slope4_pct", "ma30_distance_pct"].filter(key =>
-      !["overview", "pension", "favorites"].includes(view) && rows.some(row => numeric(tableFields[key][1](row))))];
+      !["overview", "pension", "favorites", "search"].includes(view) && rows.some(row => numeric(tableFields[key][1](row))))];
 }
 
 function showCellTooltip(control, container) {
@@ -1184,7 +1185,8 @@ function listPage() {
   const isStock = active === "stocks";
   const isPension = active === "pension";
   const isFavorites = active === "favorites";
-  const compactWorkspace = isStage2 || isMarket || isSector || isStock || isPension || isFavorites;
+  const isSearch = active === "search";
+  const compactWorkspace = isStage2 || isMarket || isSector || isStock || isPension || isFavorites || isSearch;
   const marketOnly = isStage2 && state.assetGroup === "markets";
   if ((isStage2 || isFavorites) && state.market && !rows.some(row => row.market === state.market)) state.market = "";
   const marketRows = state.market ? rows.filter(row => inMarket(row, state.market)) : rows;
@@ -1203,11 +1205,11 @@ function listPage() {
   const matches = sorted(isSector ? mainlandSectorSeries(filtered, query || state.favorite ? filtered : marketRows) : filtered,
     state.order, state.ascending);
   const node = div("section analysis-page");
-  node.append(heading(title[active] || "전체 자산 검색"));
+  if (!isSearch) node.append(heading(title[active]));
   const filterBox = compactWorkspace ? div("candidate-filter-panel") : node;
   if (compactWorkspace) {
     node.classList.add("compact-workspace", active + "-workspace");
-    node.firstElementChild.classList.add("workspace-heading");
+    node.firstElementChild?.classList.add("workspace-heading");
   }
   const filter = div("filters");
   const update = (key, value, resetPage = true) => {
@@ -1296,7 +1298,7 @@ function listPage() {
       }, !compactWorkspace));
   }
   if (active === "search") filter.append(select("분석 범위", state.scope,
-    [["", "전체"], ...options(rows, "scope").map(([key]) => [key, scopes[key]])], value => update("scope", value)));
+    [["", "전체 범위"], ...options(rows, "scope").map(([key]) => [key, scopes[key]])], value => update("scope", value), false));
   if (isStage2 && !setupPrices) {
     filter.append(select("Stage", state.stage, [["", "Stage 2 전체"], ...stages2.map(stage => [stage, stage])],
       value => update("stage", value), false));
@@ -1374,7 +1376,7 @@ function listPage() {
     const list = isMarket ? marketLists(matches, chosen.id, state) : makeTable(visible, chosen.id, selectAsset, state);
     if (compactWorkspace) {
       const table = list.querySelector("table");
-      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isStock || isPension || isFavorites ? 4 : 5)));
+      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isStock || isPension || isFavorites || isSearch ? 4 : 5)));
       pagerTarget.prepend(list);
     }
     split.append(compactWorkspace ? pagerTarget : list, chartCard(chosen, state));

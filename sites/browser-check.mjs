@@ -942,7 +942,7 @@ try {
     if (fixture) {
       await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("EWJ");
       await page.getByRole("button", { name: "검색", exact: true }).click();
-      await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
+        await page.locator(".search-workspace tbody tr").first().waitFor();
       const chart = page.locator(".chart").first();
       const canvas = chart.locator("canvas");
       await chart.getByRole("button", { name: "일봉", exact: true }).click();
@@ -1020,7 +1020,22 @@ try {
     }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
-    await page.getByRole("heading", { name: "전체 자산 검색" }).waitFor();
+    await page.locator(".search-workspace .candidate-list-panel tbody tr").first().waitFor();
+    // The search page shares the compact layout: no body title, one filter row, list and chart of equal height.
+    assert.equal(await page.getByRole("heading", { name: "전체 자산 검색" }).count(), 0);
+    const searchToolbar = page.locator(".search-workspace .candidate-filter-panel");
+    await assertViewModeIcons(searchToolbar);
+    assert.deepEqual(await page.locator(".search-workspace .candidate-list-panel thead th").allTextContents(), ["☆", "이름", "Stage", "26주 수익률"]);
+    if (width === 1440) {
+      const tops = await searchToolbar.locator("form[role=search], select, input[type=checkbox], .list-view-controls").evaluateAll(
+        items => items.map(item => Math.round(item.getBoundingClientRect().top / 20)));
+      assert.equal(new Set(tops).size, 1, "search filters share one row: " + tops);
+      const [listBox, chartBox] = await Promise.all([".candidate-list-panel", ".chart"].map(selector =>
+        page.locator(".search-workspace " + selector).first().boundingBox()));
+      assert(Math.abs(listBox.height - chartBox.height) < 3, "search list and chart panels share one height");
+      assert.equal(await page.locator(".search-workspace .candidate-list-panel").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+    }
+    if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/search-" + width + ".png" });
     await page.locator(".chart-title .favorite-star").click();
     await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
     await navigate("관심 목록");
