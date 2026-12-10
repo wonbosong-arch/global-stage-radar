@@ -184,6 +184,34 @@ Keep client-supplied identity headers outside the trusted Sites identity boundar
 Data-rights uncertainty does not gate the audience or new data sources
 ([owner decision](../DATA_PROVIDER_VALIDATION.md#sharing-with-invited-viewers)).
 
+## Production Worker releases
+
+A Work automation runs on merged pull requests in this repository and checks
+that the base is `data-validation-mvp`. It publishes to the operating Global
+Stage Radar Site under its existing invitation policy. The verification Site
+and its one-off publish instructions are retired from the release path.
+
+Before publishing, verify the target is the latest integration revision,
+contains the triggering merge, and has passed the applicable required GitHub
+checks. Use pull-request checks for path-filtered workflows and integration
+checks where configured. Pending checks delay publication. A failed or
+unverifiable required check blocks it. The operating Site's source history
+records the integration SHA, separately from the Site source commit SHA.
+
+Compare with the last successfully published integration revision. Build and
+publish only the Worker when its source or build inputs change. Reuse an
+existing matching saved version or in-flight deployment instead of publishing
+it twice. Recheck the integration head and the operating version immediately
+before publication, and never force-push the Site source or publish an older
+revision. A docs-only merge can wake the automation to reconcile pending
+production changes. A change to snapshot code or saved inputs requires only
+the relevant saved-data snapshot refresh, through the existing publisher.
+Never run a price collector for a Worker release.
+
+After publication, match the successful production deployment and saved
+version to the intended integration SHA. Keep successful runs in Work
+history and notify the owner only for failure or when owner action is needed.
+
 ## Verification and recovery
 
 Run the following from the public repository root with the existing Python
