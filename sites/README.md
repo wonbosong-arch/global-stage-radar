@@ -81,6 +81,33 @@ one filter row (search, country, sector, Stage, limit, new entry, favorites, lis
 a four-column table and the shared chart. Its data is private, collected after the
 daily close and published with the other menus; see [the pension ETF note](../docs/pension-etf.md).
 
+## Production Worker releases
+
+Production code releases are authorized automatically after a PR merges into
+`data-validation-mvp` and its applicable repository CI passes. The existing
+Work GitHub merge subscription is the deployment entry point. Resolve the live
+integration tip and verify the merged PR and its exact final checks. If branch
+protection or a ruleset defines required checks, enforce those too. For merged
+changes not yet covered by the live release, check each contributing PR; wait
+for pending checks and stop on failed or unverifiable applicable checks.
+
+Release only the production Radar Site. Compare Worker build inputs with the
+active deployment, and snapshot inputs with the active snapshot, independently.
+A Worker-only diff requires building and deploying the Worker. A saved-data or
+snapshot-generation change may also require the existing snapshot workflow;
+check the active snapshot first and run that workflow only when the change is
+still missing. Keep the scheduled collectors independent of code releases.
+Documentation and test-only changes require no deployment.
+
+Before saving or publishing, recheck the branch tip, live version and pending
+deployments. Skip an already covered target; let an in-progress publication
+finish and reevaluate. If the branch advances, resolve and validate the new tip
+before proceeding. Keep Site source updates fast-forward only. Record the
+integration SHA in the Site source commit as `GSR-Source-Commit`; Sites records
+its own mirrored source SHA. Verify the terminal deployment status, the active
+Site version and the mapping of those two SHAs. Keep successful results in
+the automation history and notify the owner on failure or required action.
+
 ## Data flow
 
 The existing Python collectors and their schedules remain independent of Sites
