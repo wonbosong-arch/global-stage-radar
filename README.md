@@ -44,6 +44,9 @@ CSV templates are in `data/`. Price history should include each stock and the be
   exclude any traded high above it including the forming week, and limit
   stocks to the top 20% of their market by completed 26-week return. The
   breakout distance is at most 5% for the watch and 10% for study.
+- Study-candidate stocks are recorded when they first appear and their first
+  closing breakout is followed with a simulated trade; see
+  [study-candidate outcome tracking](docs/study-tracking.md).
 
 ## Data operating policy
 
