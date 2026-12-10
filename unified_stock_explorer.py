@@ -153,7 +153,7 @@ def unified_stock_rows(operating: pd.DataFrame, report: pd.DataFrame,
 
 
 def mapped_research_mask(rows: pd.DataFrame) -> pd.Series:
-    """Research stocks with verified, usable saved Stage mapping and sector RS.
+    """Research stocks with usable saved Stage inputs: sector RS, or market RS when no sector ETF is linked.
 
     This is a *presentation filter*, not a new approval or Stage calculation.
     Incomplete price charts remain available through the all-charts view.
@@ -170,9 +170,13 @@ def mapped_research_mask(rows: pd.DataFrame) -> pd.Series:
     benchmark = column("suggested_sector_benchmark", "").fillna("").astype(str).str.strip()
     rs = pd.to_numeric(column("rs_sector_26w_pct"), errors="coerce")
     rs = rs.replace([float("inf"), float("-inf")], float("nan"))
+    market_rs = pd.to_numeric(column("rs_market_26w_pct"), errors="coerce")
+    market_rs = market_rs.replace([float("inf"), float("-inf")], float("nan"))
+    # No linked sector ETF: market RS alone (docs/stage-analysis.md).
+    market_only = benchmark.eq("") & market_rs.notna()
     return (scope.eq("연구")
             & column("research_eligible", False).eq(True)
-            & sector.ne("") & benchmark.ne("") & rs.notna())
+            & ((sector.ne("") & benchmark.ne("") & rs.notna()) | market_only))
 
 
 def mapped_stock_view(rows: pd.DataFrame) -> pd.DataFrame:

@@ -56,6 +56,9 @@ def research_identities(registry, existing_report):
     return us[~us.symbol.isin(held)].copy(), report[~report.symbol.isin(held)].copy(), held
 
 
+LINK_ERRORS = {"stored_proxy_conflict", "curated_proxy_conflict", "sector_etf_metadata_conflict"}
+
+
 def approved_classification():
     """Anonymous, bounded reads of the existing user-approved public CSV only."""
     def read(path, limit):
@@ -190,6 +193,9 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         if not identity_pass:
             reasons.append("kis_identity_review_required")
         # A blank sector ETF is "not linked" (market-only RS); an assigned one must be valid.
+        # A proposed ETF rejected for conflicting or invalid metadata is a data problem, not "not linked".
+        if not mapping["sector_benchmark"] and LINK_ERRORS.intersection(packet.get("mapping_reasons") or ()):
+            reasons.append("sector_benchmark_metadata_missing")
         for kind in ("market", "sector") if mapping["sector_benchmark"] else ("market",):
             bench = metadata.get(mapping[kind + "_benchmark"], {})
             if (bench.get("provider") != "KIS" or str(bench.get("active")).lower() != "true"
