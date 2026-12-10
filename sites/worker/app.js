@@ -1631,22 +1631,57 @@ function movingAverage(values, size) {
   });
 }
 
-function priceTickLabels(prices) {
-  const smallest = Math.min(...prices);
-  const minimumDigits = smallest >= 1000 ? 0 : Math.max(2, 1 - Math.floor(Math.log10(smallest)));
-  const distinct = labels => labels.every((label, index) => index === 0
-    || prices[index] === prices[index - 1] || label !== labels[index - 1]);
-  for (let digits = minimumDigits; digits <= 12; digits++) {
-    const format = new Intl.NumberFormat("ko", { maximumFractionDigits: digits });
-    const labels = prices.map(value => format.format(value));
-    if (distinct(labels)) return labels;
+// Readable price ticks: choose round prices (1/2/5 x 10^n) first, then map them to coordinates.
+function priceTicks(low, high, scale, pixels, minGap = 18) {
+  if (!(low > 0) || !(high > 0)) return { values: [], digits: 2 };
+  if (low >= high) return { values: [low], digits: 2 };
+  const toUnit = value => scale === "log" ? Math.log(value) : value;
+  const position = value => (toUnit(value) - toUnit(low)) / (toUnit(high) - toUnit(low)) * pixels;
+  const maxCount = Math.max(2, Math.floor(pixels / 22));
+  if (scale === "log" && high / low >= 10) {
+    // Wide log range: decades first (1), then 5, then 2 times a power of ten.
+    const rank = { 1: 0, 5: 1, 2: 2 };
+    const wide = [];
+    for (let power = Math.floor(Math.log10(low)); power <= Math.ceil(Math.log10(high)); power++) {
+      for (const base of [1, 2, 5]) {
+        const value = Number((base * 10 ** power).toPrecision(12));
+        if (value >= low * (1 - 1e-9) && value <= high * (1 + 1e-9)) wide.push({ value, rank: rank[base] });
+      }
+    }
+    const chosen = [];
+    for (const item of wide.sort((x, y) => x.rank - y.rank || x.value - y.value)) {
+      if (chosen.every(other => Math.abs(position(item.value) - position(other.value)) >= minGap)) chosen.push(item);
+    }
+    const values = chosen.map(item => item.value).sort((x, y) => x - y);
+    if (values.length) return { values, digits: Math.max(0, -Math.floor(Math.log10(values[0]) + 1e-9)) };
   }
-  for (let digits = 2; digits <= 16; digits++) {
-    const labels = prices.map(value => value.toExponential(digits)
-      .replace(/(\.\d*?[1-9])0+(?=e)|\.0+(?=e)/, "$1"));
-    if (distinct(labels)) return labels;
+  const exponent = Math.floor(Math.log10(high - low)) - 2;
+  let step = null;
+  for (let power = exponent; power <= exponent + 6 && step === null; power++) {
+    for (const base of [1, 2, 5]) {
+      const candidate = base * 10 ** power;
+      const count = Math.floor(high / candidate + 1e-9) - Math.ceil(low / candidate - 1e-9) + 1;
+      if (count <= maxCount) { step = candidate; break; }
+    }
   }
-  return prices.map(value => value.toExponential());
+  step ??= 10 ** (exponent + 6);
+  const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  const first = Math.ceil(low / step - 1e-9), last = Math.floor(high / step + 1e-9);
+  const candidates = [];
+  for (let k = first; k <= last; k++) candidates.push({ k, value: Number((k * step).toPrecision(12)) });
+  // Rounder prices (fewer significant digits) win when labels would overlap.
+  const significant = value => Number(value.toPrecision(12)).toString().replace(/^0\.0*|\./g, "").replace(/0+$/, "").length;
+  const ranked = [...candidates].sort((x, y) => significant(x.value) - significant(y.value) || x.value - y.value);
+  const kept = [];
+  for (const item of ranked) {
+    if (kept.every(other => Math.abs(position(item.value) - position(other.value)) >= minGap)) kept.push(item);
+  }
+  const values = kept.map(item => item.value).sort((x, y) => x - y);
+  return { values, digits };
+}
+
+function formatPrice(value, digits) {
+  return new Intl.NumberFormat("ko", { maximumFractionDigits: Math.min(10, Math.max(0, digits)) }).format(value);
 }
 
 function breakoutPrice(value, currency) {
@@ -1667,6 +1702,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
   let drag = null;
   let resize = null;
   let priceAxisWidth = 52;
+  let cursorY = null;
   const context = canvas.getContext("2d");
   function renderPlot() {
     if (!canvas.isConnected) {
@@ -1707,7 +1743,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       }
       context.textAlign = "left";
       if (cursor === null) return;
-      context.strokeStyle = "#65748b";
+      context.strokeStyle = "rgba(101, 116, 139, .45)";
       context.setLineDash([3, 3]);
       context.beginPath();
       const marker = xAt(cursor);
@@ -1729,11 +1765,9 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     const transform = scale === "log" ? Math.log : value => value;
     const min = transform(Math.min(...values)), max = transform(Math.max(...values));
     const y = value => bottom - (transform(value) - min) / (max - min || 1) * (bottom - top);
-    const ticks = Array.from({ length: min === max ? 1 : 5 }, (_, index) => {
-      const value = min + (max - min) * index / 4;
-      return scale === "log" ? Math.exp(value) : value;
-    });
-    const labels = priceTickLabels(ticks);
+    const priceLow = Math.min(...values), priceHigh = Math.max(...values);
+    const tick = priceTicks(priceLow, priceHigh, scale, bottom - top);
+    const labels = tick.values.map(value => formatPrice(value, tick.digits));
     context.font = "11px system-ui";
     const preferredInset = Math.max(52, Math.min(width * .4, Math.ceil(Math.max(
       ...labels.map(label => context.measureText(label).width),
@@ -1746,12 +1780,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     const volumeY = value => volumeBase - value / maxVolume * (volumeBase - bottom - 18);
     const slots = weekly ? data.length : span + 1;
     const candle = Math.max(1, Math.min(9, (right - left) / slots * .65));
-    for (const [i, label] of labels.entries()) {
-      if (i > 0 && ticks[i] === ticks[i - 1]) continue;
-      const lineY = bottom - (bottom - top) * i / 4;
-      context.fillStyle = "#485b76";
-      context.fillText(label, 2, lineY + 4, left - 5);
-    }
+    context.fillStyle = "#485b76";
+    for (const [i, label] of labels.entries()) context.fillText(label, 2, y(tick.values[i]) + 4, left - 5);
     const [up, down] = ["stage2", "markets", "sectors", "stocks"].includes(active)
       ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
     for (const bar of data) {
@@ -1798,6 +1828,24 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       context.fillText(compactVolume.format(value), 2, volumeY(value) + 3, left - 5);
     }
     drawDatesAndCursor();
+    if (cursorY !== null && cursorY >= top && cursorY <= bottom) {
+      const fraction = (bottom - cursorY) / (bottom - top);
+      const price = scale === "log" ? Math.exp(min + fraction * (max - min)) : min + fraction * (max - min);
+      context.strokeStyle = "rgba(101, 116, 139, .45)";
+      context.lineWidth = 1;
+      context.setLineDash([3, 3]);
+      context.beginPath();
+      context.moveTo(left, cursorY);
+      context.lineTo(right, cursorY);
+      context.stroke();
+      context.setLineDash([]);
+      const text = formatPrice(price, tick.digits + 1);
+      const boxWidth = Math.min(left - 1, context.measureText(text).width + 6);
+      context.fillStyle = "#485b76";
+      context.fillRect(0, cursorY - 8, boxWidth, 16);
+      context.fillStyle = "#fff";
+      context.fillText(text, 3, cursorY + 4, boxWidth - 4);
+    }
     let bar = data.at(-1);
     if (cursor !== null) {
       bar = weekly
@@ -1827,6 +1875,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", event => {
+    cursorY = event.clientY - canvas.getBoundingClientRect().top;
     const position = ratio(event);
     if (drag) {
       const distance = (drag.ratio - position) * (drag.range[1] - drag.range[0]);
@@ -1838,7 +1887,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     axis.refresh();
   });
   canvas.addEventListener("lostpointercapture", () => { drag = null; });
-  canvas.addEventListener("pointerleave", () => { axis.cursor = null; axis.refresh(); });
+  canvas.addEventListener("pointerleave", () => { cursorY = null; axis.cursor = null; axis.refresh(); });
   canvas.addEventListener("wheel", event => {
     if (document.activeElement !== canvas) return;
     event.preventDefault();
