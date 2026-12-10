@@ -34,10 +34,15 @@ const env = {
   BUCKET: {
     get: async key => wrap(values.get(key)),
     head: async key => wrap(values.get(key)),
-    list: async ({ prefix }) => ({
-      truncated: false, objects: [...values].filter(([key]) => key.startsWith(prefix))
-        .map(([key, entry]) => ({ key, ...wrap(entry) })),
-    }),
+    list: async ({ prefix, delimiter, startAfter }) => {
+      const keys = [...values.keys()].filter(key => key.startsWith(prefix) && (!startAfter || key > startAfter)).sort();
+      if (delimiter) {
+        const prefixes = [...new Set(keys.map(key => key.slice(prefix.length)).filter(rest => rest.includes(delimiter))
+          .map(rest => prefix + rest.slice(0, rest.indexOf(delimiter) + 1)))];
+        return { truncated: false, objects: [], delimitedPrefixes: prefixes };
+      }
+      return { truncated: false, objects: keys.map(key => ({ key, ...wrap(values.get(key)) })) };
+    },
     put: async (key, value, options) => {
       const current = values.get(key);
       if ((current && options?.onlyIf?.etagDoesNotMatch === "*")
@@ -210,6 +215,56 @@ assert.deepEqual(await rpc("tools/call", { name: "market_price_history", argumen
   "/api/site-tools"), result);
 assert.equal(history.rows.length, 3);
 assert.ok(history.rows[2][0] > history.rows[1][0]);
+// Study-candidate tracking: private ledger path, retained catalogs and the read-only tool.
+const trackingPath = "/api/ingest/tracking-source/study_tracking.json.gz";
+const trackingCall = async args => JSON.parse((await rpc("tools/call", { name: "study_candidate_tracking", arguments: args })).content[0].text);
+assert.ok(toolList.tools.some(tool => tool.name === "study_candidate_tracking"));
+assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", arguments: {} })).isError, true);
+assert.equal((await invoke(trackingPath, { headers })).status, 403);
+assert.deepEqual(await (await invoke(trackingPath, { headers: writer })).json(), { missing: true });
+assert.equal((await invoke("/api/ingest/tracking-source/other.json.gz", { headers: writer })).status, 400);
+const opportunity = (id, symbol, selected, tracking) => ({ opportunity_id: id, asset_id: "NAS:" + symbol, base_id: "NAS:" + symbol + ":2026-01-02",
+  symbol, name: symbol + " Inc", selected_at: selected, tracking });
+const ledger = { schema: "gsr-study-tracking/1", updated_at: "2026-01-24T00:00:00+00:00", backfill: { status: "complete" },
+  opportunities: {
+    "SO-aaaaaaaaaaaa": opportunity("SO-aaaaaaaaaaaa", "AAA", "2026-01-05T08:00:00+09:00", { status: "holding", breakout_date: "2026-01-12" }),
+    "SO-bbbbbbbbbbbb": opportunity("SO-bbbbbbbbbbbb", "BBB", "2026-01-06T08:00:00+09:00", { status: "stopped", breakout_date: "2026-01-08",
+      evaluation_complete: true }),
+    "SO-cccccccccccc": opportunity("SO-cccccccccccc", "CCC", "2026-01-07T08:00:00+09:00", { status: "not_broken" }),
+  } };
+const ledgerBytes = gzipSync(JSON.stringify(ledger));
+assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-None-Match": "*" }, ownerUpload)).status, 403);
+assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-None-Match": "*" })).status, 200);
+const savedLedger = await invoke(trackingPath, { headers: writer });
+assert.equal(savedLedger.headers.get("Cache-Control"), "private, no-store");
+assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-None-Match": "*" })).status, 409);
+assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-Match": '"stale"' })).status, 409);
+assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-Match": savedLedger.headers.get("ETag") })).status, 200);
+const everything = await trackingCall({});
+assert.equal(everything.total, 3);
+assert.deepEqual(everything.rows.map(row => row.symbol), ["CCC", "BBB", "AAA"]);
+assert.deepEqual(everything.summary.statuses, { holding: 1, stopped: 1, not_broken: 1 });
+assert.deepEqual((await trackingCall({ phase: "tracking" })).rows.map(row => row.symbol), ["CCC", "AAA"]);
+assert.deepEqual((await trackingCall({ phase: "closed" })).rows.map(row => row.symbol), ["BBB"]);
+assert.deepEqual((await trackingCall({ breakout_from: "2026-01-10", breakout_to: "2026-01-31" })).rows.map(row => row.symbol), ["AAA"]);
+assert.deepEqual((await trackingCall({ selected_to: "2026-01-05" })).rows.map(row => row.symbol), ["AAA"]);
+assert.deepEqual((await trackingCall({ query: "nas:bbb" })).rows.map(row => row.opportunity_id), ["SO-bbbbbbbbbbbb"]);
+assert.deepEqual((await trackingCall({ opportunity_id: "SO-cccccccccccc" })).rows.map(row => row.symbol), ["CCC"]);
+const firstPage = await trackingCall({ limit: 2 });
+assert.equal(firstPage.next_offset, 2);
+assert.deepEqual((await trackingCall({ limit: 2, offset: 2 })).rows.map(row => row.symbol), ["AAA"]);
+assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", arguments: { breakout_from: "2026/01/01" } })).isError, true);
+assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", arguments: { status: "won" } })).isError, true);
+assert.equal((await invoke("/api/ingest/snapshots", { headers })).status, 403);
+const retained = await (await invoke("/api/ingest/snapshots", { headers: writer })).json();
+assert.deepEqual(retained, { ids: [manifest.id], cursor: null });
+assert.deepEqual(await (await invoke("/api/ingest/snapshots?after=" + manifest.id, { headers: writer })).json(), { ids: [], cursor: null });
+assert.equal((await invoke("/api/ingest/snapshots?after=bad", { headers: writer })).status, 400);
+assert.equal((await invoke(prefix(manifest.id) + "catalog.json.gz", { headers })).status, 403);
+const retainedCatalog = await invoke(prefix(manifest.id) + "catalog.json.gz", { headers: writer });
+assert.equal(retainedCatalog.status, 200);
+assert.deepEqual(Buffer.from(await retainedCatalog.arrayBuffer()), files.get("catalog.json.gz"));
+assert.equal((await invoke(prefix("1".repeat(10) + "-" + "b".repeat(40)) + "catalog.json.gz", { headers: writer })).status, 404);
 const forbidden = await rpc("tools/call", { name: "publish", arguments: {} });
 assert.equal(forbidden.isError, true);
 

@@ -162,7 +162,7 @@ async function get(path, options) {
 async function registerSiteTools() {
   const registry = document.modelContext;
   if (typeof registry?.registerTool !== "function") return;
-  const readable = new Set(["market_data_status", "search_market_assets", "market_price_history"]);
+  const readable = new Set(["market_data_status", "search_market_assets", "market_price_history", "study_candidate_tracking"]);
   const lifecycle = new AbortController();
   window.addEventListener("pagehide", event => {
     if (!event.persisted) lifecycle.abort();

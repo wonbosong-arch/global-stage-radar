@@ -8,6 +8,8 @@ const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
 const assetPattern = /^(operating|us-research|japan-research|china-research|china-stock-research|pension)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
 const scopes = ["operating", "us-research", "japan-research", "china-research", "china-stock-research", "pension"];
+const trackingStatuses = ["not_broken", "holding", "stopped", "expired", "data_check", "superseded"];
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const noCache = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
 const tools = [
@@ -39,6 +41,22 @@ const tools = [
       id: { type: "string", maxLength: 100 }, period: { enum: ["daily", "weekly"] },
       limit: { type: "integer", minimum: 1, maximum: 250 },
     }, required: ["id"], additionalProperties: false },
+  },
+  {
+    name: "study_candidate_tracking",
+    description: "Read the saved study-candidate history: each base (investment opportunity) with its fixed resistance, the first daily close above it, and the simulated trade (buy at the breakout close, exit at a close of -7% or worse, or at the last session within 13 weeks). Filter by listing, opportunity, status or dates.",
+    inputSchema: { type: "object", properties: {
+      query: { type: "string", maxLength: 80, description: "Ticker, name, asset ID such as NAS:NVDA, or base ID." },
+      opportunity_id: { type: "string", maxLength: 40 },
+      status: { enum: trackingStatuses },
+      phase: { enum: ["tracking", "closed"], description: "tracking: evaluation still open; closed: 13-week evaluation finished or base superseded." },
+      selected_from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      selected_to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      breakout_from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      breakout_to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      offset: { type: "integer", minimum: 0, description: "next_offset from the previous page; repeat the same filters." },
+    }, additionalProperties: false },
   },
 ].map(tool => ({ ...tool, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
 
@@ -200,14 +218,19 @@ const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.
 
 const pensionSourcePath = /^\/api\/ingest\/pension-source\/(pension_etf_list\.csv|pension_etf_prices_[0-7]\.csv\.gz|pension_etf_status\.json)$/;
 
+// Study-candidate tracking ledger, updated in place after each published snapshot.
+const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz)$/;
+const trackingKey = "tracking-source/study_tracking.json.gz";
+
 async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
   const match = chinaSourcePath.exec(url.pathname);
   const japan = japanSourcePath.exec(url.pathname);
   const pension = pensionSourcePath.exec(url.pathname);
-  if (!match && !japan && !pension) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
-  const file = (pension || japan || match)[1];
-  const key = (pension ? "pension-source/" : japan ? "japan-source/" : "china-source/") + file;
+  const tracking = trackingSourcePath.exec(url.pathname);
+  if (!match && !japan && !pension && !tracking) throw new HttpError(400, "비공개 저장 경로를 확인하세요.");
+  const file = (tracking || pension || japan || match)[1];
+  const key = (tracking ? "tracking-source/" : pension ? "pension-source/" : japan ? "japan-source/" : "china-source/") + file;
   if (request.method === "GET") {
     const object = await env.BUCKET.get(key);
     if (!object) return json({ missing: true }, 404);
@@ -218,7 +241,7 @@ async function ingestSource(request, env, url) {
   if (request.method !== "PUT") throw new HttpError(405, "지원하지 않는 저장 작업입니다.");
   const previous = request.headers.get("if-match");
   const create = request.headers.get("if-none-match") === "*";
-  if (create === Boolean(previous) || (previous && ((!japan && !pension && file !== "current.json" && !chinaStockFile.test(file)) || !/^"[a-z0-9]+"$/i.test(previous)))) {
+  if (create === Boolean(previous) || (previous && ((!japan && !pension && !tracking && file !== "current.json" && !chinaStockFile.test(file)) || !/^"[a-z0-9]+"$/i.test(previous)))) {
     throw new HttpError(400, "비공개 저장 조건을 확인하세요.");
   }
   const expected = request.headers.get("x-radar-sha256");
@@ -244,9 +267,21 @@ async function ingest(request, env, url, owner) {
     const object = await env.BUCKET.get("current.json");
     return json({ id: object ? (await object.json()).id : null });
   }
+  if (request.method === "GET" && url.pathname === "/api/ingest/snapshots") {
+    if (!writer) throw new HttpError(403, "스냅샷 게시 권한이 필요합니다.");
+    return json(await retainedGenerations(env, url.searchParams));
+  }
   const parts = url.pathname.split("/").slice(3);
   if (parts.length !== 2 || !idPattern.test(parts[0])) throw new HttpError(400, "스냅샷 경로를 확인하세요.");
   const [id, file] = parts;
+  if (request.method === "GET" && file === "catalog.json.gz") {
+    // Read-back of a catalog that was actually published, for the tracking backfill.
+    if (!writer) throw new HttpError(403, "스냅샷 게시 권한이 필요합니다.");
+    const object = await env.BUCKET.head(inputKey(id, "manifest.json"))
+      && await env.BUCKET.get(inputKey(id, "catalog.json.gz"));
+    if (!object) return json({ missing: true }, 404);
+    return new Response(object.body, { headers: { ...noCache, "Content-Type": "application/gzip" } });
+  }
   if (request.method === "PUT" && filePattern.test(file)) {
     if (ownerBootstrap && await env.BUCKET.head("current.json")) {
       throw new HttpError(409, "이미 시장 스냅샷이 게시되어 있습니다.");
@@ -312,6 +347,71 @@ async function ingest(request, env, url, owner) {
     return json({ published: true, id });
   }
   throw new HttpError(405, "허용되지 않은 작업입니다.");
+}
+
+async function retainedGenerations(env, params) {
+  const after = params.get("after");
+  const cursor = params.get("cursor");
+  if ((after && !idPattern.test(after)) || (cursor && cursor.length > 1024)) throw new HttpError(400, "조회 범위를 확인하세요.");
+  const page = await env.BUCKET.list({
+    prefix: "snapshots/", delimiter: "/", limit: 1000,
+    ...(cursor ? { cursor } : after ? { startAfter: inputKey(after, "~") } : {}),
+  });
+  const ids = (page.delimitedPrefixes ?? []).map(prefix => prefix.slice("snapshots/".length, -1))
+    .filter(id => idPattern.test(id) && (!after || id > after));
+  return { ids, cursor: page.truncated ? page.cursor : null };
+}
+
+function trackingDate(value, name) {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !datePattern.test(value)) throw new HttpError(400, name + " 날짜 형식(YYYY-MM-DD)을 확인하세요.");
+  return value;
+}
+
+async function studyTracking(args, env) {
+  const count = limit(args.limit, 50, 100);
+  const offset = args.offset ?? 0;
+  if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, "조회 위치를 확인하세요.");
+  if (args.status !== undefined && !trackingStatuses.includes(args.status)) throw new HttpError(400, "추적 상태를 확인하세요.");
+  if (args.phase !== undefined && !["tracking", "closed"].includes(args.phase)) throw new HttpError(400, "추적 구분을 확인하세요.");
+  if (args.opportunity_id !== undefined && (typeof args.opportunity_id !== "string" || args.opportunity_id.length > 40)) {
+    throw new HttpError(400, "투자 기회 ID를 확인하세요.");
+  }
+  const query = queryText(args.query);
+  const dates = Object.fromEntries(["selected_from", "selected_to", "breakout_from", "breakout_to"]
+    .map(name => [name, trackingDate(args[name], name)]));
+  const object = await env.BUCKET.get(trackingKey);
+  if (!object) throw new HttpError(404, "아직 저장된 스터디 후보 추적 기록이 없습니다.");
+  const ledger = await new Response(object.body.pipeThrough(new DecompressionStream("gzip"))).json();
+  const closed = record => record.tracking?.evaluation_complete === true || record.tracking?.status === "superseded";
+  const rows = Object.values(ledger.opportunities ?? {}).filter(record => {
+    const selected = String(record.selected_at ?? "").slice(0, 10);
+    const breakout = record.tracking?.breakout_date ?? null;
+    return (!args.opportunity_id || record.opportunity_id === args.opportunity_id)
+      && (!args.status || record.tracking?.status === args.status)
+      && (!args.phase || (args.phase === "closed") === closed(record))
+      && (!dates.selected_from || selected >= dates.selected_from) && (!dates.selected_to || selected <= dates.selected_to)
+      && (!(dates.breakout_from || dates.breakout_to) || (breakout
+        && (!dates.breakout_from || breakout >= dates.breakout_from) && (!dates.breakout_to || breakout <= dates.breakout_to)))
+      && (!query || [record.symbol, record.name, record.asset_id, record.base_id]
+        .some(value => typeof value === "string" && value.toLowerCase().includes(query)));
+  }).sort((a, b) => String(b.selected_at).localeCompare(String(a.selected_at)) || a.opportunity_id.localeCompare(b.opportunity_id));
+  const page = rows.slice(offset, offset + count);
+  const statuses = {};
+  for (const record of Object.values(ledger.opportunities ?? {})) {
+    const status = record.tracking?.status ?? "not_broken";
+    statuses[status] = (statuses[status] ?? 0) + 1;
+  }
+  return {
+    updated_at: ledger.updated_at, last_snapshot: ledger.last_snapshot, backfill: ledger.backfill,
+    rules: { breakout: "first daily close above the fixed resistance after the selection data date",
+      entry: "breakout-day close", stop: "first daily close at or below -7% from entry; exit at that close",
+      max_holding: "last session on or before breakout date + 91 calendar days (13 weeks)",
+      costs: "none; simulated research fills, not executions" },
+    summary: { opportunities: Object.keys(ledger.opportunities ?? {}).length, statuses },
+    total: rows.length, offset, returned: page.length,
+    next_offset: offset + page.length < rows.length ? offset + page.length : null, rows: page,
+  };
 }
 
 function queryText(value) {
@@ -433,6 +533,9 @@ async function callTool(name, args, env) {
   if (name === "search_market_assets") {
     return searchAssets(args, env);
   }
+  if (name === "study_candidate_tracking") {
+    return studyTracking(args, env);
+  }
   if (name === "market_price_history") {
     const n = limit(args.limit, 40, 250);
     const period = args.period ?? "weekly";
@@ -530,7 +633,7 @@ const ownerOnly = "소유자 전용 기능입니다.";
 async function handler(request, env) {
   const url = new URL(request.url);
   if (japanSourcePath.test(url.pathname) || pensionSourcePath.test(url.pathname)
-      || url.pathname.startsWith("/api/ingest/china-source/")) {
+      || url.pathname.startsWith("/api/ingest/china-source/") || url.pathname.startsWith("/api/ingest/tracking-source/")) {
     return ingestSource(request, env, url);
   }
   const { configured, role, user } = await principal(request, env);

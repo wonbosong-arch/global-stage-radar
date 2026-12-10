@@ -40,7 +40,7 @@ jobs:
         github.event.workflow_run.event != 'pull_request'))
     environment: radar-sites
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,3 +78,13 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python sites/upload.py "$RUNNER_TEMP/radar-sites-snapshot"
+      - name: Update study-candidate tracking
+        # Runs after the published snapshot; a tracking error never blocks publication.
+        if: steps.failed_collection.outputs.blocked != 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: PYTHONPATH=. python -m sites.study_tracking "$RUNNER_TEMP/radar-sites-snapshot" --site

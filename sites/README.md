@@ -143,9 +143,9 @@ and the separate ingestion secret. Before the first publication the signed-in
 owner can import a prepared snapshot from the private Site. The Worker checks
 the same manifest and each file's digest, then atomically commits the snapshot.
 This form requires the verified owner and same-origin requests, and it closes
-after the first publication. MCP exposes snapshot status, asset search
-and price history with a read-only schema. The signed-in page also makes those
-same three tools available to a supported ChatGPT browser while it is open.
+after the first publication. MCP exposes snapshot status, asset search,
+price history and [study-candidate tracking](../docs/study-tracking.md) with a read-only schema. The signed-in page also makes those
+same four tools available to a supported ChatGPT browser while it is open.
 Both routes use the same read-only handlers.
 
 `search_market_assets` also filters by `asset_type` and by the
