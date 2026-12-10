@@ -6,7 +6,9 @@ as the market benchmark and a linked local sector ETF where evidence exists.
 import pandas as pd
 
 from china_market_explorer import MAINLAND, mainland_session
-from china_stock_universe import CURRENCIES, HK_BENCHMARK, MAINLAND_BENCHMARK, PRICE_FILES, read_prices, read_roster, ROSTER, stock_history
+from china_stock_universe import (
+    CURRENCIES, HK_BENCHMARK, MAINLAND_BENCHMARK, PRICE_FILES, ROSTER, read_prices, read_roster, stock_history, tradable,
+)
 from hong_kong_etf_research import completed_session
 from stage_engine import UNKNOWN_STAGE, weekly_stage_metrics
 from unified_stock_explorer import stock_one_year_returns
@@ -42,7 +44,9 @@ def china_research_stocks(roster, prices, benchmarks, sector_names, now):
     grouped = {(exchange, symbol): series for (exchange, symbol), series in prices.groupby(["exchange", "symbol"])} \
         if not prices.empty else {}
     rows, charts = [], {}
-    for member in roster["members"]:
+    # Listings a domestic retail investor cannot newly buy are left out entirely; their saved
+    # prices stay in the private store but no list, search or candidate sees them.
+    for member in tradable(roster):
         exchange, symbol = member["exchange"], member["symbol"]
         mainland = exchange != "HKS"
         market_benchmark = MAINLAND_BENCHMARK if mainland else HK_BENCHMARK
@@ -51,8 +55,6 @@ def china_research_stocks(roster, prices, benchmarks, sector_names, now):
         cutoff = cutoffs[exchange]
         metrics = {"stage_label": "가격 데이터 미확인 · 연구 보류", "close": None, "ma30": None,
                    "last_daily_date": None, "stage_ready": False, "stage2_new_entry": False}
-        if not member["kis_master"]:
-            metrics["stage_label"] = "KIS 종목 확인 · 연구 보류"
         raw = grouped.get((exchange, symbol))
         history = stock_history(raw.drop(columns="exchange"), exchange, as_of, cutoff) if raw is not None else None
         if history is not None:
@@ -81,8 +83,7 @@ def china_research_stocks(roster, prices, benchmarks, sector_names, now):
             "exchange": exchange, "currency": CURRENCIES[exchange], "asset_type_norm": "stock",
             "market_benchmark": market_benchmark, "sector_benchmark": sector_benchmark, "sector": sector,
             "native_industry": member["industry"], "theme_etfs": member["sector_etfs"][1:],
-            "kis_master_verified": member["kis_master"], "broker_tradable": member["kis_master"]
-            and member["connect_buy"] is not False, "index_membership": member["index"],
+            "kis_master_verified": member["kis_master"], "broker_tradable": True, "index_membership": member["index"],
             "research_mapping_source": (
                 ("CSI" if mainland else "Hang Seng") + " tracked-index constituents" if sector_benchmark
                 else None if mainland else "Hang Seng Industry Classification"),

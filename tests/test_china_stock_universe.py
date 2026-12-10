@@ -38,8 +38,13 @@ def mainland_codes(count=800):
     return [("SHS", f"{600000 + i}") for i in range(count // 2)] + [("SZS", f"{i:06d}") for i in range(1, count - count // 2 + 1)]
 
 
-def roster(*, hk=500, kis_missing=(), connect_missing=(), sectors=None, today=date(2026, 12, 8)):
-    mainland = {key: f"Company {key[1]}" for key in mainland_codes()}
+# ChiNext (Shenzhen 300/301) and STAR (Shanghai 688) listings replace ordinary codes.
+BOARD_SWAPS = {("SZS", "000001"): "300832", ("SZS", "000002"): "301001", ("SHS", "600000"): "688001"}
+
+
+def roster(*, hk=500, kis_missing=(), connect_missing=(), sectors=None, today=date(2026, 12, 8), swaps=None):
+    codes = [(venue, (swaps or {}).get((venue, code), code)) for venue, code in mainland_codes()]
+    mainland = {key: f"Company {key[1]}" for key in codes}
     hong_kong = {f"{i:05d}": (f"HK {i}", "Financials" if i % 2 else "Information Technology") for i in range(1, hk + 1)}
     masters = {"SHS": set(), "SZS": set(), "HKS": set()}
     for exchange, symbol in mainland:
@@ -213,7 +218,9 @@ class ChinaStockUniverseTests(TestCase):
                         sectors={"399986": ("2026-12-07", {("SHS", "600003")}),
                                  "hstech": ("2026-12-07", {("HKS", "00002")})})
         summary = roster_summary(result)
-        self.assertEqual(summary["mainland"], {"official": 800, "tradable": 798, "not_tradable": 1,
+        # KIS price support and Stock Connect buy eligibility are separate exclusion reasons.
+        self.assertEqual(summary["mainland"], {"official": 800, "tradable": 798, "not_tradable": 2,
+                                               "excluded": {"not_connect_buy": 1, "broker_unlisted": 1},
                                                "kis_supported": 799, "kis_unverified": 1, "sector_linked": 1,
                                                "industry_classified": 0})
         self.assertEqual(summary["hong_kong"]["official"], 500)
@@ -398,3 +405,97 @@ class PredeploymentWorkerTests(TestCase):
             response.json.return_value = {"error": "other"}
             with patch.dict("os.environ", {"CHINA_STOCK_ACTION": ""}):
                 self.assertEqual(refresh_china_stock_prices.main(), 1)
+
+
+class TradableListingTests(TestCase):
+    """Only listings a domestic retail investor can newly buy are collected or analysed."""
+
+    def setUp(self):
+        self.roster = roster(swaps=BOARD_SWAPS, kis_missing=[("HKS", "00003")], connect_missing={"600005"})
+
+    def test_restricted_boards_sell_only_and_broker_gaps_are_excluded(self):
+        from china_stock_universe import trade_exclusion, tradable
+
+        rows = {(row["exchange"], row["symbol"]): row for row in self.roster["members"]}
+        # ChiNext/STAR stay excluded even though HKEX lists them and KIS can price them.
+        for key in (("SZS", "300832"), ("SZS", "301001"), ("SHS", "688001")):
+            self.assertTrue(rows[key]["connect_buy"] and rows[key]["kis_master"])
+            self.assertEqual(trade_exclusion(rows[key]), "restricted_board")
+        self.assertEqual(trade_exclusion(rows["SHS", "600005"]), "not_connect_buy")
+        self.assertIsNone(trade_exclusion(rows["SZS", "000003"]))
+        # Hong Kong shares trade on HKEX directly: no Stock Connect rule, only broker listing.
+        self.assertIsNone(rows["HKS", "00001"]["connect_buy"])
+        self.assertIsNone(trade_exclusion(rows["HKS", "00001"]))
+        self.assertEqual(trade_exclusion(rows["HKS", "00003"]), "broker_unlisted")
+        hk_board_lookalike = {**rows["HKS", "00001"], "symbol": "30083"}
+        self.assertIsNone(trade_exclusion(hk_board_lookalike))
+        kept = {(row["exchange"], row["symbol"]) for row in tradable(self.roster)}
+        self.assertEqual(len(kept), 800 - 4 + 500 - 1)
+        summary = roster_summary(self.roster)
+        self.assertEqual(summary["mainland"]["excluded"], {"restricted_board": 3, "not_connect_buy": 1})
+        self.assertEqual(summary["hong_kong"]["excluded"], {"broker_unlisted": 1})
+
+    def test_excluded_listings_are_not_requested_and_saved_prices_are_preserved(self):
+        store = FakeStore({ROSTER: (json.dumps(self.roster).encode(), '"r"'),
+                           PRICE_FILES["SZS"]: (shard(bars("300832", "XSHG", end="2026-12-04")), '"s"')})
+        series = {(row["exchange"], row["symbol"]): bars(row["symbol"], "XHKG" if row["exchange"] == "HKS" else "XSHG")
+                  for row in self.roster["members"]}
+        client = FakeClient(series)
+        for batch in range(1, 10):
+            try:
+                refresh(store, self.roster, NOW, TARGETS, batch=batch, deadline=float("inf"),
+                        client_factory=lambda: client)
+            except ValueError:
+                break
+        requested = {(exchange, symbol) for exchange, symbol, _ in client.calls}
+        self.assertEqual(len(requested), 1295)
+        self.assertFalse(requested & {("SZS", "300832"), ("SZS", "301001"), ("SHS", "688001"),
+                                      ("SHS", "600005"), ("HKS", "00003")})
+        saved = read_prices(store.objects[PRICE_FILES["SZS"]][0], "SZS", date(2026, 12, 8))
+        old = saved.loc[saved.symbol.eq("300832")]
+        self.assertEqual(old.date.max(), "2026-12-04")
+        self.assertEqual(len(old), 300)
+        # The scheduled refresh leaves the excluded history untouched too.
+        client.calls.clear()
+        refresh(store, self.roster, NOW, {"SHS": pd.Timestamp("2026-12-09")}, deadline=float("inf"),
+                client_factory=lambda: client)
+        self.assertNotIn(("SZS", "300832"), {(e, s) for e, s, _ in client.calls})
+
+    def test_excluded_listings_never_reach_rows_search_or_candidates(self):
+        from sites.snapshot import Buckets, china_stock_coverage, china_stock_snapshot_rows
+
+        prices = pd.concat([bars(symbol, "XSHG").assign(exchange=exchange)
+                            for exchange, symbol in (("SZS", "300832"), ("SHS", "688001"), ("SHS", "600005"),
+                                                     ("SZS", "000003"))]
+                           + [bars("00003", "XHKG").assign(exchange="HKS")], ignore_index=True)
+        histories = {symbol: stock_history(bars(symbol, calendar, drift=0.0005), venue, date(2026, 12, 8),
+                                           "2026-12-08")[:2]
+                     for symbol, calendar, venue in (("510300", "XSHG", "SHS"), ("02800", "XHKG", "HKS"))}
+        rows = china_stock_snapshot_rows(Buckets(), (self.roster, prices), pd.DataFrame({"symbol": [], "sector": []}),
+                                         histories, NOW)
+        symbols = {row["symbol"] for row in rows}
+        self.assertFalse(symbols & {"300832", "301001", "688001", "600005", "00003"})
+        self.assertIn("000003", symbols)
+        self.assertTrue(all(row["broker_tradable"] for row in rows))
+        coverage = china_stock_coverage(rows, self.roster)
+        self.assertEqual((coverage["mainland_csi800_official"], coverage["mainland_csi800_members"],
+                          coverage["mainland_csi800_excluded_restricted_board"],
+                          coverage["mainland_csi800_excluded_not_connect_buy"]), (800, 796, 3, 1))
+        self.assertEqual((coverage["hong_kong_hsci_official"], coverage["hong_kong_hsci_members"],
+                          coverage["hong_kong_hsci_excluded_broker_unlisted"]), (500, 499, 1))
+
+    def test_a_temporarily_short_connect_list_keeps_the_last_verified_list(self):
+        from china_stock_universe import keep_verified_connect, tradable
+
+        existing = self.roster
+        broken = roster(swaps=BOARD_SWAPS, kis_missing=[("HKS", "00003")],
+                        connect_missing={f"{600000 + i}" for i in range(1, 200)})
+        broken["as_of"]["connect"] = {"SHS": "2026-12-08", "SZS": "2026-12-08"}
+        self.assertTrue(keep_verified_connect(broken, existing))
+        self.assertEqual(len(tradable(broken)), len(tradable(existing)))
+        self.assertEqual(broken["as_of"]["connect"], existing["as_of"]["connect"])
+        # A small genuine change (e.g. a stock moved to sell-only) is applied.
+        small = roster(swaps=BOARD_SWAPS, kis_missing=[("HKS", "00003")], connect_missing={"600005", "600006"})
+        self.assertFalse(keep_verified_connect(small, existing))
+        self.assertEqual(len(tradable(small)), len(tradable(existing)) - 1)
+        self.assertFalse(keep_verified_connect(small, None))

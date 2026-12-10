@@ -49,6 +49,9 @@ BATCH_SIZE = 150
 EXPECTED_CSI800 = 800
 HSCI_RANGE = (450, 800)
 HSCI_COUNT_TOLERANCE = 2
+# A fresh Stock Connect list may not remove more buyable listings than this at once.
+CONNECT_DROP_LIMIT = 30
+CONNECT_DROP_SHARE = 0.05
 
 # Tracked indexes from CSI's official fund-index product list, checked
 # 2026-12-08. Order resolves funds tracking the same index: 512800 is the
@@ -341,8 +344,64 @@ def read_roster(payload, today):
     return roster
 
 
+# Northbound Stock Connect lets only institutional professional investors buy ChiNext
+# (Shenzhen 30xxxx) and STAR Market (Shanghai 68xxxx) shares, so Korean retail accounts
+# cannot open new positions even when the HKEX list and a KIS master include them.
+RESTRICTED_BOARDS = {"SZS": re.compile(r"30\d{4}"), "SHS": re.compile(r"68\d{4}")}
+EXCLUSION_REASONS = ("restricted_board", "not_connect_buy", "broker_unlisted")
+
+
+def trade_exclusion(row):
+    """Why a domestic retail investor cannot newly buy the listing; None when buyable.
+
+    KIS price support (``kis_master``) is a separate question; it only counts here as the
+    domestic broker's listing evidence. Hong Kong shares trade directly on HKEX, so the
+    Mainland Stock Connect rules never apply to them.
+    """
+    exchange, symbol = row["exchange"], row["symbol"]
+    if exchange in RESTRICTED_BOARDS:
+        if RESTRICTED_BOARDS[exchange].fullmatch(symbol):
+            return "restricted_board"
+        if row["connect_buy"] is not True:
+            return "not_connect_buy"
+    if not row["kis_master"]:
+        return "broker_unlisted"
+    return None
+
+
+def tradable(roster):
+    """Listings a domestic retail investor can newly buy; the only ones collected or analysed."""
+    return [row for row in roster["members"] if trade_exclusion(row) is None]
+
+
 def collectable(roster):
-    return [row for row in roster["members"] if row["kis_master"]]
+    return tradable(roster)
+
+
+def connect_buy_count(roster):
+    return sum(row["connect_buy"] is True and trade_exclusion({**row, "kis_master": True}) is None
+               for row in roster["members"] if row["exchange"] in RESTRICTED_BOARDS)
+
+
+def keep_verified_connect(roster, existing):
+    """Carry the last verified Stock Connect evidence when a fresh list would drop many listings.
+
+    A truncated or temporarily wrong HKEX download must not exclude normal stocks in bulk.
+    Listings new to the roster stay excluded until a full list confirms them.
+    Returns True when the previous evidence was kept.
+    """
+    if not existing:
+        return False
+    before, after = connect_buy_count(existing), connect_buy_count(roster)
+    if after >= before - max(CONNECT_DROP_LIMIT, int(CONNECT_DROP_SHARE * before)):
+        return False
+    previous = {(row["exchange"], row["symbol"]): row["connect_buy"] for row in existing["members"]}
+    for row in roster["members"]:
+        if row["exchange"] in RESTRICTED_BOARDS:
+            row["connect_buy"] = previous.get((row["exchange"], row["symbol"])) is True
+    roster["as_of"]["connect"] = dict(existing["as_of"]["connect"])
+    roster["sources"].update({key: value for key, value in existing["sources"].items() if key.startswith("connect_")})
+    return True
 
 
 def read_prices(payload, exchange, as_of_date):
@@ -393,11 +452,12 @@ def roster_summary(roster):
     summary = {}
     for label, index in (("mainland", "CSI 800"), ("hong_kong", "HSCI")):
         members = [row for row in roster["members"] if row["index"] == index]
-        tradable = [row for row in members if row["kis_master"] and row["connect_buy"] is not False]
+        reasons = Counter(trade_exclusion(row) for row in members)
         summary[label] = {
             "official": len(members),
-            "tradable": len(tradable),
-            "not_tradable": sum(row["connect_buy"] is False for row in members),
+            "tradable": reasons.pop(None, 0),
+            "not_tradable": sum(reasons.values()),
+            "excluded": {reason: reasons[reason] for reason in EXCLUSION_REASONS if reasons[reason]},
             "kis_supported": sum(row["kis_master"] for row in members),
             "kis_unverified": sum(not row["kis_master"] for row in members),
             "sector_linked": sum(bool(row["sector_etfs"]) for row in members),
