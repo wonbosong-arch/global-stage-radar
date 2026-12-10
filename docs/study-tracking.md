@@ -33,8 +33,14 @@ snapshot. Implementation: [`sites/study_tracking.py`](../sites/study_tracking.py
   selection data date. A close equal to it, or an intraday high alone, is not a
   breakout. Only the first breakout of a base is evaluated. `breakout_date` is
   the session date; `breakout_detected_at` is the UTC time GSR first saw it.
+- Watch period (owner, 2026-12-10): an unbroken base is watched until the last
+  session on or before the first selection data date + 91 calendar days
+  (`watch_end_date`). Re-selection of the same base does not extend it, and
+  leaving the list does not end it. A close above the resistance after that day
+  is not a breakout; the base ends as `watch_expired` and the record is kept.
 - An unbroken base is `superseded` when a newer base of the same listing is
-  selected before any closing breakout; it then stays closed.
+  selected within its watch period before any closing breakout. Both end states
+  stay closed. A breakout already recorded is never re-judged by the watch period.
 - Entry is the breakout-day close. Stop: the first close at or below −7%
   (−7.00% included) exits at that close, so a larger closing loss is recorded as
   is. Intraday lows never exit. Maximum holding: the last session on or before
@@ -48,8 +54,9 @@ snapshot. Implementation: [`sites/study_tracking.py`](../sites/study_tracking.py
   latest close; intraday high/low versions are separate fields (`*_high_pct`,
   `*_low_pct`). `reached_20pct_close` uses closes. Excess return subtracts the
   benchmark's close-to-close return over the same dates.
-- Status: `not_broken`, `holding`, `stopped`, `expired`, `superseded`,
-  `data_check`. An evaluation is complete when the trade has exited and the
+- Status: `not_broken`, `holding`, `stopped`, `expired` (13-week holding
+  ended), `watch_expired` (no breakout in the watch period), `superseded`,
+  `data_check`. The status counts always add up to the record count. An evaluation is complete when the trade has exited and the
   13-week checkpoint exists; it is then frozen. A later price revision that
   changes a confirmed exit sets `revision_conflict` instead of rewriting it.
 

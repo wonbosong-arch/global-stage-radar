@@ -231,6 +231,7 @@ const ledger = { schema: "gsr-study-tracking/1", updated_at: "2026-01-24T00:00:0
     "SO-bbbbbbbbbbbb": opportunity("SO-bbbbbbbbbbbb", "BBB", "2026-01-06T08:00:00+09:00", { status: "stopped", breakout_date: "2026-01-08",
       evaluation_complete: true }),
     "SO-cccccccccccc": opportunity("SO-cccccccccccc", "CCC", "2026-01-07T08:00:00+09:00", { status: "not_broken" }),
+    "SO-dddddddddddd": opportunity("SO-dddddddddddd", "DDD", "2026-01-04T08:00:00+09:00", { status: "watch_expired" }),
   } };
 const ledgerBytes = gzipSync(JSON.stringify(ledger));
 assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-None-Match": "*" }, ownerUpload)).status, 403);
@@ -241,18 +242,20 @@ assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-None-Match": "*
 assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-Match": '"stale"' })).status, 409);
 assert.equal((await writeSource(trackingPath, ledgerBytes, { "If-Match": savedLedger.headers.get("ETag") })).status, 200);
 const everything = await trackingCall({});
-assert.equal(everything.total, 3);
-assert.deepEqual(everything.rows.map(row => row.symbol), ["CCC", "BBB", "AAA"]);
-assert.deepEqual(everything.summary.statuses, { holding: 1, stopped: 1, not_broken: 1 });
+assert.equal(everything.total, 4);
+assert.deepEqual(everything.rows.map(row => row.symbol), ["CCC", "BBB", "AAA", "DDD"]);
+assert.deepEqual(everything.summary.statuses, { holding: 1, stopped: 1, not_broken: 1, watch_expired: 1 });
+assert.equal(everything.summary.status_total, everything.summary.opportunities);
 assert.deepEqual((await trackingCall({ phase: "tracking" })).rows.map(row => row.symbol), ["CCC", "AAA"]);
-assert.deepEqual((await trackingCall({ phase: "closed" })).rows.map(row => row.symbol), ["BBB"]);
+assert.deepEqual((await trackingCall({ phase: "closed" })).rows.map(row => row.symbol), ["BBB", "DDD"]);
+assert.deepEqual((await trackingCall({ status: "watch_expired" })).rows.map(row => row.symbol), ["DDD"]);
 assert.deepEqual((await trackingCall({ breakout_from: "2026-01-10", breakout_to: "2026-01-31" })).rows.map(row => row.symbol), ["AAA"]);
-assert.deepEqual((await trackingCall({ selected_to: "2026-01-05" })).rows.map(row => row.symbol), ["AAA"]);
+assert.deepEqual((await trackingCall({ selected_to: "2026-01-05" })).rows.map(row => row.symbol), ["AAA", "DDD"]);
 assert.deepEqual((await trackingCall({ query: "nas:bbb" })).rows.map(row => row.opportunity_id), ["SO-bbbbbbbbbbbb"]);
 assert.deepEqual((await trackingCall({ opportunity_id: "SO-cccccccccccc" })).rows.map(row => row.symbol), ["CCC"]);
 const firstPage = await trackingCall({ limit: 2 });
 assert.equal(firstPage.next_offset, 2);
-assert.deepEqual((await trackingCall({ limit: 2, offset: 2 })).rows.map(row => row.symbol), ["AAA"]);
+assert.deepEqual((await trackingCall({ limit: 2, offset: 2 })).rows.map(row => row.symbol), ["AAA", "DDD"]);
 assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", arguments: { breakout_from: "2026/01/01" } })).isError, true);
 assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", arguments: { status: "won" } })).isError, true);
 assert.equal((await invoke("/api/ingest/snapshots", { headers })).status, 403);

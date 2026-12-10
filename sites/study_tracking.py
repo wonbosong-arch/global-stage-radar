@@ -37,7 +37,9 @@ LOGIC_VERSIONS = (
     ("study-v4", "2026-12-10T00:34:25+00:00", "PR #390 market-only RS without a sector ETF"),
 )
 VENUE_CALENDARS = {**CALENDARS, "TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG"}
-FINAL = {"stopped", "expired", "superseded"}
+FINAL = {"stopped", "expired", "superseded", "watch_expired"}
+# Statuses that end an unbroken base for good.
+CLOSED_WITHOUT_BREAKOUT = {"superseded", "watch_expired"}
 
 
 def logic_version(as_of):
@@ -166,11 +168,13 @@ def _pct(value):
     return None if value is None else round(value * 100, 4)
 
 
-def evaluate(record, series, as_of, *, calendar=None, benchmarks=None, scan_until=None):
+def evaluate(record, series, as_of, *, calendar=None, benchmarks=None, scan_until=None, watch_deadline=True):
     """Return tracking fields computed from closes known at as_of.
 
     Breakout: first daily close strictly above the fixed resistance after the
-    selection data date. Entry is that close. Exit: first close at or below
+    selection data date and on or before data date + 91 days (watch period).
+    Without one the base ends as `watch_expired` once that period's last
+    session is saved, or `superseded` when a newer base comes first. Entry is that close. Exit: first close at or below
     -7% (that close), else the last session on or before breakout + 91 days.
     """
     benchmarks = benchmarks or {}
@@ -204,7 +208,11 @@ def evaluate(record, series, as_of, *, calendar=None, benchmarks=None, scan_unti
             previous = current
         return False
 
-    limit = scan_until if scan_until is not None else series.last
+    watch_end = data_date + timedelta(days=HOLDING_DAYS)
+    result["watch_end_date"] = watch_end.isoformat()
+    deadline = watch_end if watch_deadline else None
+    superseding = scan_until is not None and (deadline is None or scan_until <= deadline)
+    limit = scan_until if superseding else min(deadline, series.last) if deadline else series.last
     candidates = series.between(data_date, limit)
     breakout = next((day for day in candidates if series.close(day) > resistance + EPSILON * resistance), None)
     scanned_to = breakout or min(limit, series.last)
@@ -213,8 +221,13 @@ def evaluate(record, series, as_of, *, calendar=None, benchmarks=None, scan_unti
     if jump_in(series.between(data_date, scanned_to), data_date):
         return {**result, "status": "data_check", "status_reason": "possible_unadjusted_corporate_action"}
     if breakout is None:
-        if scan_until is not None:
+        if superseding:
             return {**result, "status": "superseded", "status_reason": "newer_base_before_breakout"}
+        if deadline is not None:
+            last_watch = last_session_on_or_before(calendar, data_date, deadline)
+            ended = (last_watch in series.bars) if last_watch is not None else series.last > deadline
+            if ended:
+                return {**result, "status": "watch_expired", "status_reason": "no_closing_breakout_within_91_days"}
         expected = sessions(calendar, series.last, as_of)
         if expected is not None and len(expected) > STALE_SESSIONS:
             return {**result, "status": "data_check", "status_reason": "stale_or_delisted"}
@@ -394,7 +407,7 @@ def track(ledger, catalog, bars, now):
         records.sort(key=lambda record: (record["data_date"], record["selected_at"]))
         for index, record in enumerate(records):
             state = record.get("tracking") or {}
-            if state.get("evaluation_complete") or state.get("status") == "superseded":
+            if state.get("evaluation_complete") or state.get("status") in CLOSED_WITHOUT_BREAKOUT:
                 counts["frozen"] += 1
                 continue
             newer = [r for r in records[index + 1:] if r["data_date"] > record["data_date"]]
@@ -410,7 +423,9 @@ def track(ledger, catalog, bars, now):
                               for ticker in (record.get("market_benchmark"), record.get("sector_benchmark"))
                               if ticker and ticker in by_symbol}
                 result = evaluate(record, series, as_of, calendar=record.get("calendar"), benchmarks=benchmarks,
-                                  scan_until=_day(newer[0]["data_date"]) if newer else None)
+                                  scan_until=_day(newer[0]["data_date"]) if newer else None,
+                                  # A breakout already recorded is never re-judged by the watch period.
+                                  watch_deadline=not state.get("breakout_date"))
             except (ArithmeticError, KeyError, TypeError, ValueError) as error:
                 # One malformed record never stops the rest of the ledger.
                 counts["errors"] += 1
@@ -440,7 +455,11 @@ def summarize(ledger):
     for record in ledger["opportunities"].values():
         status = record["tracking"].get("status", "not_broken")
         statuses[status] = statuses.get(status, 0) + 1
-    return {"opportunities": len(ledger["opportunities"]), "statuses": dict(sorted(statuses.items()))}
+    total = sum(statuses.values())
+    if total != len(ledger["opportunities"]):  # pragma: no cover - every record has exactly one status
+        raise ValueError("Status counts do not add up to the record count")
+    return {"opportunities": len(ledger["opportunities"]), "status_total": total,
+            "statuses": dict(sorted(statuses.items()))}
 
 
 def records_csv(ledger):
