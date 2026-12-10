@@ -1,7 +1,7 @@
 {
-  "updated_at_utc": "2026-12-09T08:32:49.465196+00:00",
-  "updated_at_kst": "2026-12-09T17:32:49.465196+09:00",
-  "as_of_date_kst": "2026-12-09",
+  "updated_at_utc": "2026-12-10T08:32:53.493924+00:00",
+  "updated_at_kst": "2026-12-10T17:32:53.493924+09:00",
+  "as_of_date_kst": "2026-12-10",
   "purpose": "Isolated automated price-route observation for inactive Japan-listed sector/theme ETF candidates.",
   "does_not_activate_candidates": true,
   "does_not_modify_active_daily_snapshot": true,
@@ -32,54 +32,54 @@
       "scope": "Japan TOPIX market benchmark",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "221A",
       "scope": "Japan semiconductor sector ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "2626",
       "scope": "Japan digital innovation theme ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "2638",
       "scope": "Japan robotics and AI theme ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "2639",
       "scope": "Japan biotechnology and medtech theme ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "2645",
       "scope": "Japan leisure and entertainment theme ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     },
     {
       "symbol": "2854",
       "scope": "Japan technology leaders theme ETF",
       "result": "bars_received",
       "rows_received": 300,
-      "latest_date": "2026-12-09"
+      "latest_date": "2026-12-10"
     }
   ],
   "errors": [],
   "data_note": "Returned bars confirm only a successful response for this request; they do not establish full history, sector-index fit, data-use rights, or activation readiness.",
-  "expected_session": "2026-12-09",
+  "expected_session": "2026-12-10",
   "missing_session_symbols": [],
-  "last_completed_scheduled_slot": "2026-12-09T08:30:00+00:00"
+  "last_completed_scheduled_slot": "2026-12-10T08:30:00+00:00"
 }
