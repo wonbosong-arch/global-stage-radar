@@ -67,6 +67,15 @@ CSV templates are in `data/`. Price history should include each stock and the be
   See [US mapping review](docs/us-sector-mapping-batch-20261105.md) and the
   [Nasdaq classification policy](docs/nasdaq-single-source-offline.md). See also
   the [private China analysis](docs/china-private-analysis.md).
+- Research and operating stock coverage includes only listings a domestic (Korean)
+  retail investor can newly buy through a domestic broker. Before adding a country
+  or stock list, verify actual buy eligibility from official exchange/access-route
+  rules and broker support, separately from KIS price availability. Unverified or
+  sell-only listings are not buyable. Excluded listings are left out of collection,
+  Stage analysis, lists, search and candidates; their saved prices are kept but not
+  refreshed. A temporarily failed or truncated eligibility source must not remove
+  normal listings in bulk; keep the last verified list. Removed listings are not
+  replaced by new additions without approval.
 - Preserve previously saved data and original observation dates. Flag retained
   history as stale when the expected completed session is missing and withhold
   new Stage-2 signals. See [Sites publication and recovery](sites/README.md#data-flow).
@@ -165,7 +174,22 @@ JPX 목록과 KIS 가격은 인증된 Sites 비공개 저장 경로를 사용한
 비공개 저장본에 기준일·원본 SHA-256과 함께 저장하고, 구성 종목 수는 CSI 800 800개와
 항셍지수회사가 공표한 HSCI 구성 수와 정확히 일치해야 한다. 중국 본토 매매 가능 여부는
 [HKEX 후강퉁·선강퉁 매수·매도 가능 목록](https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Eligible-Stocks/View-All-Eligible-Securities?sc_lang=en)과
-KIS 종목 마스터로, 홍콩은 KIS HKS 보통주 마스터로 확인한다. 매매 불가와 KIS 확인 불가 종목은 따로 집계한다.
+KIS 종목 마스터로, 홍콩은 KIS HKS 보통주 마스터로 확인한다.
+
+원본 유니버스(CSI 800·HSCI)는 그대로 저장하되, 국내 개인투자자가 신규 매수할 수 없는 종목은
+가격 수집·Stage 분석·종목 목록·검색·돌파 확인·돌파 대기·스터디 후보에서 모두 제외한다(공통 원칙은
+[데이터 운영 정책](#data-operating-policy)). 제외 사유는 세 가지로 따로 집계한다.
+
+- `restricted_board`: 선강퉁 창업판(심천 30xxxx)·후강퉁 과창판(상해 68xxxx). 후강퉁·선강퉁에서는 기관 전문투자자만
+  매수할 수 있어 HKEX 목록과 KIS 마스터에 있어도 제외한다.
+- `not_connect_buy`: HKEX 매수·매도 가능 목록(보통주 EQTY)에 없는 본토 종목. 매도만 가능한 종목도 여기에 해당한다.
+- `broker_unlisted`: 국내 증권사(KIS) 해외 종목 마스터에서 해당 거래소·현지 통화 보통주 1건으로 확인되지 않는 종목.
+
+홍콩 종목은 HKEX에서 직접 거래되므로 후강퉁·선강퉁 제한을 적용하지 않고 국내 증권사 상장 확인만 요구한다.
+KIS 가격 수집 가능 여부는 매매 가능의 필요조건일 뿐 충분조건이 아니다. 메리츠증권 해외 종목 목록은 자동 대조 경로가
+없어 아직 대조하지 않으며, 확인되지 않은 지원 여부를 매매 가능 근거로 쓰지 않는다. `import`에서 새 HKEX 목록의
+매수 가능 종목이 직전 검증 목록보다 30개 또는 5% 넘게 줄면 일시 오류로 보고 직전 검증 목록을 유지한다. 제외된 종목의
+저장 가격은 비공개 저장본에 그대로 두되 갱신하지 않으며, 제외된 수만큼 다른 종목을 추가하지 않는다.
 
 시장 기준은 중국 본토 510300(CSI 300), 홍콩 2800(항셍지수)이다. 2828(HSCEI)은 본토 기업 H주·레드칩만 포함하므로
 홍콩 상장 전 종목을 포함하는 HSCI에는 기존 홍콩 넓은 범위 기준인 2800을 쓴다. 중국 본토 종목은

@@ -21,6 +21,7 @@ from candidate_refresh_state import validate_prices
 from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, mainland_session, sectors_for
 from china_private_delivery import sync
 from china_stock_research import SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
+from china_stock_universe import EXCLUSION_REASONS, trade_exclusion
 from etf_constituents import apply_links as apply_etf_constituents, coverage as etf_constituent_coverage, read_constituents, us_context
 from favorite_assets import asset_id
 from hong_kong_etf_research import completed_session
@@ -329,11 +330,20 @@ def china_stock_snapshot_rows(buckets, china_stocks, china, china_history, now):
     return rows
 
 
-def china_stock_coverage(rows):
-    """Per-market counts, each market reported independently."""
+def china_stock_coverage(rows, roster=None):
+    """Per-market counts, each market reported independently.
+
+    ``members`` counts the buyable listings that are collected and analysed; ``official`` and
+    ``excluded_*`` (from the roster) show the official index size and why the rest are left out.
+    """
     summary = {}
     for key, index in (("mainland_csi800", "CSI 800"), ("hong_kong_hsci", "HSCI")):
         members = [row for row in rows if row["index_membership"] == index]
+        if roster:
+            official = [row for row in roster["members"] if row["index"] == index]
+            reasons = Counter(trade_exclusion(row) for row in official)
+            summary[f"{key}_official"] = len(official)
+            summary.update({f"{key}_excluded_{reason}": reasons[reason] for reason in EXCLUSION_REASONS})
         if not members:
             continue
         summary.update({
@@ -715,7 +725,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             japan_stock_research_stage_ready=sum(row["stage_ready"] for row in japan_stock_rows),
             japan_stock_research_stage2_candidates=sum(bool(row["stage2_candidate"]) for row in japan_stock_rows),
         )
-    summaries.update(china_stock_coverage(china_stock_rows))
+    summaries.update(china_stock_coverage(china_stock_rows, china_stocks[0] if china_stocks else None))
     summaries.update(etf_constituent_coverage(etf_links, rows))
     summaries.update(stock_discovery_by_market(rows, legacy_rows))
     if topix:

@@ -24,7 +24,7 @@ from candidate_refresh_state import classify_failure, validate_prices
 from china_stock_universe import (
     BATCH_SIZE, CONNECT_LISTS, CSI800, CSI_CONS, HK_SECTOR_SERIES, HSCI, HSI_COUNT, HSI_DOWNLOAD,
     HSI_REPORTS, KIS_MASTERS, MAINLAND_SECTOR_INDEXES, PRICE_FILES, ROSTER, RosterError, build_roster,
-    collectable, master_symbols, parse_connect_list, parse_csi_constituents, parse_hsi_constituents,
+    collectable, keep_verified_connect, master_symbols, parse_connect_list, parse_csi_constituents, parse_hsi_constituents,
     read_prices, read_roster, roster_summary, source_digest, stock_history,
 )
 from japan_sector_research import japan_price_pages
@@ -101,7 +101,11 @@ def prepare(store, today):
         raise RosterError("Official CSI 800 list is older than the saved roster")
     if existing:
         roster["scheduled"] = existing["scheduled"]
+    kept_connect = keep_verified_connect(roster, existing)
+    if kept_connect:
+        print("::warning::HKEX Stock Connect lists dropped many buyable listings; the last verified lists were kept.")
     summary = roster_summary(roster)
+    summary["connect_previous_list_kept"] = kept_connect
     summary["hsci_report_vs_live_count"] = [roster["official_counts"]["HSCI"], roster.get("hsci_live_count")]
     summary["kis_master_kind_codes"] = {exchange: dict(counter) for exchange, counter in kinds.items()}
     print(json.dumps(summary, sort_keys=True))
