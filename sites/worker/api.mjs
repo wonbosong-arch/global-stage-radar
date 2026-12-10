@@ -8,7 +8,7 @@ const shaPattern = /^[a-f\d]{64}$/;
 const idPattern = /^[0-9]{10}-[a-f\d]{40}$/;
 const assetPattern = /^(operating|us-research|japan-research|china-research|china-stock-research|pension)\/[A-Z0-9._-]{1,40}:[A-Z0-9._/-]{1,40}$/;
 const scopes = ["operating", "us-research", "japan-research", "china-research", "china-stock-research", "pension"];
-const trackingStatuses = ["not_broken", "holding", "stopped", "expired", "data_check", "superseded"];
+const trackingStatuses = ["not_broken", "holding", "stopped", "expired", "watch_expired", "data_check", "superseded"];
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const noCache = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -49,7 +49,7 @@ const tools = [
       query: { type: "string", maxLength: 80, description: "Ticker, name, asset ID such as NAS:NVDA, or base ID." },
       opportunity_id: { type: "string", maxLength: 40 },
       status: { enum: trackingStatuses },
-      phase: { enum: ["tracking", "closed"], description: "tracking: evaluation still open; closed: 13-week evaluation finished or base superseded." },
+      phase: { enum: ["tracking", "closed"], description: "tracking: evaluation still open; closed: 13-week evaluation finished, base superseded, or 91-day watch expired without a breakout." },
       selected_from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       selected_to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       breakout_from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -383,7 +383,8 @@ async function studyTracking(args, env) {
   const object = await env.BUCKET.get(trackingKey);
   if (!object) throw new HttpError(404, "아직 저장된 스터디 후보 추적 기록이 없습니다.");
   const ledger = await new Response(object.body.pipeThrough(new DecompressionStream("gzip"))).json();
-  const closed = record => record.tracking?.evaluation_complete === true || record.tracking?.status === "superseded";
+  const closed = record => record.tracking?.evaluation_complete === true
+    || ["superseded", "watch_expired"].includes(record.tracking?.status);
   const rows = Object.values(ledger.opportunities ?? {}).filter(record => {
     const selected = String(record.selected_at ?? "").slice(0, 10);
     const breakout = record.tracking?.breakout_date ?? null;
@@ -407,8 +408,10 @@ async function studyTracking(args, env) {
     rules: { breakout: "first daily close above the fixed resistance after the selection data date",
       entry: "breakout-day close", stop: "first daily close at or below -7% from entry; exit at that close",
       max_holding: "last session on or before breakout date + 91 calendar days (13 weeks)",
+      watch_period: "an unbroken base is watched until the last session on or before the first selection data date + 91 days, then watch_expired",
       costs: "none; simulated research fills, not executions" },
-    summary: { opportunities: Object.keys(ledger.opportunities ?? {}).length, statuses },
+    summary: { opportunities: Object.keys(ledger.opportunities ?? {}).length,
+      status_total: Object.values(statuses).reduce((sum, count) => sum + count, 0), statuses },
     total: rows.length, offset, returned: page.length,
     next_offset: offset + page.length < rows.length ? offset + page.length : null, rows: page,
   };

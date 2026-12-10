@@ -154,6 +154,48 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(result["status_reason"], "stale_or_delisted")
 
 
+class WatchPeriodTest(unittest.TestCase):
+    """Unbroken bases are watched for 91 days from the first selection data date."""
+
+    def setUp(self):
+        self.selection = date(2026, 8, 27)  # +91 days is Thanksgiving, 2026-11-26.
+        self.days = nyse_days(self.selection, 80)
+
+    def evaluate(self, closes, as_of, **kwargs):
+        series = st.Series(bars(self.days[:len(closes)], closes), as_of)
+        return st.evaluate(record(self.selection), series, as_of, calendar="XNYS", **kwargs)
+
+    def test_no_breakout_within_the_period_expires_at_its_last_session(self):
+        closes = [95] * 80
+        result = self.evaluate(closes, date(2026, 11, 25))
+        self.assertEqual(result["status"], "watch_expired")
+        self.assertEqual(result["watch_end_date"], "2026-11-26")
+        self.assertNotIn("breakout_date", result)
+        before = self.evaluate(closes, date(2026, 11, 24))
+        self.assertEqual(before["status"], "not_broken")
+
+    def test_a_close_above_after_the_period_is_not_a_breakout(self):
+        closes = [95 if day <= date(2026, 11, 25) else 110 for day in self.days]
+        self.assertEqual(self.evaluate(closes, self.days[-1])["status"], "watch_expired")
+        closes = [95 if day < date(2026, 11, 25) else 110 for day in self.days]
+        inside = self.evaluate(closes, self.days[-1])
+        self.assertEqual(inside["breakout_date"], "2026-11-25")
+        self.assertEqual(inside["status"], "holding")
+
+    def test_a_newer_base_inside_the_period_still_supersedes(self):
+        result = self.evaluate([95] * 80, self.days[-1], scan_until=date(2026, 10, 1))
+        self.assertEqual(result["status"], "superseded")
+        # A newer base selected after the period ends does not replace the expiry.
+        result = self.evaluate([95] * 80, self.days[-1], scan_until=date(2026, 12, 1))
+        self.assertEqual(result["status"], "watch_expired")
+
+    def test_a_recorded_breakout_is_not_rejudged(self):
+        closes = [95 if day <= date(2026, 11, 25) else 110 for day in self.days]
+        kept = self.evaluate(closes, self.days[-1], watch_deadline=False)
+        self.assertEqual(kept["status"], "holding")
+        self.assertEqual(kept["watch_end_date"], "2026-11-26")
+
+
 def write_bundle(root, catalog, bars_by_id):
     root.mkdir(parents=True)
     files = []
@@ -211,6 +253,29 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(statuses, ["not_broken", "superseded"])
         ids = {r["opportunity_id"] for r in ledger["opportunities"].values()}
         self.assertEqual(len(ids), 2)
+
+    def test_watch_period_counts_from_the_first_selection_and_is_kept(self):
+        days = nyse_days(date(2026, 3, 2), 70)
+        row = candidate_row("WWW", peak="2026-02-13", resistance=100, close=95, last_daily=days[0])
+        ledger, _ = st.update(None, self.bundle("1", "2026-03-03T08:00:00+09:00", [row],
+                                                {row["id"]: bars(days[:1], [95])}), "2026-03-03T00:00:00+00:00")
+        # Re-selected two months later: the period is not extended.
+        again = dict(row, last_daily_date=days[40].isoformat())
+        ledger, _ = st.update(ledger, self.bundle("2", "2026-04-28T08:00:00+09:00", [again],
+                                                  {row["id"]: bars(days[:41], [95] * 41)}), "2026-04-28T00:00:00+00:00")
+        (entry,) = ledger["opportunities"].values()
+        self.assertEqual(entry["tracking"]["watch_end_date"], (days[0] + timedelta(days=91)).isoformat())
+        gone = dict(row, study_status="too_far")
+        ledger, report = st.update(ledger, self.bundle("3", "2026-06-10T08:00:00+09:00", [gone],
+                                                       {row["id"]: bars(days, [95] * 70)}), "2026-06-10T00:00:00+00:00")
+        self.assertEqual(entry["tracking"]["status"], "watch_expired")
+        self.assertEqual(sum(report["statuses"].values()), report["opportunities"])
+        frozen = json.dumps(entry["tracking"], sort_keys=True)
+        ledger, report = st.update(ledger, self.bundle("4", "2026-06-11T08:00:00+09:00", [gone],
+                                                       {row["id"]: bars(days, [95] * 69 + [130])}),
+                                   "2026-06-11T00:00:00+00:00")
+        self.assertEqual(json.dumps(entry["tracking"], sort_keys=True), frozen)
+        self.assertEqual(report["frozen"], 1)
 
     def test_listing_that_leaves_the_list_is_kept_and_followed(self):
         row = candidate_row("BBB", peak="2026-02-13", resistance=100, close=95, last_daily=self.days[0])
