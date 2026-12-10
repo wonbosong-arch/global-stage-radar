@@ -55,7 +55,7 @@ class ProvisionalCandidateStageTests(unittest.TestCase):
         self.assertNotEqual(result.iloc[0]["provisional_stage_label"], "데이터 부족 · 예비 판정 불가")
         self.assertGreater(result.iloc[0]["weekly_bars"], 35)
 
-    def test_missing_benchmark_withholds_candidate_but_preserves_price_stage(self):
+    def test_missing_market_benchmark_prices_withholds_candidate(self):
         prices = daily("CAND", "2024-01-01", 300, 0.002)
         candidates = pd.DataFrame([{
             "symbol": "CAND", "name": "Candidate",
@@ -63,16 +63,42 @@ class ProvisionalCandidateStageTests(unittest.TestCase):
             "proposed_market_benchmark": "SPY",
             "suggested_sector_benchmark": np.nan,
         }])
-        result = build_provisional_stage_report(
-            candidates, prices
-        )
+        result = build_provisional_stage_report(candidates, prices)
         self.assertEqual(result.iloc[0]["provisional_stage_label"], "Stage 2")
         self.assertFalse(result.iloc[0]["stage2_candidate"])
         self.assertEqual(result.iloc[0]["activation_status"], "pending_review_not_activated")
         self.assertEqual(result.iloc[0]["suggested_sector_benchmark"], "")
-        self.assertEqual(result.iloc[0]["data_status"], "benchmark_mapping_missing")
-        self.assertIn("적합한 업종 벤치마크 미지정", result.iloc[0]["review_note"])
+        self.assertEqual(result.iloc[0]["data_status"], "market_benchmark_stale")
 
+    def test_unlinked_sector_etf_uses_market_relative_strength_only(self):
+        prices = pd.concat([
+            daily("CAND", "2024-01-01", 420, 0.004),
+            daily("SPY", "2024-01-01", 420, 0.001),
+        ], ignore_index=True)
+        candidates = pd.DataFrame([{
+            "symbol": "CAND", "name": "Candidate", "proposed_sector": "",
+            "proposed_market_benchmark": "SPY", "suggested_sector_benchmark": np.nan,
+        }])
+        row = build_provisional_stage_report(candidates, prices).iloc[0]
+        self.assertTrue(row["stage2_candidate"])
+        self.assertGreater(row["market_rs_26w_pct"], 0)
+        self.assertTrue(pd.isna(row["sector_rs_26w_pct"]))
+        self.assertEqual(row["data_status"], "fresh")
+        self.assertIn("업종 ETF 미연결", row["review_note"])
+        self.assertEqual(row["activation_status"], "pending_review_not_activated")
+
+    def test_linked_sector_etf_without_prices_stays_on_hold(self):
+        prices = pd.concat([
+            daily("CAND", "2024-01-01", 420, 0.004),
+            daily("SPY", "2024-01-01", 420, 0.001),
+        ], ignore_index=True)
+        candidates = pd.DataFrame([{
+            "symbol": "CAND", "name": "Candidate", "proposed_sector": "Technology",
+            "proposed_market_benchmark": "SPY", "suggested_sector_benchmark": "XLK",
+        }])
+        row = build_provisional_stage_report(candidates, prices).iloc[0]
+        self.assertFalse(row["stage2_candidate"])
+        self.assertEqual(row["data_status"], "sector_benchmark_stale")
 
     def test_short_history_is_reported_as_insufficient_not_missing_prices(self):
         prices = pd.concat([

@@ -58,7 +58,7 @@ FIELDS = (
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
-    "broker_tradable", "index_membership",
+    "broker_tradable", "index_membership", "rs_basis",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
@@ -349,6 +349,64 @@ def china_stock_coverage(rows):
     return summary
 
 
+def market_only_legacy_view(rows):
+    """Copy of the rows with market-only stocks held, as before the shared fallback."""
+    legacy = []
+    for row in rows:
+        if row.get("rs_basis") == "market_only":
+            row = {**row, "stage_ready": False, "stage2_research_comparable": False,
+                   "stage2_candidate": False, "breakout_watch_status": "insufficient",
+                   "study_status": "insufficient"}
+        legacy.append(dict(row))
+    return legacy
+
+
+def stock_discovery_by_market(rows, legacy):
+    """Per-market Stage-ready and candidate counts, now and with the previous sector-ETF rule.
+
+    Both views come from the same inputs, so differences are due only to the
+    market-only fallback (directly, or through the market top-fifth pool).
+    """
+    def comparable(row):
+        return row["scope"] == "operating" or row.get("stage2_research_comparable") is True
+
+    def counts(view):
+        summary = defaultdict(Counter)
+        for row in view:
+            if row["asset_type_norm"] != "stock" or not row["market"] or not comparable(row):
+                continue
+            item = summary[row["market"]]
+            item["stage_ready"] += row["stage_label"] in STAGE_ORDER
+            item["confirmed"] += bool(not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES
+                                      and row["stage2_candidate"])
+            item["watch"] += bool(not row["data_stale"] and not row["benchmark_data_stale"]
+                                  and row["price_available"] and row["stage_label"] == "Stage 1/3"
+                                  and row["breakout_watch_status"] == "watch")
+            item["study"] += is_study_candidate(row)
+            item["market_only"] += row.get("rs_basis") == "market_only"
+        return summary
+    now, before = counts(rows), counts(legacy)
+    keys = ("stage_ready", "confirmed", "watch", "study")
+    changed = Counter()
+    for new, old in zip(rows, legacy):
+        if new.get("rs_basis") == "market_only" or new["asset_type_norm"] != "stock":
+            continue
+        for key in ("stage_label", "stage2_candidate", "rs_market_26w_pct", "rs_sector_26w_pct"):
+            a, b = new.get(key), old.get(key)
+            changed[key] += a != b and not (pd.isna(a) and pd.isna(b))
+        changed["watch_or_study_rank_only"] += (
+            new["breakout_watch_status"] != old["breakout_watch_status"]
+            or new.get("study_status") != old.get("study_status"))
+    return {
+        "stock_discovery_by_market": {
+            market: {"market_only_stocks": now[market]["market_only"],
+                     **{key: [before[market][key], now[market][key]] for key in keys}}
+            for market in sorted(set(now) | set(before))
+        },
+        "linked_stock_changes": dict(changed),
+    }
+
+
 def complete_week_symbols(prices, universe, end):
     """Find saved series with every expected session in the completed week."""
     import exchange_calendars as xcals
@@ -614,9 +672,17 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     etf_links = apply_etf_constituents(
         rows, constituents, *us_context(data / "stock_universe_candidates.csv",
                                         data / "yahoo_unranked_master_market_caps.csv"))
+    for row in rows:
+        if row["scope"] == "us-research" and row["asset_type_norm"] == "stock":
+            # The research report leaves the ETF blank when no sector ETF is linked.
+            linked = row.get("sector_benchmark") or row.get("suggested_sector_benchmark")
+            row["rs_basis"] = ("market_sector" if linked else "market_only") \
+                if row.get("stage2_research_comparable") else None
+    legacy_rows = None if completed_market else market_only_legacy_view(rows)
     apply_market_leader_rank(rows)
     if completed_market:
         return rows
+    apply_market_leader_rank(legacy_rows)
     study_types = Counter(row["asset_type_norm"] for row in rows if is_study_candidate(row))
     study_stocks = study_types["stock"]
     study_sectors = sum(count for asset_type, count in study_types.items() if "sector" in asset_type)
@@ -651,6 +717,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         )
     summaries.update(china_stock_coverage(china_stock_rows))
     summaries.update(etf_constituent_coverage(etf_links, rows))
+    summaries.update(stock_discovery_by_market(rows, legacy_rows))
     if topix:
         members = [row for row in japan_stock_rows if row["topix_size"]]
         summaries.update(

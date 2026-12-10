@@ -101,6 +101,23 @@ class ConnectionPlanTests(unittest.TestCase):
         mapping["sector_benchmark"] = "IBKR"
         self.assertIn("self_benchmark", OfflineStageReplay(prices, "2026-10-24").replay("IBKR", mapping)["reasons"])
 
+    def test_market_only_replay_needs_a_blank_sector_etf_and_keeps_data_errors_held(self):
+        registry, _, _, prices = fixture()
+        mapping = {**registry.iloc[0].to_dict(), "sector": "", "sector_benchmark": ""}
+        replay = OfflineStageReplay(prices, "2026-10-24")
+        # Activation planning still requires a sector ETF.
+        self.assertIn("mapping_incomplete_or_not_stock", replay.replay("IBKR", mapping)["reasons"])
+        result = replay.replay("IBKR", mapping, allow_market_only=True)
+        self.assertTrue(result["inputs_ready"], result["reasons"])
+        self.assertEqual(result["rs_basis"], "market_only")
+        self.assertTrue(pd.isna(result["relative_strength"][1]))
+        # An assigned sector ETF with broken prices is never bypassed.
+        linked = registry.iloc[0].to_dict()
+        broken = OfflineStageReplay(prices[prices.symbol != "XLF"], "2026-10-24")
+        self.assertFalse(broken.replay("IBKR", linked, allow_market_only=True)["inputs_ready"])
+        no_market = OfflineStageReplay(prices[prices.symbol != "SPY"], "2026-10-24")
+        self.assertFalse(no_market.replay("IBKR", mapping, allow_market_only=True)["inputs_ready"])
+
     def test_recent_daily_data_with_non_aligned_completed_week_cannot_supply_rs(self):
         registry, evidence, obs, prices = fixture()
         gap = prices[(prices.symbol != "XLF") | ~prices.date.between("2026-10-12", "2026-10-16")]

@@ -384,13 +384,28 @@ def study_candidate_history(w, *, market_required, is_stock, max_gap_pct=STUDY_M
     }, index=w.index)
 
 
+def sector_benchmark_linked(sector_benchmark) -> bool:
+    """True when a sector ETF is assigned; a blank assignment means "not linked".
+
+    An assigned ETF whose prices are missing or stale is a data problem and keeps
+    the stock on hold; only an unassigned ETF switches to market-only RS.
+    """
+    if sector_benchmark is None or (isinstance(sector_benchmark, float) and np.isnan(sector_benchmark)):
+        return False
+    return bool(str(sector_benchmark).strip())
+
+
+def sector_rs_required(asset_type, sector_benchmark) -> bool:
+    return str(asset_type).lower() == "stock" and sector_benchmark_linked(sector_benchmark)
+
+
 def stage_data_freshness_status(symbol: str, asset_type: str, market_benchmark: str, sector_benchmark: str, latest_dates: dict, as_of_date=None) -> str:
     """Return a conservative status when the asset or required benchmark is stale."""
     if is_stale_daily_data(latest_dates.get(symbol), as_of_date=as_of_date):
         return "asset_stale"
     if market_benchmark != symbol and is_stale_daily_data(latest_dates.get(market_benchmark), as_of_date=as_of_date):
         return "market_benchmark_stale"
-    if str(asset_type).lower() == "stock" and sector_benchmark != symbol and is_stale_daily_data(latest_dates.get(sector_benchmark), as_of_date=as_of_date):
+    if sector_rs_required(asset_type, sector_benchmark) and sector_benchmark != symbol and is_stale_daily_data(latest_dates.get(sector_benchmark), as_of_date=as_of_date):
         return "sector_benchmark_stale"
     return "fresh"
 
@@ -412,21 +427,23 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
         symbol=str(symbol),
         asset_type=str(asset_type),
         market_benchmark=str(market_benchmark),
-        sector_benchmark=str(sector_benchmark),
+        sector_benchmark=str(sector_benchmark) if sector_benchmark_linked(sector_benchmark) else "",
         latest_dates=latest_daily_dates,
         as_of_date=as_of_date,
     )
     stale_data = freshness_status == "asset_stale"
     benchmark_stale = freshness_status in {"market_benchmark_stale", "sector_benchmark_stale"}
     is_stock = str(asset_type).lower() == "stock"
+    # Stocks without a linked sector ETF use market RS alone; sector RS stays unknown.
+    sector_required = sector_rs_required(asset_type, sector_benchmark)
     is_market_proxy = str(asset_type).lower() == "market_etf"
     market_required = market_benchmark != symbol
     market_known = w.rs_market_26w_pct.notna() if market_required else True
-    sector_known = w.rs_sector_26w_pct.notna() if is_stock else True
+    sector_known = w.rs_sector_26w_pct.notna() if sector_required else True
     rs_known = pd.Series(market_known & sector_known, index=w.index)
     market_pass = is_market_proxy or not market_required
     rs_pass = (market_pass | w.rs_market_26w_pct.gt(0)) & (
-        w.rs_sector_26w_pct.gt(0) if is_stock else True
+        w.rs_sector_26w_pct.gt(0) if sector_required else True
     )
     current_rs_ready = freshness_status == "fresh" and bool(rs_known.iloc[-1])
     label = "데이터 오래됨 · 판정 보류" if stale_data else last.stage_label
@@ -454,13 +471,13 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     stage2_rs_new_qualification = (
         signal_ready and stage2_candidate and not bool(rs_pass.iloc[-2])
     )
-    watch = breakout_watch_history(w, market_required=market_required, is_stock=is_stock).iloc[-1].to_dict()
+    watch = breakout_watch_history(w, market_required=market_required, is_stock=sector_required).iloc[-1].to_dict()
     if freshness_status != "fresh" or last.date != latest_completed_week:
         watch.update(breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None)
     study = {}
     if include_study:
         study = study_candidate_history(
-            w, market_required=market_required and not is_market_proxy, is_stock=is_stock,
+            w, market_required=market_required and not is_market_proxy, is_stock=sector_required,
         ).iloc[-1].to_dict()
         if freshness_status != "fresh" or last.date != latest_completed_week:
             study["study_status"] = "stale"
@@ -474,6 +491,7 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
         "data_stale": stale_data,
         "benchmark_data_stale": benchmark_stale,
         "benchmark_data_missing": not bool(rs_known.iloc[-1]),
+        "rs_basis": "market_only" if is_stock and not sector_required else "market_sector" if is_stock else "market",
         "close": last.close,
         "ma30": last.ma30,
         "slope4_pct": last.slope4_pct,

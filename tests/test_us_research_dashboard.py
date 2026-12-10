@@ -29,7 +29,10 @@ def test_existing_saved_prices_gain_sector_stage_analysis_without_collection_or_
     monkeypatch.setattr('requests.get', reject_provider)
     p=inputs(); before=copy.deepcopy(p)
     old, prior_prices=run(p, False); report, chart=run(p)
-    assert len(old)==len(report)==2 and not old.research_eligible.any()
+    # Without a sector ETF the market RS alone applies; sector RS stays unknown.
+    assert len(old)==len(report)==2 and old.research_eligible.all()
+    assert old.suggested_sector_benchmark.eq('').all() and old.sector_rs_26w_pct.isna().all()
+    assert old.market_rs_26w_pct.notna().all()
     assert report.research_eligible.all()
     assert report.suggested_sector_benchmark.eq('XLB').all()
     assert report.provisional_stage_label.notna().all()
@@ -76,7 +79,8 @@ def test_new_etf_is_review_only_and_preserves_existing_stage_and_price_inputs():
     # The missing KIS price/universe registration does not become an
     # operational or saved Stage benchmark.
     assert candidate.suggested_sector_benchmark == ""
-    assert not candidate.research_eligible
+    # The unregistered ETF is not used; market RS alone applies.
+    assert candidate.research_eligible and pd.isna(candidate.sector_rs_26w_pct)
     assert candidate.activation_status == "pending_review_not_activated"
     assert "IGV" not in set(chart.symbol)
     for frame, original in zip(p, before):
@@ -124,6 +128,11 @@ def test_bad_inputs_hold_only_affected_candidate():
         if fault=='source_name': n.loc[0,'Name']='Unrelated Issuer'
         if fault=='source_duplicate': n.loc[len(n)]=n.iloc[0]
         report,charts=run(p); rr=report.set_index('symbol')
+        if fault in {'source_name','source_duplicate'}:
+            # No Nasdaq classification join means no sector ETF link, not a price error.
+            assert rr.loc['TESTA','research_eligible'] and rr.loc['TESTA','suggested_sector_benchmark']==''
+            assert pd.isna(rr.loc['TESTA','sector_rs_26w_pct']) and rr.loc['TESTB','research_eligible']
+            continue
         assert not rr.loc['TESTA','research_eligible']
         assert rr.loc['TESTA','provisional_stage_label']=='연구 판정 보류'
         if fault!='benchmark': assert rr.loc['TESTB','research_eligible']
@@ -196,8 +205,10 @@ def test_saved_candidate_history_growth_unlocks_research_stage_without_registrat
 
     unmapped_report, unmapped_prices = run(parts, native=False)
     unmapped, _ = unified_stock_rows(operating, unmapped_report, unmapped_prices)
-    assert unmapped.stage_label.eq("연구 판정 보류").all()
-    assert unmapped.review_note.str.contains("업종 ETF 미연결").all()
+    # No sector ETF: Stage from market RS alone, sector RS left unknown.
+    assert unmapped.stage_label.ne("연구 판정 보류").all()
+    assert unmapped.rs_sector_26w_pct.isna().all() and unmapped.rs_market_26w_pct.notna().all()
+    assert set(mapped_stock_view(unmapped).symbol) == {"TESTA", "TESTB"}
 
 
 def test_reviewed_listing_restores_only_the_matching_candidate_chart(monkeypatch):
@@ -341,7 +352,8 @@ def test_registry_and_saved_report_conflicts_hold_only_affected_symbol(monkeypat
             assert 'candidate_identity_conflict' in held.review_note
             assert 'saved_report_identity_conflict' in held.review_note
             assert set(charts.symbol) == {'TESTB'}
-            assert report.set_index('symbol').loc['TESTB', 'research_eligible'] == native
+            # TESTB stays eligible either way (market-only RS without the classification).
+            assert report.set_index('symbol').loc['TESTB', 'research_eligible']
             if native:
                 pd.testing.assert_frame_equal(
                     report[report.symbol.eq('TESTB')].reset_index(drop=True),

@@ -61,6 +61,8 @@ CSV templates are in `data/`. Price history should include each stock and the be
   type, source support and market/sector mapping. Reuse validated mappings and
   existing KIS sector ETFs. Hold ambiguous or conflicting mappings for review.
   Research ETF proposals may only replace an operational benchmark with approval.
+  Research stocks with no linked sector ETF use market relative strength only;
+  see [the shared rule](docs/stage-analysis.md#stocks-without-a-linked-sector-etf).
   US theme and industry ETFs follow the [region rule](docs/us-theme-industry-etfs.md).
   See [US mapping review](docs/us-sector-mapping-batch-20261105.md) and the
   [Nasdaq classification policy](docs/nasdaq-single-source-offline.md). See also
@@ -134,7 +136,8 @@ Core30 30개, Large70 70개, Mid400 401개가 포함되어 있다. 이 기준일
 비공개 저장본에 기록하고,
 KIS의 TSE·JPY 보통주 마스터로 종목코드와 시세 경로를 대조한다. 33업종의
 공식 TOPIX-17 대응과 일치하는 종목은 기존 1617~1633 ETF를 업종 상대강도
-기준으로 사용한다. 시장 기준은 1306이다. 기존 2640 연구 종목은 같은 종목 ID와
+기준으로 사용한다. 시장 기준은 1306이다. 업종 ETF가 연결되지 않은 종목은
+[공통 기준](docs/stage-analysis.md#stocks-without-a-linked-sector-etf)에 따라 1306 상대강도만 사용한다. 기존 2640 연구 종목은 같은 종목 ID와
 게임·애니메이션 연결을 유지한다. 새 세부업종 연결에는 사용이 허용된 공식
 ETF 보유 근거가 필요하다.
 
@@ -170,8 +173,8 @@ KIS 종목 마스터로, 홍콩은 KIS HKS 보통주 마스터로 확인한다. 
 구성 파일에 포함된 경우에만 그 ETF에 연결하며, 여러 ETF에 포함되면 구성 종목 수가 가장 적은 지수의 ETF를 기본 업종으로 쓴다.
 같은 지수를 추종하는 512800/512700과 512170/159828은 각각 앞의 ETF로 연결한다. CSI 지수가 아닌 561380, 159755, 159732는
 공식 구성 파일이 없어 종목을 연결하지 않는다. 홍콩 종목은 항셍 산업분류를 업종명으로 표시하고, 항셍 TECH(03033)·
-항셍 바이오테크(03069) 구성 종목만 해당 ETF에 연결한다. 연결되지 않은 종목은 Stage를 표시하되 업종 상대강도가 없어
-기존 기준에 따라 Stage 2 후보에서 제외된다. A주·H주는 각각 별도 상장 종목으로 유지하며, 동일 발행사 식별은
+항셍 바이오테크(03069) 구성 종목만 해당 ETF에 연결한다. 연결되지 않은 종목은 업종과 업종 상대강도를 미확인으로 두고
+[공통 기준](docs/stage-analysis.md#stocks-without-a-linked-sector-etf)에 따라 시장 기준(510300·2800) 상대강도만으로 Stage와 후보를 판정한다. A주·H주는 각각 별도 상장 종목으로 유지하며, 동일 발행사 식별은
 공식 근거 확인 후 추가한다.
 
 준비와 초기 수집은 기존 중국·홍콩 Actions 작업의 수동 입력 `stock_action`을 사용한다. `import`로 공식 목록을 가져오고,

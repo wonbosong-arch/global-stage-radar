@@ -27,6 +27,27 @@ implementation details for the price tests.
   independently and require two observed benchmark comparisons. Volume remains
   contextual.
 
+## Stocks without a linked sector ETF
+
+This rule applies to every market's individual stocks through the shared engine
+(owner decision 2026-12-10). A stock with a linked sector ETF keeps both the
+market and sector relative-strength conditions. A stock with no linked sector
+ETF (blank assignment) uses only its market ETF's relative strength for Stage,
+confirmed candidates, breakout watch and study candidates. Its sector and
+sector relative strength stay unknown (`rs_basis = market_only`), and the
+market ETF is never registered as its sector ETF. Linking a valid sector ETF
+later restores the market-and-sector rule automatically.
+
+The fallback never covers a data problem. A missing or stale market ETF keeps
+the existing hold. An assigned sector ETF whose prices are missing, stale or
+misaligned, or whose metadata does not validate, also keeps the hold. Price,
+moving-average, breakout and return-rank criteria are unchanged; market-only
+stocks join the market's top-fifth 26-week return ranking like any other
+Stage-ready stock. Operating-universe activation still requires a sector ETF.
+The Sites snapshot reports `stock_discovery_by_market` as `[previous rule,
+current]` counts from the same inputs, and `linked_stock_changes` for linked
+stocks (only rank-driven discovery changes are expected).
+
 The four-week slope, flat thresholds and prior-range tests were adapted from
 [ARCStage at b5fe2402](https://github.com/himaghnamedhi/ARCStage/blob/b5fe2402c8549e02b1f8164a08313780ee9da0b8/ARCStage.pine).
 ARCStage applies its prior-range test to the end of a contraction. Radar uses
