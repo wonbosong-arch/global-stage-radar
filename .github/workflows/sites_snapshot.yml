@@ -1,11 +1,15 @@
 name: Publish private Sites analysis snapshot
+run-name: ${{ github.event_name == 'issue_comment' && format('Publish Sites snapshot for comment {0}', github.event.comment.id) || 'Publish private Sites analysis snapshot' }}
 
 on:
   workflow_dispatch:
-  push:
-    branches: [data-validation-mvp]
-    paths:
-      - .github/workflows/sites_snapshot.yml
+    inputs:
+      integration_sha:
+        description: Validated integration SHA from a deploy-ready signal
+        type: string
+        required: false
+  issue_comment:
+    types: [created]
   workflow_run:
     workflows:
       - Daily closing-price snapshot
@@ -23,28 +27,61 @@ on:
 permissions:
   contents: read
   actions: read
-
-concurrency:
-  group: sites-analysis-snapshot
-  cancel-in-progress: false
+  issues: read
 
 jobs:
   snapshot:
     if: >-
       github.ref == 'refs/heads/data-validation-mvp' &&
       vars.RADAR_SITES_SNAPSHOT_ENABLED != 'false' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' &&
+        github.event.issue.number == 399 && github.event.issue.pull_request != null &&
+        github.event.comment.user.id == github.event.repository.owner.id &&
+        startsWith(github.event.comment.body, 'deploy-snapshot ')) ||
        ((github.event.workflow_run.conclusion == 'success' ||
          github.event.workflow_run.conclusion == 'failure') &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.event != 'pull_request'))
+    concurrency:
+      group: sites-analysis-snapshot
+      cancel-in-progress: false
     environment: radar-sites
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Verify requested release revision
+        id: release
+        shell: bash
+        if: github.event_name == 'issue_comment' || inputs.integration_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.integration_sha }}
+          SIGNAL_PR: ${{ github.event.issue.number }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
+            parsed="$(jq -er '.comment.body | capture("\\Adeploy-snapshot (?<sha>[0-9a-f]{40}) (?<signal>[1-9][0-9]*)\\z") | [.sha, .signal] | @tsv' "$GITHUB_EVENT_PATH")"
+            read -r REQUESTED_SHA signal_id <<< "$parsed"
+            gh api "repos/$GITHUB_REPOSITORY/issues/comments/$signal_id" |
+              jq -e --arg issue "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/$SIGNAL_PR" \
+                --arg body "deploy-ready $REQUESTED_SHA" \
+                '.issue_url == $issue and .body == $body and .created_at == .updated_at' >/dev/null
+          fi
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::A full integration commit SHA is required."
+            exit 1
+          fi
+          if [[ "$REQUESTED_SHA" != "$GITHUB_SHA" ]]; then
+            relationship="$(gh api "repos/$GITHUB_REPOSITORY/compare/$REQUESTED_SHA...$GITHUB_SHA" --jq '.status')"
+            if [[ "$relationship" != ahead ]]; then
+              echo "::error::The requested commit is outside this event's integration history."
+              exit 1
+            fi
+          fi
+          printf 'sha=%s\n' "$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: data-validation-mvp
+          ref: ${{ steps.release.outputs.sha || 'data-validation-mvp' }}
           persist-credentials: false
       - name: Verify a failed collection only reported missing closes after saving
         id: failed_collection
