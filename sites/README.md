@@ -109,9 +109,7 @@ or invalid saved prices blocks the export, including on manual runs. Preserved
 charts keep their original dates. A close older than the latest completed market
 session is flagged as stale and cannot show a new Stage 2 entry. Re-run the
 failed collection or dispatch it with the original schedule slot. Research
-retries with verified progress skip completed symbols and the benchmark batch. A change to the publication workflow on the integration branch
-also triggers a first publication.
-A failed export or upload retains the last published generation. The workflow
+retries with verified progress skip completed symbols and the benchmark batch. A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
 The enabled GitHub environment and credentials must be in place before it runs.
 The Mainland China and Hong Kong collector uses the same private Site writer
@@ -186,27 +184,31 @@ Data-rights uncertainty does not gate the audience or new data sources
 
 ## Production Worker releases
 
-A Work automation runs on merged pull requests in this repository and checks
-that the base is `data-validation-mvp`. It publishes to the operating Global
-Stage Radar Site under its existing invitation policy. The verification Site
-and its one-off publish instructions are retired from the release path.
+The Work automation receives new top-level comments on the
+[deployment signal PR](https://github.com/wonbosong-arch/global-stage-radar/pull/399).
+It accepts a single line, `deploy-ready <40-character integration SHA>`, from
+an authenticated account with repository write access. Agents send the signal
+at task completion under [the shared policy](../AGENTS.md#production-sites-deployment-signal).
+Ordinary PR activity does not trigger production publication.
 
-Before publishing, verify the target is the latest integration revision,
-contains the triggering merge, and has passed the applicable required GitHub
-checks. Use pull-request checks for path-filtered workflows and integration
-checks where configured. Pending checks delay publication. A failed or
-unverifiable required check blocks it. The operating Site's source history
-records the integration SHA, separately from the Site source commit SHA.
+Verify the signaled SHA is on `data-validation-mvp` and has passed the applicable
+required GitHub checks. Use pull-request checks for path-filtered workflows and
+integration checks where configured. Pending checks delay publication. A failed or
+unverifiable required check blocks it. Use the signaled revision for all release
+inputs and never substitute a newer branch head. If the branch has advanced or
+a newer release is already published, require a newly validated completion
+signal. The operating Site's source history records the integration SHA separately
+from the Site source commit SHA.
 
 Compare with the last successfully published integration revision. Build and
-publish only the Worker when its source or build inputs change. Reuse an
-existing matching saved version or in-flight deployment instead of publishing
-it twice. Recheck the integration head and the operating version immediately
-before publication, and never force-push the Site source or publish an older
-revision. A docs-only merge can wake the automation to reconcile pending
-production changes. A change to snapshot code or saved inputs requires only
-the relevant saved-data snapshot refresh, through the existing publisher.
-Never run a price collector for a Worker release.
+publish the Worker when its source or build inputs change. Reuse an existing
+matching saved version or in-flight deployment. Recheck the integration head
+and operating version immediately before publication and use fast-forward Site
+source updates. If a snapshot refresh is required, dispatch the existing
+snapshot publisher with its `integration_sha` input set to the signaled SHA.
+The workflow verifies the dispatch revision and uses that immutable checkout.
+Scheduled collection and the corresponding automatic snapshot refresh continue
+independently. Never run a price collector for a Worker release.
 
 After publication, match the successful production deployment and saved
 version to the intended integration SHA. Keep successful runs in Work
