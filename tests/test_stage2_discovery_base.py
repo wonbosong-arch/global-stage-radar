@@ -88,9 +88,13 @@ class MinimumBaseTests(unittest.TestCase):
         closes = WATCH_BASE + [103, 100, 101, 102, 101, 100, 101, 102]
         highs = np.asarray(closes, dtype=float) + 1
         highs[len(WATCH_BASE) + 4] = 105  # Failed intraday breakout above 104.
-        statuses = list(watch(frame(closes, highs)).breakout_watch_status.iloc[len(WATCH_BASE) + 3:])
-        self.assertEqual(statuses, ["watch", "already_broken", "short_base", "short_base", "watch"])
-        self.assertEqual(watch(frame(closes, highs)).breakout_price.iloc[-1], 105)
+        result = watch(frame(closes, highs))
+        statuses = list(result.breakout_watch_status.iloc[len(WATCH_BASE) + 3:])
+        # After a remembered Stage 4, the watch follows the Stage 2A line: the
+        # confirmed valid high (104) stays until the higher wick (105) has its
+        # own three lower bars, because an intraday break is not a close break.
+        self.assertEqual(statuses, ["watch", "already_broken", "watch", "watch", "watch"])
+        self.assertEqual(list(result.breakout_price.iloc[len(WATCH_BASE) + 5:]), [104, 104, 105])
 
     def test_missing_weeks_do_not_count_as_a_base(self):
         weekly = frame(WATCH_BASE + [103, 100, 101, 102, 101])

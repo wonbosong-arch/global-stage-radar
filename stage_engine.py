@@ -6,9 +6,13 @@ import pandas as pd
 STAGE_2A = "Stage 2A"
 STAGE_2 = "Stage 2"
 NEUTRAL_STAGE = "Stage 1/3"
+# Above a rising 30-week SMA after a remembered Stage 4, below a valid prior high.
+STAGE_1_PLUS = "Stage 1+"
 ADVANCING_ORDER = (STAGE_2A, STAGE_2, "Stage 2-", "Stage 2B", "Stage 2B-")
 DECLINING_ORDER = ("Stage 4A", "Stage 4", "Stage 4-", "Stage 4B", "Stage 4B-")
-STAGE_ORDER = (NEUTRAL_STAGE, *ADVANCING_ORDER, *DECLINING_ORDER)
+STAGE_ORDER = (NEUTRAL_STAGE, STAGE_1_PLUS, *ADVANCING_ORDER, *DECLINING_ORDER)
+# Labels evaluated by the Stage 2A breakout watch (never counted as Stage 2).
+BREAKOUT_WATCH_STAGES = frozenset((NEUTRAL_STAGE, STAGE_1_PLUS))
 ADVANCING_STAGES = frozenset(ADVANCING_ORDER)
 DECLINING_STAGES = frozenset(DECLINING_ORDER)
 UNKNOWN_STAGE = "판정 보류 · 주봉 이력 부족"
@@ -17,6 +21,63 @@ LEGACY_ADVANCING_STAGES = frozenset(("Stage 2 후보", "Stage 2A 관찰 후보")
 STUDY_MAX_GAP_PCT = 10
 # Completed weekly bars after the resistance bar, all with highs at or below it.
 MIN_BASE_BARS = 3
+# Completed weekly bars after a valid prior high, all with highs at or below it.
+VALID_HIGH_CONFIRM_BARS = 3
+
+
+class _ValidHighTracker:
+    """Valid prior high after a remembered Stage 4, using completed bars only.
+
+    See docs/stage-analysis.md "Stage 1+ and valid prior highs" for the rules.
+    """
+
+    def __init__(self, start):
+        self.start = start
+        self.line = np.nan
+        self.peak = -1
+        self.base_low = np.nan
+        self.pending = False
+        self.deferred = None
+
+    def confirm(self, i, high, low, close, sma30):
+        """Confirm the bar three weeks back; a lower high never lowers the line."""
+        p = i - VALID_HIGH_CONFIRM_BARS
+        if p < self.start or not np.isfinite(sma30[p]) or close[p] <= sma30[p]:
+            return
+        if high[p + 1:i + 1].max() > high[p]:
+            return
+        candidate = (high[p], p, low[self.start:p + 1].min())
+        if self.pending:
+            # A breakout close is awaiting the moving-average test above the
+            # current line. Its own highs cannot move that line until it fails.
+            if self.deferred is None or candidate[0] > self.deferred[0]:
+                self.deferred = candidate
+        elif not np.isfinite(self.line) or candidate[0] > self.line:
+            self.line, self.peak, self.base_low = candidate
+
+    def settle(self, price, breakout):
+        """Track a close above the line that has not met the trend test yet."""
+        if not np.isfinite(self.line) or breakout:
+            return
+        if price > self.line:
+            self.pending = True
+            return
+        self.pending = False
+        if self.deferred is not None and self.deferred[0] > self.line:
+            self.line, self.peak, self.base_low = self.deferred
+        self.deferred = None
+
+    def resumes_decline(self, i, price, down, low):
+        """A close below the preceding low in a downtrend clears the line."""
+        if not down:
+            return False
+        if np.isfinite(self.line):
+            floor = self.base_low
+        elif i > self.start:
+            floor = low[self.start:i].min()
+        else:
+            return False
+        return bool(price < floor)
 
 
 def stage2_candidate_mask(rows):
@@ -189,35 +250,63 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
         index_in_segment = range(len(w))
     uptrend = w.close.gt(sma30) & slope.gt(0.5)
     downtrend = w.close.lt(sma30) & slope.lt(-0.5)
+    highs, lows, closes = (w[column].to_numpy(dtype=float) for column in ("high", "low", "close"))
+    slow_values = np.asarray(sma30, dtype=float)
     labels, ages, directions = [], [], []
-    direction, entered, previous_segment = 0, None, None
-    for week, segment, count, price, fast, slow, gradient, up, down, ceiling, floor in zip(
+    prior_lines, next_lines, line_ages, pending_flags = [], [], [], []
+    direction, entered, previous_segment, tracker = 0, None, None, None
+    for i, (week, segment, count, price, fast, slow, gradient, up, down, ceiling, floor) in enumerate(zip(
         dates, segments, index_in_segment, w.close, sma10, sma30,
         slope, uptrend, downtrend, resistance, support,
-    ):
+    )):
         if segment != previous_segment:
-            direction, entered, previous_segment = 0, None, segment
+            direction, entered, previous_segment, tracker = 0, None, segment, None
+        line = tracker.line if tracker is not None else np.nan
+        prior_lines.append(line)
         if not np.isfinite((price, fast, slow, gradient)).all():
             labels.append(UNKNOWN_STAGE)
             ages.append(None)
             directions.append(direction)
+            next_lines.append(line)
+            line_ages.append(i - tracker.peak if np.isfinite(line) else np.nan)
+            pending_flags.append(False)
             continue
 
         trend = 2 if up else 4 if down else 0
-        breakout = trend == 2 and price > ceiling
+        # After a remembered Stage 4, a valid prior high replaces the 15-week
+        # high as the Stage 2A line. Both require a completed weekly close.
+        breakout = trend == 2 and price > (line if np.isfinite(line) else ceiling)
         breakdown = trend == 4 and price < floor
         first = bool(direction and trend != direction and (breakout or breakdown))
+        stage_1_plus = direction == 4 and trend == 2 and np.isfinite(line) and not first
         if first:
             direction, entered = trend, week
         elif trend and not direction:
             direction = trend
         directions.append(direction)
+        if direction != 4:
+            tracker = None
+        elif tracker is None:
+            tracker = _ValidHighTracker(i)
+        elif tracker.resumes_decline(i, price, down, lows):
+            tracker = _ValidHighTracker(i + 1)
+        else:
+            tracker.settle(price, breakout)
+            tracker.confirm(i, highs, lows, closes, slow_values)
+        next_line = tracker.line if tracker is not None else np.nan
+        next_lines.append(next_line)
+        line_ages.append(i - tracker.peak if np.isfinite(next_line) else np.nan)
+        pending_flags.append(bool(tracker is not None and tracker.pending))
 
         if count < 34:
             labels.append(UNKNOWN_STAGE)
             ages.append(None)
             continue
         age = None if entered is None else (week - entered).days // 7 + 1
+        if stage_1_plus:
+            labels.append(STAGE_1_PLUS)
+            ages.append(None)
+            continue
         if trend == 0 or trend != direction:
             labels.append(NEUTRAL_STAGE)
             ages.append(None)
@@ -235,13 +324,23 @@ def classify_stage_history(weekly: pd.DataFrame) -> pd.DataFrame:
     w["stage_label"] = labels
     w["stage_weeks"] = pd.array(ages, dtype="Int64")
     w["trend_direction"] = directions
-    w["prior_resistance"] = resistance
-    w["next_resistance"] = w.high.groupby(segments).transform(lambda bars: bars.rolling(15).max())
+    prior_line = pd.Series(prior_lines, index=w.index, dtype=float)
+    next_line = pd.Series(next_lines, index=w.index, dtype=float)
+    # The Stage 2A line: a valid prior high when one exists, else the 15-week high.
+    w["prior_resistance"] = prior_line.where(prior_line.notna(), resistance)
+    w["next_resistance"] = next_line.where(
+        next_line.notna(), w.high.groupby(segments).transform(lambda bars: bars.rolling(15).max())
+    )
     # Bars since the first week that set that 15-week high. Later highs are at
-    # or below it, and a missing expected week restarts the window.
-    w["resistance_age"] = w.high.groupby(segments).transform(
+    # or below it, and a missing expected week restarts the window. A valid
+    # prior high reports the bars since its own peak week.
+    range_age = w.high.groupby(segments).transform(
         lambda bars: bars.rolling(15).apply(lambda window: len(window) - 1 - np.argmax(window), raw=True)
     )
+    w["resistance_age"] = pd.Series(line_ages, index=w.index, dtype=float).where(next_line.notna(), range_age)
+    w["resistance_basis"] = np.where(next_line.notna(), "valid_high", "range_high")
+    w["valid_high"] = next_line
+    w["breakout_pending"] = pending_flags
     w["stage_ma30"] = sma30
     w["stage_slope4_pct"] = slope
     return w
@@ -270,18 +369,20 @@ def breakout_watch_history(w, *, market_required, is_stock):
     status = np.select(
         [
             w.stage_label.eq(UNKNOWN_STAGE),
+            # A close above the valid prior high awaits the moving-average test.
+            w.get("breakout_pending", pd.Series(False, index=w.index)).eq(True) & w.trend_direction.eq(4),
             # A completed bar's high above resistance counts as a breakout
             # attempt even when the close fell back below it.
             w.stage_label.isin(ADVANCING_STAGES) | w.high.gt(w.prior_resistance),
             w.stage_label.eq(NEUTRAL_STAGE) & w.trend_direction.eq(2),
-            ~w.stage_label.eq(NEUTRAL_STAGE) | ~w.trend_direction.eq(4),
+            ~w.stage_label.isin(BREAKOUT_WATCH_STAGES) | ~w.trend_direction.eq(4),
             ~(market_ready & sector_ready & base_range.notna()),
             ~w.resistance_age.ge(MIN_BASE_BARS),
             gap_pct.gt(5 + 1e-9),
             base_range.gt(20) | w.close.lt(w.stage_ma30 * .95) | w.stage_slope4_pct.lt(-.5),
             ~(market_support & sector_support & base_range.notna()),
         ],
-        ["insufficient", "already_broken", "stage3", "no_base", "insufficient",
+        ["insufficient", "breakout_pending", "already_broken", "stage3", "no_base", "insufficient",
          "short_base", "too_far", "loose_base", "weak_rs"],
         default="watch",
     )

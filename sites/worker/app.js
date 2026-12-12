@@ -8,6 +8,8 @@ const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan
 const hkLarge = "홍콩 상장 대형주";
 const stages2 = ["Stage 2A", "Stage 2", "Stage 2-", "Stage 2B", "Stage 2B-"];
 const legacyStages2 = ["Stage 2 후보", "Stage 2A 관찰 후보"];
+// Stage 1+ waits below a valid prior high; the breakout watch covers it but it is never Stage 2.
+const watchStages = ["Stage 1/3", "Stage 1+"];
 const advancing = stage => stages2.includes(stage) || legacyStages2.includes(stage);
 const normalizedStage = stage => stage === legacyStages2[0] ? "Stage 2" :
   stage === legacyStages2[1] ? "Stage 2A" : stage;
@@ -441,7 +443,7 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
       } else if (key === "stage_label") {
         if (view === "stocks") {
           const stage = normalizedStage(value);
-          const classified = /^Stage (?:1\/3|[1-4][AB]?-?)$/.test(stage);
+          const classified = /^Stage (?:1\/3|1\+|[1-4][AB]?-?)$/.test(stage);
           td.textContent = classified ? stage : "보류";
           if (!classified) td.title = value || "판정 보류";
         } else {
@@ -1068,7 +1070,7 @@ function sourceRows() {
   if (active === "stage2") return catalog.rows.filter(row =>
     (row.scope === "operating" || row.stage2_research_comparable)
     && !row.data_stale && (views.stage2.candidateMode === "watch"
-      ? row.stage_label === "Stage 1/3" && row.price_available && !row.benchmark_data_stale
+      ? watchStages.includes(row.stage_label) && row.price_available && !row.benchmark_data_stale
         && row.breakout_watch_status === "watch" && numeric(row.breakout_price) && numeric(row.breakout_gap_pct)
       : advancing(row.stage_label) && (row.stage2_candidate ?? legacyStages2.includes(row.stage_label))));
   if (active === "pension") return catalog.rows.filter(row => row.scope === "pension");
@@ -1312,7 +1314,7 @@ function listPage() {
   if (isStage2 && !setupPrices) {
     filter.append(select("Stage", state.stage, [["", "Stage 2 전체"], ...stages2.map(stage => [stage, stage])],
       value => update("stage", value), false));
-  } else if (!isWatch) filter.append(select("Stage", state.stage, [["", compactWorkspace ? "전체 Stage" : "전체"], ...options(rows, "stage_label")],
+  } else filter.append(select("Stage", state.stage, [["", compactWorkspace ? "전체 Stage" : "전체"], ...options(rows, "stage_label")],
     value => update("stage", value), !compactWorkspace));
   if (isPension) {
     filter.append(select("연금 투자한도", state.limit, [["", "전체 한도"], ["70", "70%"], ["100", "100%"]],
