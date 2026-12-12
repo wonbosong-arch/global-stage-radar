@@ -175,21 +175,34 @@ described above are unchanged and keep accumulating; they are not drawn.
 
 Sector benchmarks are not used.
 
-- **Values**: daily chart = that day's ratio. Weekly chart = the ratio on the week's
-  last trading day (from the saved daily history; weeks older than it use the two
-  weekly closes). A missing stock or benchmark close leaves the day empty: nothing
-  is interpolated or connected. A benchmark without saved prices shows a note
-  instead of a line.
+- **Values**: indexed to 100 one year back:
+  `RS Line(t) = (stock close(t) / benchmark close(t)) / (stock close(base) / benchmark close(base)) × 100`.
+  The base session is the latest common session on or before one calendar year
+  before the latest completed common session (the previous common session when
+  that day is closed, at most 10 days back). It is fixed for the whole saved
+  history and the daily and weekly charts alike, and does not change with
+  zoom or pan; it moves when a new session is completed. With less than one year
+  of common history the chart shows `RS Line 1년 이력 부족` and no line. Daily
+  chart = that day's value. Weekly chart = the value on the week's last trading
+  day (from the saved daily history; weeks older than it use the two weekly
+  closes), so the same session has the same value in both. A missing stock or
+  benchmark close leaves the day empty: nothing is interpolated or connected. A
+  benchmark without saved prices shows a note instead of a line.
 - **Toggle**: an `RS` switch beside the log switch with the same design; off by
   default; the choice is kept in this browser. Off hides the line and the right
   axis and reads nothing extra.
 - **Axes**: left axis stays the price axis; the right axis is the RS Line only,
-  linear whatever the price scale, and fitted to the visible values. Time axis,
+  linear whatever the price scale, fitted to the visible values with round
+  ticks (for example 90, 100, 110, 120; no repeated or cut numbers). Time axis,
   zoom, pan and crosshair are shared with the price chart. No separate panel and
-  no extra reference lines; the chart height and layout are unchanged.
-- **Style**: black solid 2 px line and black right-axis labels; moving averages
-  keep their colours and periods at 1 px. The crosshair readout shows the RS Line
-  value and the benchmark (for example `RS Line 0.66756 (SPY 대비)`).
+  no extra reference lines; the chart height and layout are unchanged. On
+  narrow screens the left axis is narrower.
+- **Style**: solid 1.5 px line and right-axis labels in the same colour: black
+  on a light chart surface, near-white on a dark one (the colour follows the
+  chart's background; the Site itself currently has only a light theme).
+  Axis and date text is darkened for contrast. Moving averages keep their
+  colours and periods at 1 px. The crosshair readout shows the value, the
+  benchmark and the base day (for example `RS Line 98.52 (SPY 대비 · 2025-01-22=100)`).
 - **Data**: no new endpoint, collection or storage. The browser reads the
   stock's existing price history and, only while the switch is on, the benchmark's
   existing price history through the same cache (one read per benchmark).

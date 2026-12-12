@@ -9,10 +9,15 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
-// RS Line fixture: the stock close is 101 + n and SPY closes the same bar at (101 + n) * (1 + .002 n), so the RS Line
-// of bar n is 1 / (1 + .002 n). SPY has no close on 01-14 and 01-16 (a missing benchmark day).
-const rsLineAt = index => 1 / (1 + .002 * index);
-const benchmarkGaps = new Set(["2026-01-14", "2026-01-16"]);
+// RS Line fixture: daily bars n = 0..399 end on 2026-01-23. The stock closes 101 + n and SPY closes (101 + n) * (1 + .002 n),
+// so the ratio of bar n is 1 / (1 + .002 n). SPY has no close on 2025-01-23 (the base target day, so the base moves to
+// 2025-01-22 = bar 33) and on 2026-01-14 and 2026-01-16 (benchmark gaps). ST002 has only 250 bars (under one year).
+const benchmarkGaps = new Set(["2025-01-23", "2026-01-14", "2026-01-16"]);
+const rsBaseBar = 33, latestBar = 399, latestDay = Date.UTC(2026, 0, 23);
+const barOf = day => latestBar - Math.round((latestDay - Date.parse(day)) / 86400000);
+const rsIndexAt = bar => 100 * (1 + .002 * rsBaseBar) / (1 + .002 * bar);
+const rsText = bar => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsIndexAt(bar))
+  + " (SPY 대비 · 2025-01-22=100)";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const bundle = process.argv[2] ? resolve(process.argv[2]) : null;
 const packagePath = process.argv[3];
@@ -168,7 +173,7 @@ function syntheticSnapshot() {
     const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
-    let daily = bars(symbol, 250, 1, offset);
+    let daily = bars(symbol, symbol === "SPY" || (symbol.startsWith("ST") && symbol !== "ST002" && !symbol.startsWith("STA")) ? 400 : 250, 1, offset);
     if (symbol === "SPY") daily = daily.filter(([date]) => !benchmarkGaps.has(date));
     if (symbol === "EWJ") daily = daily.filter(([date]) =>
       ![0, 6].includes(new Date(date).getUTCDay()) && date !== "2026-01-12");
@@ -299,16 +304,16 @@ async function assertBreakoutReturnsFit(pane) {
   }
 }
 
-// RS Line overlay: off by default, benchmark read only while on, black 2px line on its own auto-fitted right axis,
-// thin averages, kept across reloads.
+// RS Line overlay (indexed to 100 one year back): off by default, benchmark read only while on, 1.5px line on its own
+// right axis in the line colour, thin averages, black on light and white on dark, kept across reloads.
 async function assertRsOverlay(page, requests, width) {
   const shots = process.env.RADAR_RS_SHOTS;
   const rsSwitch = page.getByRole("switch", { name: "RS", exact: true });
   const benchmarkAsks = () => requests.filter(url => url.includes("/api/history") && url.includes("SPY")).length;
-  const labels = () => page.locator(".split .chart canvas").evaluate(canvas => (canvas.rsLabels ?? []).slice());
   const canvas = page.locator(".split .chart canvas");
+  const labels = () => canvas.evaluate(element => (element.rsLabels ?? []).slice());
   const readout = page.locator(".split .readout");
-  const hasLine = /RS Line [\d.]+ \(SPY 대비\)/;
+  const hasLine = /RS Line [\d.,]+ \(SPY 대비 · 2025-01-22=100\)/;
   await page.getByRole("switch", { name: "로그" }).waitFor();
   assert.equal(await rsSwitch.getAttribute("aria-checked"), "false");
   assert.equal(await page.locator(".split .readout", { hasText: /RS Line/ }).count(), 0);
@@ -323,16 +328,20 @@ async function assertRsOverlay(page, requests, width) {
   await readout.filter({ hasText: hasLine }).waitFor();
   assert(benchmarkAsks() - before <= 1, "The benchmark history is read at most once");
   assert.equal((await card.boundingBox()).height, chartHeight, "Chart height is unchanged");
-  // Weekly: the last trading day of the week, 01-23 = bar 249 of the daily history.
+  // The base session is exactly 100 and does not depend on the weekly or daily view.
+  assert.equal(await canvas.getAttribute("data-rs-base"), "2025-01-22", "A closed base day moves to the previous common session");
   const weekly = await readout.textContent();
-  assert(weekly.includes("RS Line " + Number(rsLineAt(249).toPrecision(5)) + " (SPY 대비)"), weekly);
-  assert.equal(await canvas.getAttribute("data-rs-latest"), String(rsLineAt(249)));
-  // Style: black 2px solid line, 1px averages, black right-axis labels.
-  assert.deepEqual(await canvas.evaluate(element => element.rsStroke), { width: 2, dash: "" });
+  assert(weekly.includes(rsText(latestBar)), weekly);
+  // Style: 1.5px line, 1px averages, axis labels in the line colour.
+  assert.deepEqual(await canvas.evaluate(element => element.rsStroke), { width: 1.5, dash: "", color: "#000000" });
   assert.deepEqual(await canvas.evaluate(element => element.averageWidths), { "#63b0fa": 1, "#d97706": 1 });
   const axis = await labels();
-  assert(axis.length >= 2 && axis.every(([text]) => /^[\d.,]+$/.test(text)), JSON.stringify(axis));
-  if (shots) await page.locator(".split .chart").screenshot({ path: shots + "/rsline-list-" + width + "-weekly.png" });
+  assert(axis.length >= 3 && axis.every(([text]) => /^\d{2,3}(,\d{3})*$/.test(text)), JSON.stringify(axis));
+  assert.equal(new Set(axis.map(([text]) => text)).size, axis.length, "No repeated axis numbers");
+  assert(axis.every(([text], index) => index === 0 || Number(text.replace(",", "")) > Number(axis[index - 1][0].replace(",", ""))));
+  const step = Number(axis[1][0]) - Number(axis[0][0]);
+  assert([1, 2, 5, 10, 20, 25, 50].includes(step), "Axis steps are round numbers: " + step);
+  if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-weekly.png" });
   // The RS axis ignores the price scale.
   const axisAt = list => list.map(([text, y]) => [text, Math.round(y)]);
   await page.getByRole("switch", { name: "로그" }).click();
@@ -352,35 +361,61 @@ async function assertRsOverlay(page, requests, width) {
     return seen;
   };
   const rsOf = (seen, day) => seen.get(day)?.match(/ · (RS Line .*)$/)?.[1];
-  const value = index => "RS Line " + Number(rsLineAt(index).toPrecision(5)) + " (SPY 대비)";
+  const empty = "RS Line 산출 없음 (SPY 대비 · 2025-01-22=100)";
   const weeklyScan = await scan();
-  assert.equal(rsOf(weeklyScan, "2026-01-23"), value(249));
-  assert.equal(rsOf(weeklyScan, "2026-01-09"), value(235), "A week uses its last trading day");
-  assert.equal(rsOf(weeklyScan, "2026-01-16"), "RS Line 산출 없음 (SPY 대비)", "A benchmark gap on the last day leaves the week empty");
-  const olderWeek = new Date(Date.UTC(2026, 0, 23) - 79 * 7 * 86400000).toISOString().slice(0, 10);  // weekly bar 100
-  assert.equal(rsOf(weeklyScan, olderWeek), value(100), "Weeks before the daily history use weekly closes");
-  // Daily chart: each value equals close / benchmark close; benchmark gaps are not connected.
+  assert.equal(rsOf(weeklyScan, "2026-01-23"), rsText(latestBar));
+  assert.equal(rsOf(weeklyScan, "2026-01-09"), rsText(barOf("2026-01-09")), "A week uses its last trading day");
+  assert.equal(rsOf(weeklyScan, "2026-01-16"), empty, "A benchmark gap on the last day leaves the week empty");
+  const olderWeek = new Date(latestDay - 79 * 7 * 86400000).toISOString().slice(0, 10);  // weekly bar 100, before the daily history
+  assert.equal(rsOf(weeklyScan, olderWeek), "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 })
+    .format(100 * (1 + .002 * rsBaseBar) / (1 + .002 * 100)) + " (SPY 대비 · 2025-01-22=100)", "Older weeks use weekly closes and the same base");
+  // Daily chart: the same session has the same value; benchmark gaps are not connected; zooming keeps the base.
   await page.getByRole("button", { name: "일봉", exact: true }).click();
   await readout.filter({ hasText: hasLine }).waitFor();
+  assert.equal(await canvas.getAttribute("data-rs-base-value"), "100", "The base session is exactly 100");
   const dailyScan = await scan();
-  assert.equal(rsOf(dailyScan, "2026-01-20"), value(246));
-  assert.equal(rsOf(dailyScan, "2026-01-23"), value(249));
-  assert.equal(rsOf(dailyScan, "2026-01-14"), "RS Line 산출 없음 (SPY 대비)", "A missing benchmark close is not filled in");
-  assert.equal(rsOf(dailyScan, "2026-01-16"), "RS Line 산출 없음 (SPY 대비)");
-  assert.equal((await canvas.evaluate(element => element.chartTrace.rsLine?.width)) ?? 2, 2);
-  if (shots) await page.locator(".split .chart").screenshot({ path: shots + "/rsline-list-" + width + "-daily.png" });
+  assert.equal(rsOf(dailyScan, "2026-01-23"), rsOf(weeklyScan, "2026-01-23"), "Daily and weekly agree on the same session");
+  assert.equal(rsOf(dailyScan, "2026-01-09"), rsOf(weeklyScan, "2026-01-09"));
+  assert.equal(rsOf(dailyScan, "2026-01-20"), rsText(barOf("2026-01-20")));
+  assert.equal(rsOf(dailyScan, "2026-01-14"), empty, "A missing benchmark close is not filled in");
+  assert.equal(rsOf(dailyScan, "2026-01-16"), empty);
+  await canvas.focus();
+  const zoomBox = await canvas.boundingBox();
+  await page.mouse.move(zoomBox.x + zoomBox.width / 2, zoomBox.y + zoomBox.height / 2);
+  for (let step = 0; step < 3; step++) await page.mouse.wheel(0, 300);
+  const zoomed = await scan();
+  assert(zoomed.size > dailyScan.size, "Zooming out shows more sessions");
+  assert.equal(rsOf(zoomed, "2026-01-20"), rsText(barOf("2026-01-20")), "Zooming does not move the base");
+  assert.equal(rsOf(zoomed, "2025-06-02"), rsText(barOf("2025-06-02")));
+  assert.equal(await canvas.getAttribute("data-rs-base-value"), "100");
+  await canvas.dblclick();
+  if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-daily.png" });
+  // Dark surface: the line and axis turn white and the axis text lightens.
+  const surface = (background, color) => page.locator(".chart").evaluateAll((nodes, [back, fore]) => nodes.forEach(node => {
+    node.style.background = back;
+    node.style.color = fore;
+  }), [background, color]);
+  await surface("#10151c", "#e6ebf2");
+  await page.mouse.move(zoomBox.x + 60, zoomBox.y + zoomBox.height / 2);
+  assert.equal((await canvas.evaluate(element => element.rsStroke)).color, "#fdfdfd");
+  assert((await labels()).length > 0);
+  if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-dark.png" });
+  await surface("#fff", "#182640");
+  await page.mouse.move(zoomBox.x + 62, zoomBox.y + zoomBox.height / 2);
+  assert.equal((await canvas.evaluate(element => element.rsStroke)).color, "#000000");
   await page.getByRole("button", { name: "주봉", exact: true }).click();
-  // Another stock reuses the cached benchmark.
+  // Another stock: cached benchmark; fewer than 250 sessions of history cannot be indexed.
   const asked = benchmarkAsks();
   const selected = page.locator('tr[aria-selected="true"] .asset-name');
   await selected.focus();
   await page.keyboard.press("ArrowDown");
   await selected.filter({ hasText: "ST002" }).waitFor();
-  await readout.filter({ hasText: hasLine }).waitFor();
+  await readout.filter({ hasText: "RS Line 1년 이력 부족" }).waitFor();
+  assert.equal(await canvas.evaluate(element => (element.rsLabels ?? []).length), 0, "No RS axis without a base");
   assert.equal(benchmarkAsks(), asked, "The benchmark is not read twice");
   await page.keyboard.press("ArrowUp");
   await selected.filter({ hasText: "ST001" }).waitFor();
-  // 3x3 view: every stock chart has the switch and draws its own line.
+  // 3x3 view: every stock chart has the switch and the readable axes.
   await page.getByRole("button", { name: "3×3", exact: true }).click();
   await page.locator(".grid-card canvas").first().waitFor();
   assert.equal(await page.locator(".grid-card").getByRole("switch", { name: "RS", exact: true }).count(), 9);
@@ -431,10 +466,11 @@ try {
       const beginPath = ctx.beginPath, moveTo = ctx.moveTo, lineTo = ctx.lineTo, stroke = ctx.stroke;
       ctx.scale = function (...args) {
         this.canvas.chartTrace = { candles: [], volumes: [], averages: {}, dates: [], cursor: null };
+        this.canvas.rsLabels = [];
         scale.apply(this, args);
       };
       ctx.fillText = function (label, x, ...args) {
-        if (this.fillStyle === "#000000") (this.canvas.rsLabels ??= []).push([label, args[0]]);
+        if (["#000000", "#fdfdfd"].includes(this.fillStyle)) (this.canvas.rsLabels ??= []).push([label, args[0]]);
         if (x === 2) (this.canvas.axisLabels ??= []).push(label);
         else if (this.textAlign === "center") this.canvas.chartTrace.dates.push(label);
         fillText.call(this, label, x, ...args);
@@ -462,7 +498,7 @@ try {
           this.canvas.chartTrace.averages[this.strokeStyle] = this.pathX;
         }
         if (["#63b0fa", "#d97706"].includes(this.strokeStyle)) (this.canvas.averageWidths ??= {})[this.strokeStyle] = this.lineWidth;
-        if (this.strokeStyle === "#000000") this.canvas.rsStroke = { width: this.lineWidth, dash: pattern };
+        if (["#000000", "#fdfdfd"].includes(this.strokeStyle)) this.canvas.rsStroke = { width: this.lineWidth, dash: pattern, color: this.strokeStyle };
         stroke.call(this);
       };
     });
