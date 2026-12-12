@@ -121,7 +121,7 @@ try {
 }
 // Market benchmark of each listing market: S&P 500 (SPY), TOPIX (1306), CSI 300 (510300), Hang Seng (02800).
 const rsBenchmarks = { NAS: "SPY", NYS: "SPY", AMS: "SPY", TSE: "1306", SHS: "510300", SZS: "510300", HKS: "02800" };
-const rsColor = "#000000";
+const rsInsufficient = "RS Line 1년 이력 부족";
 const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
 function readLocation(params) {
@@ -1526,9 +1526,28 @@ function rsBenchmarkRow(row) {
 const dayMs = 86400000;
 const isoDay = time => new Date(time).toISOString().slice(0, 10);
 
-// RS Line per chart bar: stock close / benchmark close of the same session, in local currency; null when
-// either price is missing (never interpolated). Weekly bars use the week's last trading day; weeks older than
-// the saved daily history use the two weekly closes.
+// RS Line per chart bar, indexed to 100 one year before the latest completed session:
+// (stock close / benchmark close) / (the same ratio on the base session) x 100, in local currency. The base
+// session is the latest common session one year back (the previous common session when that day is closed).
+// The base does not depend on the visible range. Null where either price is missing (never interpolated);
+// weekly bars use the week's last trading day, weeks older than the saved daily history the two weekly closes.
+// Fewer than one year of common history returns a note instead of values.
+function rsLine(bars, period, own, bench) {
+  const price = bar => numeric(bar?.[4]) && bar[4] > 0 ? bar[4] : null;
+  const benchmarkDaily = new Map((bench.daily || []).map(bar => [bar[0], price(bar)]));
+  const common = (own.daily || []).filter(bar => price(bar) !== null && benchmarkDaily.get(bar[0]))
+    .map(bar => [bar[0], price(bar) / benchmarkDaily.get(bar[0])]);
+  if (!common.length) return { note: rsInsufficient };
+  const target = new Date(Date.parse(common.at(-1)[0]));
+  target.setUTCFullYear(target.getUTCFullYear() - 1);
+  const targetDay = target.toISOString().slice(0, 10);
+  const base = common.findLast(([day]) => day <= targetDay);
+  // A history that starts after the base day, or only reaches it across a long gap, cannot be indexed.
+  if (!base || Date.parse(targetDay) - Date.parse(base[0]) > 10 * dayMs) return { note: rsInsufficient };
+  return { base: base[0], values: rsLineValues(bars, period, own, bench).map(value => value === null ? null : value / base[1] * 100) };
+}
+
+// Plain ratios per bar (see rsLine).
 function rsLineValues(bars, period, own, bench) {
   const close = bar => numeric(bar?.[4]) && bar[4] > 0 ? bar[4] : null;
   const ratio = (value, base) => value !== null && base !== null && base !== undefined ? value / base : null;
@@ -1686,8 +1705,9 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    const rs = !rsData ? null : rsData.note ? { values: null, note: rsData.note }
-      : { values: rsLineValues(bars, state.period, rsData.own, rsData.bench), symbol: rsData.symbol };
+    const line = !rsData || rsData.note ? rsData : rsLine(bars, state.period, rsData.own, rsData.bench);
+    const rs = !rsData ? null : line.note ? { values: null, note: line.note }
+      : { values: line.values, base: line.base, symbol: rsData.symbol };
     plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
@@ -1765,6 +1785,19 @@ function breakoutPrice(value, currency) {
   return currency ? label + " " + currency : label;
 }
 
+// Chart text and RS Line colours follow the surface behind the chart: black on light, white on dark.
+function chartPalette(canvas) {
+  let node = canvas.closest(".chart") || canvas;
+  let colour = [0, 0, 0, 0];
+  for (; node && colour[3] === 0; node = node.parentElement) {
+    const parts = getComputedStyle(node).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
+    colour = [...parts.slice(0, 3), parts[3] ?? 1];
+  }
+  const [red, green, blue] = colour.every(Number.isFinite) && colour[3] > 0 ? colour : [255, 255, 255];
+  const dark = (.2126 * red + .7152 * green + .0722 * blue) / 255 < .45;
+  return dark ? { rs: "#fdfdfd", text: "#cdd6e3" } : { rs: "#000000", text: "#34455f" };
+}
+
 function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   const weekly = period === "weekly";
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
@@ -1787,8 +1820,13 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     context.font = "11px system-ui";
     const [low, high] = [Math.min(...rsFinite), Math.max(...rsFinite)];
     const ticks = priceTicks(low, high, "linear", 200);
-    const widest = Math.max(...[...ticks.values, low, high].map(value => context.measureText(formatPrice(value, ticks.digits + 1)).width));
-    rsInset = Math.max(34, Math.min(80, Math.ceil(widest) + 10));
+    const widest = Math.max(...[...ticks.values, low, high].map(value => context.measureText(formatPrice(value, ticks.digits)).width));
+    rsInset = Math.max(28, Math.min(64, Math.ceil(widest) + 6));
+  }
+  if (rsValues) {
+    const baseAt = rows.findIndex(bar => bar[0] === rs.base);
+    canvas.dataset.rsBase = rs.base;
+    if (baseAt >= 0) canvas.dataset.rsBaseValue = String(rsValues[baseAt]);
   }
   function renderPlot() {
     if (!canvas.isConnected) {
@@ -1799,6 +1837,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     }
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (width < 80 || height < 80) return;
+    const palette = chartPalette(canvas);
     const ratio = devicePixelRatio || 1;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
@@ -1817,7 +1856,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       const limit = width < 470 ? 2 : 5;
       const count = weekly ? limit : Math.min(limit, last - first + 1);
       const dateLabel = new Intl.DateTimeFormat("ko", { timeZone: "UTC", month: "short", year: "2-digit" });
-      context.fillStyle = "#485b76";
+      context.fillStyle = palette.text;
       context.font = "11px system-ui";
       context.textAlign = "center";
       for (let tick = 0; tick < count; tick++) {
@@ -1855,7 +1894,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const tick = priceTicks(priceLow, priceHigh, scale, bottom - top);
     const labels = tick.values.map(value => formatPrice(value, tick.digits));
     context.font = "11px system-ui";
-    const preferredInset = Math.max(52, Math.min(width * .4, Math.ceil(Math.max(
+    const preferredInset = Math.max(width < 470 ? 44 : 52, Math.min(width * .4, Math.ceil(Math.max(
       ...labels.map(label => context.measureText(label).width),
     )) + 8));
     axis.insets?.set(renderPlot, preferredInset);
@@ -1866,7 +1905,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const volumeY = value => volumeBase - value / maxVolume * (volumeBase - bottom - 18);
     const slots = weekly ? data.length : span + 1;
     const candle = Math.max(1, Math.min(9, (right - left) / slots * .65));
-    context.fillStyle = "#485b76";
+    context.fillStyle = palette.text;
     for (const [i, label] of labels.entries()) context.fillText(label, 2, y(tick.values[i]) + 4, left - 5);
     const [up, down] = ["stage2", "markets", "sectors", "stocks"].includes(active)
       ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
@@ -1893,8 +1932,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       const toY = value => bottom - (value - low) / (high - low) * (bottom - top);
       canvas.dataset.rsLatest = String(visible.at(-1));
       context.save();
-      context.lineWidth = 2;
-      context.strokeStyle = rsColor;
+      context.lineWidth = 1.5;
+      context.strokeStyle = palette.rs;
       context.lineJoin = "round";
       context.beginPath();
       let begun = false;
@@ -1907,7 +1946,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       context.stroke();
       context.restore();
       const ticks = priceTicks(low, high, "linear", bottom - top);
-      context.fillStyle = rsColor;
+      context.fillStyle = palette.rs;
       context.font = "11px system-ui";
       context.textAlign = "left";
       for (const value of ticks.values) context.fillText(formatPrice(value, ticks.digits), right + 5, toY(value) + 4, rsInset - 6);
@@ -1937,7 +1976,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       context.stroke();
       context.setLineDash([]);
     }
-    context.fillStyle = "#485b76";
+    context.fillStyle = palette.text;
     const compactVolume = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
     for (let step = 0; step <= 3; step++) {
       const value = maxVolume * step / 3;
@@ -1975,8 +2014,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const index = indexFor.get(bar);
     const rsPoint = rsValues?.[index] ?? null;
     const rsText = !rs ? "" : !rsValues ? " · " + rs.note
-      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumSignificantDigits: 5 }).format(rsPoint))
-        + " (" + rs.symbol + " 대비)";
+      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint))
+        + " (" + rs.symbol + " 대비 · " + rs.base + "=100)";
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
