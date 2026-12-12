@@ -177,8 +177,10 @@ resistance and candidates near the 5% boundary.
 
 ## Leading study candidates
 
-In Radar Sites, choose `스터디 후보` in the Stage 2 candidate menu. The
-asset-type filter works across all three discovery modes. Each mode defaults
+In Radar Sites, choose `스터디 후보` in the screener menu (`스크리너`, formerly
+`Stage 2 후보`). The asset-type filter works across all discovery modes,
+including `전체` (no candidate requirement). The screener's independent
+[MTT filter](mtt.md) does not change any rule on this page. Each mode defaults
 to descending 26-week return in both list and 3×3 views. Column headers
 allow manual sorting. The list shows the percentage distance from the last
 completed weekly close, and the chart marks the expected breakout price.

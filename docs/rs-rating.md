@@ -4,7 +4,8 @@ GSR records a daily market-relative strength rating for every eligible stock,
 for later use with the price chart. It is an IBD-style in-house formula
 (`gsr-rs-v1`), **not** the official IBD Relative Strength Rating. It does not
 change Stage, breakout-watch or study-candidate rules, collectors, schedules,
-lists, filters, sorting or MCP tools. The chart overlay is described under
+lists, filters, sorting or MCP tools. The screener's [MTT](mtt.md) reads the
+confirmed actual records (never estimates). The chart overlay is described under
 [Price chart overlay (RS Line)](#price-chart-overlay-rs-line). Implementation:
 [`sites/rs_rating.py`](../sites/rs_rating.py).
 
