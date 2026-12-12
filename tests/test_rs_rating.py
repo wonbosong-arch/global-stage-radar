@@ -229,30 +229,146 @@ class DailyRecordTest(unittest.TestCase):
         missing = [documents["actual"]["assets"][i] for i in entry["held"]["missing_close"]]
         self.assertEqual(missing, ["NAS:S00"])
 
-    def test_universe_additions_and_removals_are_kept_in_population_history(self):
+    def test_additions_follow_the_snapshot_and_unverified_removals_are_never_assumed(self):
         days = [d for d in DAYS if d <= date(2026, 3, 27)]
-        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market())}
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
         first = self.update({}, series, date(2026, 3, 27))
-        changed = market()
-        del changed["NAS:S03"]
+        changed = market(50)
         changed["NYS:ADD"] = daily(DAYS)
+        del changed["NAS:S03"]  # missing from the snapshot, no verified record: stays a member
         result = self.update(first, changed, date(2026, 3, 30))
-        event = result["populations"]["actual"][-1]
-        self.assertEqual(event["session"], "2026-03-30")
-        self.assertEqual(event["added"], ["NYS:ADD"])
-        self.assertEqual(event["removed"], [["NAS:S03", "not_in_universe"]])
+        actual = result["actual"]
+        entry = actual["sessions"]["2026-03-30"]
+        self.assertEqual(entry["status"], "confirmed")
+        self.assertEqual(entry["population_size"], 50)  # 49 old + NYS:ADD, S03 absent
+        self.assertEqual(actual["roster"]["NYS:ADD"]["from"], "2026-03-30")
+        self.assertNotIn("until", actual["roster"]["NAS:S03"])
+        absent = [actual["assets"][i] for i in entry["held"]["absent_from_snapshot"]]
+        self.assertEqual(absent, ["NAS:S03"])
         self.assertEqual(result["actual"]["sessions"]["2026-03-27"], first["actual"]["sessions"]["2026-03-27"])
 
-    def test_truncated_universe_is_held_until_it_persists(self):
+    def test_a_truncated_snapshot_is_held_and_never_accepted_as_exclusions(self):
         days = [d for d in DAYS if d <= date(2026, 3, 26)]
         series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(40))}
         first = self.update({}, series, date(2026, 3, 26))
         small = dict(list(market(40).items())[:25])
         held = self.update(first, small, date(2026, 3, 27))
-        self.assertEqual(held["actual"]["sessions"]["2026-03-27"]["reason"], "universe_drop")
-        persisted = self.update(held, small, date(2026, 3, 31))
-        self.assertEqual(persisted["actual"]["sessions"]["2026-03-27"]["status"], "confirmed")
-        self.assertEqual(persisted["actual"]["sessions"]["2026-03-27"]["population_size"], 25)
+        self.assertEqual(held["actual"]["sessions"]["2026-03-27"]["reason"], "universe_incomplete")
+        # The smaller snapshot persisting for days is still not an exclusion.
+        later = self.update(held, small, date(2026, 3, 31))
+        for day in ("2026-03-27", "2026-03-30", "2026-03-31"):
+            self.assertEqual(later["actual"]["sessions"][day]["status"], "held", day)
+        self.assertTrue(all("until" not in member for member in later["actual"]["roster"].values()))
+        # The full snapshot returning confirms the held sessions with the full population.
+        restored = self.update(later, market(40), date(2026, 3, 31))
+        for day in ("2026-03-27", "2026-03-30", "2026-03-31"):
+            self.assertEqual(restored["actual"]["sessions"][day]["status"], "confirmed", day)
+            self.assertEqual(restored["actual"]["sessions"][day]["population_size"], 40)
+
+    def test_verified_exclusion_removes_the_listing_from_its_effective_date(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "data").mkdir()
+            (root / "data" / "candidate_daily_prices_status.json").write_text(json.dumps({"listing_exclusions": {
+                "S03": {"status": "listing_ended", "effective_date": "2026-03-30", "source_url": "https://example.test"}}}))
+            days = [d for d in DAYS if d <= date(2026, 3, 27)]
+            series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+            first = rs.update_market("us", {}, universe_of(series), date(2026, 3, 27), SNAPSHOT, NOW, root=root)
+            changed = {k: v for k, v in market(50).items()}
+            result = rs.update_market("us", first, universe_of(changed), date(2026, 3, 31), SNAPSHOT, NOW, root=root)
+            actual = result["actual"]
+            self.assertEqual(actual["roster"]["NAS:S03"]["until"], "2026-03-30")
+            self.assertEqual(actual["sessions"]["2026-03-27"]["population_size"], 50)
+            self.assertEqual(actual["sessions"]["2026-03-30"]["population_size"], 49)
+            self.assertNotIn("NAS:S03", [actual["assets"][i] for i in actual["sessions"]["2026-03-31"]["i"]])
+            self.assertTrue(any(c["type"] == "removed" and c["listing"] == "NAS:S03" for c in actual["roster_changes"]))
+            # Nothing but the exclusion explains the smaller population in the history file.
+            event = result["populations"]["actual"][-2]
+            self.assertEqual((event["session"], event["removed"]), ("2026-03-30", [["NAS:S03", "not_in_universe"]]))
+
+    def test_a_verified_index_revision_accepts_removals_but_not_a_large_loss(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        first = rs.update_market("jp", {}, universe_of(series), date(2026, 3, 27), SNAPSHOT, NOW, revision="r1")
+        small_loss = market(50)
+        del small_loss["NAS:S03"]
+        revised = rs.update_market("jp", first, universe_of(small_loss), date(2026, 3, 30), SNAPSHOT, NOW, revision="r2")
+        self.assertEqual(revised["actual"]["roster"]["NAS:S03"]["source"], "universe_revision:r2")
+        self.assertEqual(revised["actual"]["sessions"]["2026-03-30"]["population_size"], 49)
+        big_loss = dict(list(market(50).items())[:30])
+        held = rs.update_market("jp", first, universe_of(big_loss), date(2026, 3, 30), SNAPSHOT, NOW, revision="r2")
+        self.assertEqual(held["actual"]["sessions"]["2026-03-30"]["status"], "held")
+        self.assertTrue(all("until" not in member for member in held["actual"]["roster"].values()))
+        self.assertEqual(held["populations"]["pending_revision"]["absent"], 20)
+
+    def test_a_held_session_is_recomputed_with_its_own_population(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 26)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(30))}
+        first = self.update({}, series, date(2026, 3, 26))
+        # 27 March is incomplete (5 of 30 collected).
+        partial = {k: daily([d for d in DAYS if d <= date(2026, 3, 27)] if i < 5 else days, growth=0.0002 * i)
+                   for i, k in enumerate(market(30))}
+        held = self.update(first, partial, date(2026, 3, 27))
+        self.assertEqual(held["actual"]["sessions"]["2026-03-27"]["status"], "held")
+        # Collection is repaired in a later snapshot that also adds a listing: 27 March is confirmed without it.
+        repaired = {k: daily([d for d in DAYS if d <= date(2026, 3, 30)], growth=0.0002 * i)
+                    for i, k in enumerate(market(30))}
+        repaired["NYS:NEW"] = daily([d for d in DAYS if d <= date(2026, 3, 30)], growth=0.01)
+        later = self.update(held, repaired, date(2026, 3, 30))
+        sessions = later["actual"]["sessions"]
+        self.assertEqual(sessions["2026-03-27"]["status"], "confirmed")
+        self.assertEqual(sessions["2026-03-27"]["population_size"], 30)
+        self.assertEqual(later["actual"]["roster"]["NYS:NEW"]["from"], "2026-03-30")
+        self.assertEqual(sessions["2026-03-30"]["population_size"], 31)
+
+    def test_confirmed_history_keeps_its_population_after_later_changes(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(30))}
+        first = self.update({}, series, date(2026, 3, 27))
+        before = rs.encode({"s": first["actual"]["sessions"]["2026-03-27"]})
+        changed = market(30)
+        changed["NYS:NEW"] = daily(DAYS)
+        later = self.update(first, changed, date(2026, 3, 30))
+        self.assertEqual(rs.encode({"s": later["actual"]["sessions"]["2026-03-27"]}), before)
+
+    def test_listings_without_usable_history_are_not_a_collection_failure(self):
+        series = market(50)
+        universe = universe_of(series)
+        universe["HKS:SUSP"] = rs.Closes([], unavailable=True)
+        result = rs.compute_session("us", date(2026, 3, 31), universe)
+        self.assertEqual(result["held"]["HKS:SUSP"], "history_unavailable")
+        self.assertEqual(result["status"], "rated")
+        self.assertEqual(result["expected"], 50)
+
+    def test_restored_history_carries_quality_metadata(self):
+        documents = self.update({}, market(50), date(2026, 3, 31))
+        late = {k: daily([d for d in DAYS if d >= date(2025, 2, 3)], growth=0.0002 * i)
+                for i, k in enumerate(market(45, prefix="NAS:L"))}
+        early = {k: daily(DAYS, growth=0.0002 * i) for i, k in enumerate(market(25, prefix="NAS:E"))}
+        documents = self.update({}, {**early, **late}, date(2026, 3, 31))
+        quality = documents["estimated"]["quality"]
+        self.assertEqual((quality["basis"], quality["survivorship_bias"]), ("current_universe", True))
+        self.assertEqual(quality["eligible"], 70)
+        self.assertTrue(quality["ramps"])
+        ramp = quality["ramps"][0]
+        self.assertEqual((ramp["from_size"], ramp["to_size"]), (25, 70))
+        self.assertEqual(quality["population_complete_from"], ramp["session"])
+        events = documents["populations"]["estimated"]
+        self.assertEqual(events[0]["ratio_pct"], round(100 * 25 / 70, 1))
+        self.assertTrue(any(event.get("ramp") for event in events))
+        self.assertEqual(documents["populations"]["estimated_quality"], quality)
+        self.assertEqual(documents["actual"]["sessions"]["2026-03-31"]["eligible"], 70)
+
+    def test_estimates_without_metadata_get_it_without_being_rebuilt(self):
+        series = market(50)
+        first = self.update({}, series, date(2026, 3, 31))
+        legacy = json.loads(json.dumps(first["estimated"]))
+        legacy.pop("quality")
+        again = rs.update_market("us", {"actual": first["actual"], "estimated": legacy}, universe_of(series),
+                                 date(2026, 3, 31), SNAPSHOT, NOW)
+        self.assertIn("quality", again["estimated"])
+        self.assertEqual(again["estimated"]["generated_at"], legacy["generated_at"])
+        self.assertEqual(again["estimated"]["sessions"], legacy["sessions"])
 
 
 class RunTest(unittest.TestCase):

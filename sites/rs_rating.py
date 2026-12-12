@@ -33,9 +33,11 @@ MIN_POPULATION = 20
 COVERAGE_MIN = 0.98  # listings with the previous session's close that must also have this one
 BREADTH_MIN = 0.90  # recently active (14 days) rateable listings that must have the session's close
 GATE_VERSION = "gate-2"  # confirmation rule; estimates are rebuilt when it changes
+RAMP_MIN_GROWTH = 0.10  # a session whose population grows by this share (and >= 20 listings) is a ramp event
 MISSING_AFTER_SESSIONS = 5  # a held session is closed as missing once this many later sessions exist
-UNIVERSE_DROP = 0.9  # a universe below 90% of the accepted one is held ...
-UNIVERSE_DROP_DAYS = 3  # ... until it has persisted this many calendar days
+ABSENT_MAX = 0.02  # roster members missing from a snapshot (unverified) tolerated before the market is held
+REVISION_REMOVAL_MAX = 0.10  # share of the roster a verified index revision may remove at once
+STATUS_FILES = ("candidate_daily_prices_status.json", "daily_prices_status.json")
 SPLIT_TOLERANCE = 0.015
 TIE_DIGITS = 10
 MAX_OBJECT_BYTES = 15 * 1024 * 1024  # the Site writer accepts 16 MiB per object
@@ -48,7 +50,8 @@ MARKETS = {  # market code -> (exchanges, trading calendar)
 }
 EXCHANGE_MARKET = {exchange: market for market, (exchanges, _) in MARKETS.items() for exchange in exchanges}
 KINDS = ("actual", "estimated", "populations")
-HELD_REASONS = ("insufficient_history", "missing_close", "stale_reference", "price_integrity")
+HELD_REASONS = ("insufficient_history", "missing_close", "stale_reference", "price_integrity",
+                "history_unavailable", "absent_from_snapshot")
 
 
 def object_key(market, kind):
@@ -109,7 +112,10 @@ def split_like(previous, current):
 class Closes:
     """Positive saved daily closes of one listing, sorted by date."""
 
-    def __init__(self, daily):
+    def __init__(self, daily, unavailable=False):
+        # `unavailable`: the snapshot has no usable saved history for the listing (it failed the
+        # shared history validation, e.g. trading-suspension gaps), distinct from a missing close.
+        self.unavailable = unavailable
         closes = {}
         for bar in daily or ():
             try:
@@ -138,6 +144,8 @@ class Closes:
 
 def evaluate(closes, session):
     """Weighted return of one listing at `session`, or (None, held reason)."""
+    if closes.unavailable and not closes.dates:
+        return None, "history_unavailable"
     if session not in closes.lookup:
         return None, "missing_close"
     references = [(session, closes.lookup[session])]
@@ -165,8 +173,12 @@ def population_id(market, session, members):
     return f"{market}:{session.isoformat()}:{digest}"
 
 
-def compute_session(market, session, universe):
+def compute_session(market, session, universe, absent=()):
     """Rate one market session from a {listing: Closes} universe.
+
+    `universe` must already be the population of that session. `absent` lists
+    population members the snapshot has no row for; they count as expected but
+    missing, never as exclusions.
 
     Confirmation gate: the base session is the latest earlier market session on
     which at least 90% of the rateable listings active within 14 days have a
@@ -188,18 +200,21 @@ def compute_session(market, session, universe):
             held[listing] = reason
         else:
             weighted[listing] = value
-    active = len(rateable)
+    for listing in absent:
+        held[listing] = "absent_from_snapshot"
+    active = len(rateable) + len(absent)
     active_present = sum(session in closes.lookup for closes in rateable)
     base = list(rateable)  # no earlier usable session: every active listing is expected
     for earlier in reversed(market_sessions(market, window_start, session - timedelta(days=1))):
         with_close = [closes for closes in rateable if earlier in closes.lookup]
-        if len(with_close) >= BREADTH_MIN * active:
+        if len(with_close) >= BREADTH_MIN * len(rateable):
             base = with_close
             break
-    expected = len(base)
+    expected = len(base) + len(absent)
     present = sum(session in closes.lookup for closes in base)
     result = {"session": session.isoformat(), "expected": expected, "present": present,
-              "breadth": [active_present, active], "weighted": weighted, "held": held}
+              "breadth": [active_present, active], "eligible": len(universe) + len(absent),
+              "weighted": weighted, "held": held}
     if (expected == 0 or present / expected < COVERAGE_MIN
             or active == 0 or active_present / active < BREADTH_MIN):
         return {**result, "status": "held", "reason": "collection_incomplete"}
@@ -230,7 +245,7 @@ def eligible_universe(catalog, bars):
         if listing in universe[market]:
             continue
         saved = bars.get(row.get("id")) or {}
-        universe[market][listing] = Closes(saved.get("daily"))
+        universe[market][listing] = Closes(saved.get("daily"), unavailable=row.get("price_available") is False)
     return universe
 
 
@@ -272,7 +287,8 @@ def store_session(document, result, extra):
         return index[listing]
 
     entry = {"status": result["status"], "reason": result["reason"],
-             "coverage": [result["present"], result["expected"]], "breadth": result.get("breadth"), **extra}
+             "coverage": [result["present"], result["expected"]], "breadth": result.get("breadth"),
+             "eligible": result.get("eligible"), **extra}
     if result["status"] in {"confirmed", "estimated"}:
         members = sorted(result["weighted"], key=position)
         entry.update(population_id=result["population_id"], population_size=len(members),
@@ -301,10 +317,15 @@ def population_events(document):
         members = members_of(document, entry)
         reasons = {document["assets"][i]: reason for reason, items in entry.get("held", {}).items() for i in items}
         event = {"session": session, "population_id": entry["population_id"], "size": len(members)}
+        eligible = entry.get("eligible") or document.get("universe_size")
+        if eligible:
+            event.update(eligible=eligible, ratio_pct=round(100 * len(members) / eligible, 1))
         if previous is not None:
             event["added"] = sorted(members - previous)
             event["removed"] = [[listing, reasons.get(listing, "not_in_universe")]
                                 for listing in sorted(previous - members)]
+            if len(members) - len(previous) >= max(20, RAMP_MIN_GROWTH * len(previous)):
+                event["ramp"] = True
         events.append(event)
         previous = members
     return events
@@ -313,7 +334,10 @@ def population_events(document):
 def populations_document(market, actual, estimated):
     return {"schema": SCHEMA, "market": market, "kind": "populations", "formula_version": FORMULA_VERSION,
             "actual": population_events(actual) if actual else [],
-            "estimated": population_events(estimated) if estimated else []}
+            "estimated": population_events(estimated) if estimated else [],
+            "estimated_quality": (estimated or {}).get("quality"),
+            "roster_changes": (actual or {}).get("roster_changes", []),
+            "pending_revision": (actual or {}).get("revision_pending")}
 
 
 def encode(document):
@@ -332,29 +356,92 @@ def decode(payload):
 # Daily update
 
 
-def accept_universe(document, universe, as_of):
-    """Guard against a temporarily truncated universe; True when new sessions may be confirmed."""
-    size = len(universe)
-    accepted = document.get("universe")
-    if accepted and size < UNIVERSE_DROP * accepted["size"]:
-        drop = document.get("universe_drop")
-        if not drop or drop["size"] != size:
-            drop = document["universe_drop"] = {"size": size, "first_seen": as_of.isoformat()}
-        if (as_of - date.fromisoformat(drop["first_seen"])).days < UNIVERSE_DROP_DAYS:
-            return False
-    document.pop("universe_drop", None)
-    document["universe"] = {"size": size, "id": sha256("\n".join(sorted(universe)).encode()).hexdigest()[:12]}
-    return True
+def verified_removals(root, market, listings):
+    """Removals backed by an existing verified record: `listing_exclusions` in the saved
+    collection status files (listing ended or transferred, with effective date and source)."""
+    found = {}
+    if market != "us" or root is None:
+        return found
+    by_symbol = {}
+    for listing in listings:
+        by_symbol.setdefault(listing.split(":", 1)[-1], []).append(listing)
+    for name in STATUS_FILES:
+        path = Path(root) / "data" / name
+        if not path.exists():
+            continue
+        try:
+            events = json.loads(path.read_text(encoding="utf-8")).get("listing_exclusions") or {}
+        except (ValueError, OSError):
+            continue
+        for symbol, event in events.items():
+            try:
+                effective = date.fromisoformat(event["effective_date"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            for listing in by_symbol.get(symbol, ()):
+                found[listing] = {"effective": effective.isoformat(), "source": "listing_exclusions:" + event.get("status", "")}
+    return found
 
 
-def update_actual(document, market, universe, as_of, snapshot, now):
-    """Confirm new sessions once; held sessions are retried and closed as missing later."""
+def update_roster(document, universe, as_of, revision, removals):
+    """Maintain the population roster: additions follow the snapshot, removals need a verified record.
+
+    A listing missing from a snapshot is never dropped on its own. It stays a member (counted as
+    missing) until a verified listing exclusion or a verified index revision removes it.
+    """
+    roster = document.get("roster")
+    if roster is None:
+        # First run, or records written before the roster existed: every known listing is a member.
+        known = {document["assets"][i] for entry in document["sessions"].values() if entry.get("status") == "confirmed"
+                 for i in entry.get("i", ())}
+        roster = {listing: {"from": None} for listing in sorted(known | set(universe))}
+    document["roster"] = roster
+    changes = document.setdefault("roster_changes", [])
+    today = as_of.isoformat()
+    for listing in sorted(universe):
+        if listing not in roster:
+            roster[listing] = {"from": today}
+            changes.append({"date": today, "listing": listing, "type": "added", "source": "snapshot"})
+    for listing, record in removals.items():
+        member = roster.get(listing)
+        if member and "until" not in member:
+            member.update(until=record["effective"], source=record["source"])
+            changes.append({"date": today, "listing": listing, "type": "removed", "effective": record["effective"],
+                            "source": record["source"]})
+    previous = document.get("revision")
+    absent = sorted(listing for listing, member in roster.items() if "until" not in member and listing not in universe)
+    if revision is not None and previous is not None and revision != previous and absent:
+        active = sum("until" not in member for member in roster.values())
+        if len(absent) <= REVISION_REMOVAL_MAX * active:
+            for listing in absent:
+                roster[listing].update(until=today, source="universe_revision:" + revision)
+                changes.append({"date": today, "listing": listing, "type": "removed", "effective": today,
+                                "source": "universe_revision:" + revision})
+        else:
+            document["revision_pending"] = {"revision": revision, "absent": len(absent), "seen": today}
+    if revision is not None and (previous is None or "revision_pending" not in document):
+        document["revision"] = revision
+    return roster
+
+
+def members_at(roster, session):
+    key = session.isoformat()
+    return {listing for listing, member in roster.items()
+            if (member.get("from") is None or member["from"] <= key)
+            and ("until" not in member or key < member["until"])}
+
+
+def update_actual(document, market, universe, as_of, snapshot, now, *, revision=None, root=None):
+    """Confirm new sessions once; held sessions are retried with their own population."""
     latest = latest_data_day(universe, as_of)
     if latest is None:
         return document
     document.setdefault("actual_start", latest.isoformat())
     start = date.fromisoformat(document["actual_start"])
-    allowed = accept_universe(document, universe, as_of)
+    document["universe"] = {"size": len(universe)}
+    roster = document.get("roster")
+    removals = verified_removals(root, market, [*universe, *(roster or ())])
+    roster = update_roster(document, universe, as_of, revision, removals)
     calendar = market_sessions(market, start, latest)
     for position, session in enumerate(calendar):
         key = session.isoformat()
@@ -362,11 +449,14 @@ def update_actual(document, market, universe, as_of, snapshot, now):
         if entry and entry["status"] in {"confirmed", "missing"}:
             continue  # confirmed history is never rewritten
         later = len(calendar) - position - 1
-        result = compute_session(market, session, universe) if allowed else {
-            "session": key, "status": "held", "reason": "universe_drop", "expected": 0, "present": 0,
-            "breadth": None, "weighted": {}, "held": {}}
+        members = members_at(roster, session)
+        present = {listing: closes for listing, closes in universe.items() if listing in members}
+        absent = sorted(members - set(universe))
+        result = compute_session(market, session, present, absent)
         extra = {"checked_at": now, "snapshot": snapshot["id"], "source_commit": snapshot.get("source_commit"),
                  "gate_version": GATE_VERSION}
+        if absent and len(absent) > ABSENT_MAX * max(result["eligible"], 1):
+            result.update(status="held", reason="universe_incomplete")
         if result["status"] == "rated":
             result["status"] = "confirmed"
             extra["confirmed_at"] = now
@@ -401,19 +491,45 @@ def build_estimated(market, universe, end, now, snapshot):
             skipped += 1  # before the first rateable session: counted, not stored
     document["start"] = min(document["sessions"], default=None)
     document["sessions_before_start"] = skipped
+    document["quality"] = estimate_quality(document, len(universe))
     return document
 
 
-def update_market(market, documents, universe, as_of, snapshot, now):
+def estimate_quality(document, universe_size):
+    """Chart metadata: how far the restored population is from the full eligible set, and where it ramps up."""
+    rated = [(session, entry["population_size"]) for session, entry in sorted(document["sessions"].items())
+             if entry["status"] == "estimated"]
+    ramps, previous = [], None
+    for session, size in rated:
+        if previous is not None and size - previous >= max(20, RAMP_MIN_GROWTH * previous):
+            ramps.append({"session": session, "from_size": previous, "to_size": size,
+                          "cause": "saved_history_start"})
+        previous = size
+    complete = next((session for session, size in rated if size >= 0.9 * universe_size), None)
+    return {
+        "basis": "current_universe", "membership_history": "unavailable", "survivorship_bias": True,
+        "eligible": universe_size, "population_complete_from": complete,
+        "first_ratio_pct": round(100 * rated[0][1] / universe_size, 1) if rated else None,
+        "ramps": ramps,
+        "note": "Sessions before the first complete cohort rank only listings whose saved history already "
+                "covered 12 months; they are not comparable with later sessions.",
+    }
+
+
+def update_market(market, documents, universe, as_of, snapshot, now, *, revision=None, root=None):
     """Return updated {kind: document} for one market (inputs unchanged)."""
     actual = documents.get("actual") or empty_document(market, "actual")
     actual.setdefault("record_type", "actual")
-    actual = update_actual(json.loads(json.dumps(actual)), market, universe, as_of, snapshot, now)
+    actual = update_actual(json.loads(json.dumps(actual)), market, universe, as_of, snapshot, now,
+                           revision=revision, root=root)
     estimated = documents.get("estimated")
     if actual.get("actual_start") and (not estimated or estimated.get("formula_version") != FORMULA_VERSION
                                        or estimated.get("gate_version") != GATE_VERSION
                                        or estimated.get("end") != actual["actual_start"]):
         estimated = build_estimated(market, universe, date.fromisoformat(actual["actual_start"]), now, snapshot)
+    if estimated and "quality" not in estimated:  # restored before the metadata existed: derive, never rebuild
+        estimated = json.loads(json.dumps(estimated))
+        estimated["quality"] = estimate_quality(estimated, estimated.get("universe_size") or len(universe))
     return {"actual": actual, "estimated": estimated,
             "populations": populations_document(market, actual, estimated)}
 
@@ -542,12 +658,16 @@ def read_bundle(path):
     return read(path)
 
 
-def run(bundle, store, now, *, markets=None):
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(bundle, store, now, *, markets=None, root=ROOT):
     started = time.monotonic()
     snapshot_id, catalog, bars = read_bundle(bundle)
     as_of = date.fromisoformat(catalog["as_of"][:10])
     snapshot = {"id": snapshot_id, "source_commit": catalog.get("source_commit")}
     universes = eligible_universe(catalog, bars)
+    revisions = (catalog.get("sources") or {}).get("universe_revisions") or {}
     reports, results = {}, {}
     for market in markets or MARKETS:
         universe = universes[market]
@@ -556,7 +676,8 @@ def run(bundle, store, now, *, markets=None):
             continue
         market_started = time.monotonic()
         loaded = {kind: store.load(object_key(market, kind)) for kind in KINDS}
-        documents = update_market(market, {k: v[0] for k, v in loaded.items()}, universe, as_of, snapshot, now)
+        documents = update_market(market, {k: v[0] for k, v in loaded.items()}, universe, as_of, snapshot, now,
+                                  revision=revisions.get(market), root=root)
         sizes, written = {}, []
         for kind in KINDS:
             previous, etag = loaded[kind]

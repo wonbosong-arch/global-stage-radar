@@ -755,6 +755,15 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         "rows": rows,
         "etf_constituents": etf_links,
     }
+    # Identity of each stock roster revision; RS Rating treats a change as a verified universe revision.
+    revisions = {}
+    if topix:
+        revisions["jp"] = str(topix["as_of"])
+    if china_stocks and china_stocks[0]:
+        as_of_map = china_stocks[0]["as_of"]
+        for market, parts in (("cn", (as_of_map["csi800"], as_of_map["connect"])), ("hk", (as_of_map["hsci"],))):
+            revisions[market] = sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    catalog["sources"]["universe_revisions"] = revisions
     if topix:
         catalog["sources"]["japan_topix500"] = {
             "as_of": topix["as_of"], "workbook": topix["source"], "taxonomy": JPX_TAXONOMY,
