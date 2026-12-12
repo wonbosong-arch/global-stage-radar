@@ -21,7 +21,7 @@ from candidate_refresh_state import validate_prices
 from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, mainland_session, sectors_for
 from china_private_delivery import sync
 from china_stock_research import SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
-from china_stock_universe import EXCLUSION_REASONS, trade_exclusion
+from china_stock_universe import EXCLUSION_REASONS, tradable as china_tradable, trade_exclusion
 from etf_constituents import apply_links as apply_etf_constituents, coverage as etf_constituent_coverage, read_constituents, us_context
 from favorite_assets import asset_id
 from hong_kong_etf_research import completed_session
@@ -505,6 +505,26 @@ def discovery_counts(rows):
     return counts
 
 
+def universe_rosters(topix, china_stocks):
+    """Verified member lists of the stock rosters (the validated private rosters), used by RS Rating to
+    tell an index or eligibility change from a collection gap. Listing IDs only, no prices."""
+    rosters = {}
+    if topix:
+        rosters["jp"] = {"revision": str(topix["as_of"]),
+                         "eligible": sorted({"TSE:" + row["symbol"] for row in topix["members"]}
+                                            | {"TSE:" + symbol for symbol in JAPAN_STOCKS})}
+    if china_stocks and china_stocks[0]:
+        roster = china_stocks[0]
+        as_of_map = roster["as_of"]
+        for market, parts, venues in (("cn", (as_of_map["csi800"], as_of_map["connect"]), {"SHS", "SZS"}),
+                                      ("hk", (as_of_map["hsci"],), {"HKS"})):
+            rosters[market] = {
+                "revision": sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:12],
+                "eligible": sorted(f"{row['exchange']}:{row['symbol']}" for row in china_tradable(roster)
+                                   if row["exchange"] in venues)}
+    return rosters
+
+
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
           japan_stocks=None, topix=None, japan_legacy=None, pension_private=None, china_stocks=None):
     statuses = read_status(data)
@@ -755,15 +775,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         "rows": rows,
         "etf_constituents": etf_links,
     }
-    # Identity of each stock roster revision; RS Rating treats a change as a verified universe revision.
-    revisions = {}
-    if topix:
-        revisions["jp"] = str(topix["as_of"])
-    if china_stocks and china_stocks[0]:
-        as_of_map = china_stocks[0]["as_of"]
-        for market, parts in (("cn", (as_of_map["csi800"], as_of_map["connect"])), ("hk", (as_of_map["hsci"],))):
-            revisions[market] = sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:12]
-    catalog["sources"]["universe_revisions"] = revisions
+    catalog["sources"]["universe_rosters"] = universe_rosters(topix, china_stocks)
     if topix:
         catalog["sources"]["japan_topix500"] = {
             "as_of": topix["as_of"], "workbook": topix["source"], "taxonomy": JPX_TAXONOMY,

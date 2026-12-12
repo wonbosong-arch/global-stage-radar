@@ -1,0 +1,14 @@
+{
+  "note": "Reviewed RS Rating universe events (public facts with sources). types: exclude/include (listing, effective), accept_removals (market, revision, effective), price_move (listing, effective = session of a real one-day price move). See docs/rs-rating.md.",
+  "events": [
+    {"type": "price_move", "listing": "NAS:CORT", "effective": "2025-12-31",
+     "source_url": "https://www.sec.gov/Archives/edgar/data/1088856/000119312525338184/d50993dex991.htm",
+     "note": "FDA complete response letter for relacorilant; about -50% in one session on volume 8x"},
+    {"type": "price_move", "listing": "NAS:GRAL", "effective": "2026-02-20",
+     "source_url": "https://investors.grail.com/news-releases/news-release-details/landmark-nhs-galleri-trial-demonstrates-substantial-reduction",
+     "note": "NHS-Galleri trial missed its primary endpoint; about -50% in one session"},
+    {"type": "price_move", "listing": "NYS:PRIM", "effective": "2026-05-06",
+     "source_url": "https://www.sec.gov/Archives/edgar/data/0001361538/000136153826000014/prim-20260430xex99.htm",
+     "note": "Q1 2026 results and guidance cut after the close on 2026-05-05; about -45% to -50% in one session"}
+  ]
+}

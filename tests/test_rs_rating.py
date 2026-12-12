@@ -105,6 +105,67 @@ class FormulaTest(unittest.TestCase):
                          "stale_reference")
 
 
+class ConfirmedMoveTest(unittest.TestCase):
+    JUMP = date(2025, 11, 3)
+
+    def crashed(self, extra=None):
+        # One genuine halving on JUMP (no later correction) and, optionally, another on a second date.
+        scale = {d: 1.0 for d in DAYS}
+        for day in DAYS:
+            if day >= self.JUMP:
+                scale[day] = 0.5
+            if extra and day >= extra:
+                scale[day] *= 0.5
+        return [[b[0], *(v * scale[date.fromisoformat(b[0])] for v in b[1:5]), b[5]] for b in daily(DAYS)]
+
+    def rate(self, moves=None, **kwargs):
+        series = market()
+        series["NAS:CRASH"] = self.crashed(**kwargs)
+        universe = {k: rs.Closes(v, confirmed_moves=(moves or {}).get(k, ())) for k, v in series.items()}
+        return rs.compute_session("us", date(2026, 3, 2), universe)
+
+    def test_a_split_like_drop_is_held_unless_a_reviewed_real_event_covers_that_session(self):
+        self.assertEqual(self.rate()["held"]["NAS:CRASH"], "price_integrity")
+        confirmed = self.rate({"NAS:CRASH": {self.JUMP}})
+        self.assertIn("NAS:CRASH", confirmed["ratings"])
+        self.assertEqual(confirmed["ratings"]["NAS:CRASH"], 1)  # the crash counts fully in the weighted return
+
+    def test_the_exception_covers_only_its_listing_and_date(self):
+        other_date = self.rate({"NAS:CRASH": {self.JUMP}}, extra=date(2025, 12, 15))
+        self.assertEqual(other_date["held"]["NAS:CRASH"], "price_integrity")
+        other_listing = self.rate({"NAS:S01": {self.JUMP}})
+        self.assertEqual(other_listing["held"]["NAS:CRASH"], "price_integrity")
+
+    def test_reviewed_moves_are_read_from_the_events_file_and_malformed_entries_are_ignored(self):
+        with TemporaryDirectory() as folder:
+            root = events_root(folder, [
+                {"type": "price_move", "listing": "NAS:CRASH", "effective": "2025-11-03", "source_url": "https://example.test/a"},
+                {"type": "price_move", "listing": "NAS:BAD", "effective": "2025-11-03", "source_url": "http://example.test/a"},
+                {"type": "price_move", "listing": "NODATE", "effective": "x", "source_url": "https://example.test/a"},
+                {"type": "exclude", "market": "us", "listing": "NAS:S01", "effective": "2025-11-03", "source_url": "https://example.test/a"}])
+            self.assertEqual(rs.price_moves(root), {"NAS:CRASH": {date(2025, 11, 3)}})
+            self.assertEqual(rs.price_moves(None), {})
+
+
+class CatalogRosterTest(unittest.TestCase):
+    def test_catalog_lists_the_verified_members_of_each_stock_roster(self):
+        from sites.snapshot import universe_rosters
+        member = lambda exchange, symbol, **kw: {"exchange": exchange, "symbol": symbol, "connect_buy": True,
+                                                 "kis_master": True, **kw}
+        roster = {"as_of": {"csi800": "2026-12-01", "connect": {"SHS": "2026-12-05"}, "hsci": "2026-12-02"},
+                  "members": [member("SHS", "600519"), member("SZS", "300750"), member("HKS", "00700"),
+                              member("HKS", "09999", kis_master=False)]}
+        topix = {"as_of": "2026-11-30", "members": [{"symbol": "7203"}, {"symbol": "110A"}]}
+        rosters = universe_rosters(topix, (roster,))
+        self.assertEqual(rosters["cn"]["eligible"], ["SHS:600519"])  # ChiNext 30xxxx is not buyable
+        self.assertEqual(rosters["hk"]["eligible"], ["HKS:00700"])  # no KIS listing: not buyable
+        self.assertIn("TSE:110A", rosters["jp"]["eligible"])
+        self.assertEqual(rosters["jp"]["revision"], "2026-11-30")
+        self.assertNotEqual(rosters["cn"]["revision"], rosters["hk"]["revision"])
+        self.assertEqual(universe_rosters(None, None), {})
+        self.assertEqual(universe_rosters(None, (None,)), {})
+
+
 class UniverseTest(unittest.TestCase):
     def test_eligible_stocks_by_market_with_dedup_and_exclusions(self):
         rows = [
@@ -241,8 +302,8 @@ class DailyRecordTest(unittest.TestCase):
         entry = actual["sessions"]["2026-03-30"]
         self.assertEqual(entry["status"], "confirmed")
         self.assertEqual(entry["population_size"], 50)  # 49 old + NYS:ADD, S03 absent
-        self.assertEqual(actual["roster"]["NYS:ADD"]["from"], "2026-03-30")
-        self.assertNotIn("until", actual["roster"]["NAS:S03"])
+        self.assertEqual(actual["roster"]["NYS:ADD"]["periods"][0]["from"], "2026-03-30")
+        self.assertTrue(rs.is_open(actual["roster"]["NAS:S03"]))
         absent = [actual["assets"][i] for i in entry["held"]["absent_from_snapshot"]]
         self.assertEqual(absent, ["NAS:S03"])
         self.assertEqual(result["actual"]["sessions"]["2026-03-27"], first["actual"]["sessions"]["2026-03-27"])
@@ -258,54 +319,17 @@ class DailyRecordTest(unittest.TestCase):
         later = self.update(held, small, date(2026, 3, 31))
         for day in ("2026-03-27", "2026-03-30", "2026-03-31"):
             self.assertEqual(later["actual"]["sessions"][day]["status"], "held", day)
-        self.assertTrue(all("until" not in member for member in later["actual"]["roster"].values()))
+        self.assertTrue(all(rs.is_open(member) for member in later["actual"]["roster"].values()))
         # The full snapshot returning confirms the held sessions with the full population.
         restored = self.update(later, market(40), date(2026, 3, 31))
         for day in ("2026-03-27", "2026-03-30", "2026-03-31"):
             self.assertEqual(restored["actual"]["sessions"][day]["status"], "confirmed", day)
             self.assertEqual(restored["actual"]["sessions"][day]["population_size"], 40)
 
-    def test_verified_exclusion_removes_the_listing_from_its_effective_date(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "data").mkdir()
-            (root / "data" / "candidate_daily_prices_status.json").write_text(json.dumps({"listing_exclusions": {
-                "S03": {"status": "listing_ended", "effective_date": "2026-03-30", "source_url": "https://example.test"}}}))
-            days = [d for d in DAYS if d <= date(2026, 3, 27)]
-            series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
-            first = rs.update_market("us", {}, universe_of(series), date(2026, 3, 27), SNAPSHOT, NOW, root=root)
-            changed = {k: v for k, v in market(50).items()}
-            result = rs.update_market("us", first, universe_of(changed), date(2026, 3, 31), SNAPSHOT, NOW, root=root)
-            actual = result["actual"]
-            self.assertEqual(actual["roster"]["NAS:S03"]["until"], "2026-03-30")
-            self.assertEqual(actual["sessions"]["2026-03-27"]["population_size"], 50)
-            self.assertEqual(actual["sessions"]["2026-03-30"]["population_size"], 49)
-            self.assertNotIn("NAS:S03", [actual["assets"][i] for i in actual["sessions"]["2026-03-31"]["i"]])
-            self.assertTrue(any(c["type"] == "removed" and c["listing"] == "NAS:S03" for c in actual["roster_changes"]))
-            # Nothing but the exclusion explains the smaller population in the history file.
-            event = result["populations"]["actual"][-2]
-            self.assertEqual((event["session"], event["removed"]), ("2026-03-30", [["NAS:S03", "not_in_universe"]]))
-
-    def test_a_verified_index_revision_accepts_removals_but_not_a_large_loss(self):
-        days = [d for d in DAYS if d <= date(2026, 3, 27)]
-        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
-        first = rs.update_market("jp", {}, universe_of(series), date(2026, 3, 27), SNAPSHOT, NOW, revision="r1")
-        small_loss = market(50)
-        del small_loss["NAS:S03"]
-        revised = rs.update_market("jp", first, universe_of(small_loss), date(2026, 3, 30), SNAPSHOT, NOW, revision="r2")
-        self.assertEqual(revised["actual"]["roster"]["NAS:S03"]["source"], "universe_revision:r2")
-        self.assertEqual(revised["actual"]["sessions"]["2026-03-30"]["population_size"], 49)
-        big_loss = dict(list(market(50).items())[:30])
-        held = rs.update_market("jp", first, universe_of(big_loss), date(2026, 3, 30), SNAPSHOT, NOW, revision="r2")
-        self.assertEqual(held["actual"]["sessions"]["2026-03-30"]["status"], "held")
-        self.assertTrue(all("until" not in member for member in held["actual"]["roster"].values()))
-        self.assertEqual(held["populations"]["pending_revision"]["absent"], 20)
-
     def test_a_held_session_is_recomputed_with_its_own_population(self):
         days = [d for d in DAYS if d <= date(2026, 3, 26)]
         series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(30))}
         first = self.update({}, series, date(2026, 3, 26))
-        # 27 March is incomplete (5 of 30 collected).
         partial = {k: daily([d for d in DAYS if d <= date(2026, 3, 27)] if i < 5 else days, growth=0.0002 * i)
                    for i, k in enumerate(market(30))}
         held = self.update(first, partial, date(2026, 3, 27))
@@ -318,7 +342,7 @@ class DailyRecordTest(unittest.TestCase):
         sessions = later["actual"]["sessions"]
         self.assertEqual(sessions["2026-03-27"]["status"], "confirmed")
         self.assertEqual(sessions["2026-03-27"]["population_size"], 30)
-        self.assertEqual(later["actual"]["roster"]["NYS:NEW"]["from"], "2026-03-30")
+        self.assertEqual(later["actual"]["roster"]["NYS:NEW"]["periods"][0]["from"], "2026-03-30")
         self.assertEqual(sessions["2026-03-30"]["population_size"], 31)
 
     def test_confirmed_history_keeps_its_population_after_later_changes(self):
@@ -369,6 +393,188 @@ class DailyRecordTest(unittest.TestCase):
         self.assertIn("quality", again["estimated"])
         self.assertEqual(again["estimated"]["generated_at"], legacy["generated_at"])
         self.assertEqual(again["estimated"]["sessions"], legacy["sessions"])
+
+
+def events_root(folder, events, exclusions=None):
+    root = Path(folder)
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / rs.EVENTS_FILE).write_text(json.dumps({"events": events}))
+    if exclusions is not None:
+        (root / "data" / "candidate_daily_prices_status.json").write_text(json.dumps({"listing_exclusions": exclusions}))
+    return root
+
+
+def roster_list(revision, universe_keys):
+    return {"revision": revision, "eligible": sorted(universe_keys)}
+
+
+SOURCE = "https://example.test/evidence"
+
+
+class RosterPeriodTest(unittest.TestCase):
+    def step(self, documents, series, as_of, **options):
+        return rs.update_market("us", documents, universe_of(series), as_of, SNAPSHOT, NOW, **options)
+
+    def sizes(self, documents):
+        return {day: entry.get("population_size") for day, entry in documents["actual"]["sessions"].items()}
+
+    def test_include_exclude_reinclude_reexclude_keeps_every_period(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 18)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        with TemporaryDirectory() as folder:
+            def root(events):
+                return events_root(folder, events)
+            exclude = {"market": "us", "type": "exclude", "listing": "NAS:S03", "effective": "2026-03-20", "source_url": SOURCE}
+            include = {"market": "us", "type": "include", "listing": "NAS:S03", "effective": "2026-03-25", "source_url": SOURCE}
+            exclude2 = {"market": "us", "type": "exclude", "listing": "NAS:S03", "effective": "2026-03-30", "source_url": SOURCE + "/2"}
+            docs = self.step({}, series, date(2026, 3, 18), root=root([]))
+            series = market(50)
+            docs = self.step(docs, series, date(2026, 3, 31), root=root([exclude]))
+            self.assertEqual(self.sizes(docs)["2026-03-19"], 50)
+            self.assertEqual(self.sizes(docs)["2026-03-20"], 49)
+            self.assertEqual(self.sizes(docs)["2026-03-24"], 49)
+            confirmed = rs.encode({"s": docs["actual"]["sessions"]["2026-03-19"]})
+            docs = self.step(docs, series, date(2026, 3, 31), root=root([exclude, include]))
+            docs = self.step(docs, series, date(2026, 3, 31), root=root([exclude, include, exclude2]))
+            periods = docs["actual"]["roster"]["NAS:S03"]["periods"]
+            self.assertEqual([(p.get("from"), p.get("until")) for p in periods],
+                             [(None, "2026-03-20"), ("2026-03-25", "2026-03-30")])
+            # Sessions already confirmed keep their population; later sessions follow the periods.
+            self.assertEqual(rs.encode({"s": docs["actual"]["sessions"]["2026-03-19"]}), confirmed)
+            self.assertEqual(self.sizes(docs)["2026-03-24"], 49)
+            self.assertEqual(self.sizes(docs)["2026-03-31"] if "2026-03-31" in self.sizes(docs) else 49, 49)
+            kinds = [c["type"] for c in docs["actual"]["roster_changes"] if c["listing"] == "NAS:S03"]
+            self.assertEqual(kinds, ["removed", "readded", "removed"])
+            self.assertEqual(rs.members_at(docs["actual"]["roster"], date(2026, 3, 27)) >= {"NAS:S03"}, True)
+            self.assertEqual("NAS:S03" in rs.members_at(docs["actual"]["roster"], date(2026, 3, 31)), False)
+            # Running again changes nothing (no duplicate periods or changes).
+            again = self.step(docs, series, date(2026, 3, 31), root=root([exclude, include, exclude2]))
+            self.assertEqual(rs.encode(again["actual"]), rs.encode(docs["actual"]))
+
+    def test_reappearing_in_the_snapshot_does_not_release_a_verified_exclusion(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 18)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        with TemporaryDirectory() as folder:
+            root = events_root(folder, [], {"S03": {"status": "listing_ended", "effective_date": "2026-03-20",
+                                                    "source_url": SOURCE}})
+            docs = self.step({}, series, date(2026, 3, 18), root=root)
+            docs = self.step(docs, market(50), date(2026, 3, 31), root=root)  # S03 keeps appearing with fresh closes
+            self.assertEqual(self.sizes(docs)["2026-03-31"], 49)
+            self.assertFalse(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+            self.assertEqual(len(docs["actual"]["roster"]["NAS:S03"]["periods"]), 1)
+
+    def test_held_session_uses_the_membership_of_its_own_date_across_periods(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 18)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        with TemporaryDirectory() as folder:
+            exclude = {"market": "us", "type": "exclude", "listing": "NAS:S03", "effective": "2026-03-20", "source_url": SOURCE}
+            include = {"market": "us", "type": "include", "listing": "NAS:S03", "effective": "2026-03-25", "source_url": SOURCE}
+            docs = self.step({}, series, date(2026, 3, 18), root=events_root(folder, []))
+            # 24 March is incomplete (20 of 50 listings collected), so it stays held while later days confirm.
+            upto = [d for d in DAYS if d <= date(2026, 3, 27)]
+            gap = {k: [b for b in daily(upto, growth=0.0002 * i) if not (i < 20 and b[0] == "2026-03-24")]
+                   for i, k in enumerate(market(50))}
+            docs = self.step(docs, gap, date(2026, 3, 27), root=events_root(folder, [exclude, include]))
+            self.assertEqual(docs["actual"]["sessions"]["2026-03-24"]["status"], "held")
+            full = {k: daily(upto, growth=0.0002 * i) for i, k in enumerate(market(50))}
+            fixed = self.step(docs, full, date(2026, 3, 27), root=events_root(folder, [exclude, include]))
+            entry = fixed["actual"]["sessions"]["2026-03-24"]
+            self.assertEqual((entry["status"], entry["population_size"]), ("confirmed", 49))  # excluded on 24 March
+            self.assertEqual(fixed["actual"]["sessions"]["2026-03-26"]["population_size"], 50)  # included again
+
+    def test_legacy_roster_and_history_migrate_without_loss(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        docs = self.step({}, series, date(2026, 3, 27))
+        legacy = json.loads(json.dumps(docs))
+        # The earlier format: one {"from", "until", "source"} record per listing.
+        legacy["actual"]["roster"] = {k: {"from": None} for k in legacy["actual"]["roster"]}
+        legacy["actual"]["roster"]["NAS:S03"] = {"from": None, "until": "2026-03-26", "source": "listing_exclusions:listing_ended"}
+        legacy["actual"]["roster"]["NAS:S04"] = {"from": "2026-03-20"}
+        before = rs.encode({"sessions": legacy["actual"]["sessions"], "assets": legacy["actual"]["assets"]})
+        migrated = self.step(legacy, market(50), date(2026, 3, 27))["actual"]
+        self.assertEqual(migrated["roster"]["NAS:S03"]["periods"],
+                         [{"from": None, "kind": "initial", "until": "2026-03-26", "closed_by": "listing_exclusions:listing_ended"}])
+        self.assertEqual(migrated["roster"]["NAS:S04"]["periods"], [{"from": "2026-03-20", "kind": "snapshot"}])
+        self.assertEqual(rs.members_at(migrated["roster"], date(2026, 3, 27)), set(migrated["roster"]) - {"NAS:S03"})
+        self.assertNotIn("NAS:S04", rs.members_at(migrated["roster"], date(2026, 3, 19)))
+        for day, entry in docs["actual"]["sessions"].items():
+            self.assertEqual(migrated["sessions"][day], entry)
+        self.assertEqual(before, rs.encode({"sessions": legacy["actual"]["sessions"], "assets": legacy["actual"]["assets"]}))
+
+    def test_member_list_change_and_a_collection_gap_at_the_same_time(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(80))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        # r2: S03 leaves the index (not on the list); S04 is still on the list but its row is missing.
+        snapshot = market(80)
+        del snapshot["NAS:S03"], snapshot["NAS:S04"]
+        listed = roster_list("r2", [k for k in market(80) if k != "NAS:S03"])
+        docs = self.step(docs, snapshot, date(2026, 3, 30), listed=listed)
+        roster = docs["actual"]["roster"]
+        self.assertFalse(rs.is_open(roster["NAS:S03"]))
+        self.assertEqual(roster["NAS:S03"]["periods"][-1]["closed_by"], "roster_list:r2")
+        self.assertTrue(rs.is_open(roster["NAS:S04"]))
+        entry = docs["actual"]["sessions"]["2026-03-30"]
+        self.assertEqual(entry["population_size"], 78)
+        absent = [docs["actual"]["assets"][i] for i in entry["held"]["absent_from_snapshot"]]
+        self.assertEqual(absent, ["NAS:S04"])
+
+    def test_a_changed_reference_date_or_missing_rows_alone_remove_nothing(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        snapshot = market(50)
+        del snapshot["NAS:S03"]
+        # New reference date, but the verified list still contains S03: a collection gap.
+        docs = self.step(docs, snapshot, date(2026, 3, 30), listed=roster_list("r2", market(50)))
+        self.assertTrue(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+        # No verified list at all: the population is kept however long rows are missing.
+        docs = self.step(docs, snapshot, date(2026, 3, 31), listed=None)
+        self.assertTrue(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+
+    def test_large_list_loss_is_pending_recovers_or_needs_a_reviewed_acceptance(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        small = dict(list(market(50).items())[:30])
+        listed = roster_list("r2", small)
+        docs = self.step(docs, small, date(2026, 3, 30), listed=listed)
+        self.assertEqual(docs["actual"]["sessions"]["2026-03-30"]["status"], "held")
+        self.assertEqual(docs["populations"]["pending_revision"]["removable"], 20)
+        self.assertTrue(all(rs.is_open(member) for member in docs["actual"]["roster"].values()))
+        # Recovery: the full snapshot returns with the full list; the pending change disappears.
+        recovered = self.step(docs, market(50), date(2026, 3, 31), listed=roster_list("r3", market(50)))
+        self.assertNotIn("revision_pending", recovered["actual"])
+        self.assertEqual(recovered["actual"]["sessions"]["2026-03-30"]["status"], "confirmed")
+        self.assertEqual(recovered["actual"]["sessions"]["2026-03-30"]["population_size"], 50)
+        # Release: a reviewed acceptance for that exact revision applies the removals.
+        with TemporaryDirectory() as folder:
+            accept = {"market": "us", "type": "accept_removals", "revision": "r2", "effective": "2026-03-30",
+                      "source_url": SOURCE}
+            accepted = self.step(docs, small, date(2026, 3, 31), listed=listed, root=events_root(folder, [accept]))
+            self.assertNotIn("revision_pending", accepted["actual"])
+            self.assertEqual(accepted["actual"]["sessions"]["2026-03-31"]["population_size"], 30)
+            wrong = {**accept, "revision": "other"}
+            blocked = self.step(docs, small, date(2026, 3, 31), listed=listed, root=events_root(folder, [wrong]))
+            self.assertIn("revision_pending", blocked["actual"])
+
+    def test_a_removed_listing_returns_only_through_a_verified_list(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        snapshot = market(50)
+        del snapshot["NAS:S03"]
+        docs = self.step(docs, snapshot, date(2026, 3, 30), listed=roster_list("r2", snapshot))
+        self.assertFalse(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+        # Back in the rows but not on the verified list: still closed.
+        docs = self.step(docs, market(50), date(2026, 3, 31), listed=roster_list("r2", snapshot))
+        self.assertFalse(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+        # Back on the verified list: a new period starts that day; the old one is kept.
+        docs = self.step(docs, market(50), date(2026, 3, 31), listed=roster_list("r3", market(50)))
+        periods = docs["actual"]["roster"]["NAS:S03"]["periods"]
+        self.assertEqual(len(periods), 2)
+        self.assertEqual((periods[0]["until"], periods[1]["from"]), ("2026-03-30", "2026-03-31"))
 
 
 class RunTest(unittest.TestCase):
