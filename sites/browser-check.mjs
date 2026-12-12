@@ -176,6 +176,30 @@ function syntheticSnapshot() {
   files.set("manifest.json", Buffer.from(JSON.stringify(manifest)));
   return files;
 }
+// Private RS Rating records of the synthetic US market (estimated 12-01..12-31 with a full population from 12-10,
+// confirmed from 01-01, one held day 01-14). The rating is a pure function of the date so charts can be compared.
+const rsRatingOn = day => 20 + Math.round((Date.parse(day) - Date.parse("2025-12-01")) / 86400000) * 3 % 70;
+const rsHeldDay = "2026-01-14", rsFullFrom = "2025-12-10";
+function syntheticRs() {
+  const days = (from, to) => {
+    const list = [];
+    for (let time = Date.parse(from); time <= Date.parse(to); time += 86400000) list.push(new Date(time).toISOString().slice(0, 10));
+    return list;
+  };
+  const sessions = (list, status) => Object.fromEntries(list.map(day => [day, day === rsHeldDay
+    ? { status: "held", reason: "coverage", held: {} }
+    : { status, i: [0, 1], r: [rsRatingOn(day), 99 - rsRatingOn(day)], population_size: day < rsFullFrom ? 20 : 100 }]));
+  const document = (kind, body) => gzipSync(JSON.stringify({ schema: "gsr-rs-rating/1", formula_version: "gsr-rs-v1", kind,
+    assets: ["NAS:ST001", "NAS:ST002"], ...body }));
+  return new Map([
+    ["tracking-source/rs_rating_us_actual.json.gz", document("actual", { sessions: sessions(days("2026-01-01", "2026-01-23"), "confirmed") })],
+    ["tracking-source/rs_rating_us_estimated.json.gz", document("estimated", { universe_size: 100,
+      quality: { eligible: 100, population_complete_from: rsFullFrom, first_ratio_pct: 20 },
+      sessions: sessions(days("2025-12-01", "2025-12-31"), "estimated") })],
+  ]);
+}
+const rsFiles = fixture ? syntheticRs() : new Map();
+const rsRequests = [];
 const manifest = JSON.parse(manifestBytes.toString("utf8"));
 const db = new DatabaseSync(":memory:");
 const uploadedObjects = new Map();
@@ -197,6 +221,10 @@ const env = {
   },
   BUCKET: {
     async get(key) {
+      if (rsFiles.has(key)) {
+        const bytes = rsFiles.get(key);
+        return { etag: key, body: new Blob([bytes]).stream(), json: () => JSON.parse(new TextDecoder().decode(bytes)) };
+      }
       if (packagePath) return uploadedObjects.has(key) ? storedObject(uploadedObjects.get(key)) : null;
       const filename = key === "current.json" ? "manifest.json" : key.split("/").at(-1);
       if (!manifest.files.some(item => item.name === filename) && filename !== "manifest.json") return null;
@@ -292,6 +320,92 @@ async function assertBreakoutReturnsFit(pane) {
   }
 }
 
+// RS overlay: off by default, fetched only while on, drawn on its own 1-99 axis, kept across reloads.
+async function assertRsOverlay(page, requests, width) {
+  const shots = process.env.RADAR_RS_SHOTS;
+  const rsSwitch = page.getByRole("switch", { name: "RS", exact: true });
+  const asks = () => requests.filter(url => url.includes("/api/rs-rating")).length;
+  const labels = () => page.locator(".chart canvas").first().evaluate(canvas => (canvas.rsLabels ?? []).slice());
+  await page.getByRole("switch", { name: "로그" }).waitFor();
+  assert.equal(await rsSwitch.getAttribute("aria-checked"), "false");
+  assert.equal(asks(), 0, "No RS request while the switch is off");
+  const [logBox, rsBox] = await Promise.all([page.getByRole("switch", { name: "로그" }), rsSwitch].map(item => item.boundingBox()));
+  assert(Math.abs(logBox.y - rsBox.y) < 2 && rsBox.x >= logBox.x + logBox.width - 1, "RS switch sits beside the log switch");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const chartHeight = (await page.locator(".split .chart canvas").boundingBox()).height;
+  await rsSwitch.click();
+  await page.getByRole("switch", { name: "RS", checked: true }).waitFor();
+  await page.locator(".readout").filter({ hasText: /RS \d+ \(확정\)/ }).waitFor();
+  assert.equal(asks(), 1);
+  assert.equal((await page.locator(".split .chart canvas").boundingBox()).height, chartHeight, "Chart height is unchanged");
+  const weekly = await page.locator(".split .readout").textContent();
+  assert(weekly.includes("RS " + rsRatingOn("2026-01-23") + " (확정)"), weekly);
+  // Axis: fixed 1-99 labels, a badge with the latest value, unchanged by the price scale.
+  const withLog = await labels();
+  assert.deepEqual(withLog.slice(0, 5).map(([text]) => text), ["1", "25", "50", "75", "99"]);
+  assert.equal(await page.locator(".split .chart canvas").getAttribute("data-rs-latest"), String(rsRatingOn("2026-01-23")));
+  const axisAt = list => list.slice(0, 5).map(([, y]) => Math.round(y));
+  await page.getByRole("switch", { name: "로그" }).click();
+  await page.getByRole("switch", { name: "RS", checked: true }).waitFor();
+  assert.deepEqual(axisAt(await labels()), axisAt(withLog), "The RS axis ignores the log switch");
+  await page.getByRole("switch", { name: "로그" }).click();
+  // Daily chart: every value equals the stored one; held days and hidden early estimates have none.
+  await page.getByRole("button", { name: "일봉", exact: true }).click();
+  const canvas = page.locator(".split .chart canvas");
+  await page.locator(".split .readout").filter({ hasText: /RS \d+ \(확정\)/ }).waitFor();
+  await canvas.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const box = await canvas.boundingBox();
+  const seen = new Map();
+  await page.mouse.move(box.x + 2, box.y + box.height / 2);
+  for (let x = 40; x < box.width - 10; x += width > 800 ? 2 : 1) {
+    await page.mouse.move(box.x + x, box.y + box.height / 2);
+    const text = await page.locator(".split .readout").textContent();
+    seen.set(text.slice(0, 10), text);
+  }
+  const rsOf = day => seen.get(day)?.match(/ · RS (.*)$/)?.[1];
+  assert.equal(rsOf("2026-01-20"), rsRatingOn("2026-01-20") + " (확정)");
+  assert.equal(rsOf(rsHeldDay), "산출 없음", "A held day is left without a value");
+  assert.match(rsOf("2025-12-20"), new RegExp("^" + rsRatingOn("2025-12-20") + " \\(추정 · 산출 100%\\)$"));
+  assert.equal(rsOf("2025-12-05"), "산출 없음", "Estimates before the full population are hidden by default");
+  if (shots) await page.locator(".split .chart").screenshot({ path: shots + "/rs-list-" + width + "-daily.png" });
+  const mark = async () => canvas.evaluate(element => element.rsLabels?.length ?? 0);
+  // Switching to another stock reads that listing only; switching back reuses the cache.
+  await page.getByRole("button", { name: "주봉", exact: true }).click();
+  const selected = page.locator('tr[aria-selected="true"] .asset-name');
+  await selected.focus();
+  await page.keyboard.press("ArrowDown");
+  await selected.filter({ hasText: "ST002" }).waitFor();
+  await page.locator(".split .readout").filter({ hasText: /RS \d+ \(확정\)/ }).waitFor();
+  assert.equal(asks(), 2);
+  await page.keyboard.press("ArrowUp");
+  await selected.filter({ hasText: "ST001" }).waitFor();
+  await page.locator(".split .readout").filter({ hasText: /RS \d+ \(확정\)/ }).waitFor();
+  assert.equal(asks(), 2, "A listing already read is served from the cache");
+  if (shots) await page.locator(".split .chart").screenshot({ path: shots + "/rs-list-" + width + "-weekly.png" });
+  // 3x3 view: every stock chart has the switch and draws its own series.
+  await page.getByRole("button", { name: "3×3", exact: true }).click();
+  await page.locator(".grid-card canvas").first().waitFor();
+  assert.equal(await page.locator(".grid-card").getByRole("switch", { name: "RS", exact: true }).count(), 9);
+  await page.locator(".grid-card .readout").filter({ hasText: /RS \d+ \(확정\)/ }).first().waitFor();
+  if (shots) await page.locator(".grid-card").first().scrollIntoViewIfNeeded();
+  if (shots) await page.screenshot({ path: shots + "/rs-grid-" + width + ".png" });
+  await page.getByRole("button", { name: "목록", exact: true }).click();
+  await page.locator(".split .chart canvas").waitFor();
+  // State is kept across reloads; switching off hides the line and the axis and stops requests.
+  await page.reload();
+  await page.getByRole("switch", { name: "RS", checked: true }).waitFor();
+  await rsSwitch.click();
+  await page.getByRole("switch", { name: "RS", checked: false }).waitFor();
+  assert.equal(await mark(), 0, "No RS drawing while off");
+  const before = asks();
+  await page.getByRole("button", { name: "일봉", exact: true }).click();
+  await page.getByRole("button", { name: "주봉", exact: true }).click();
+  assert.equal(asks(), before, "No RS request while the switch is off");
+  await page.reload();
+  await page.getByRole("switch", { name: "RS", checked: false }).waitFor();
+  assert.equal(await page.locator(".readout", { hasText: /RS/ }).count(), 0);
+}
+
 async function captureChart(canvas) {
   return canvas.evaluate(element => element.chartTrace);
 }
@@ -305,6 +419,8 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
+    rsRequests.length = 0;
+    page.on("request", request => rsRequests.push(request.url()));
     await page.addInitScript(() => {
       const key = "radar-sites-view-preferences";
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
@@ -320,6 +436,7 @@ try {
         scale.apply(this, args);
       };
       ctx.fillText = function (label, x, ...args) {
+        if (this.fillStyle === "#7c3aed") (this.canvas.rsLabels ??= []).push([label, args[0]]);
         if (x === 2) (this.canvas.axisLabels ??= []).push(label);
         else if (this.textAlign === "center") this.canvas.chartTrace.dates.push(label);
         fillText.call(this, label, x, ...args);
@@ -406,6 +523,8 @@ try {
     await gridLogs.first().click();
     assert.equal(await gridLogs.first().getAttribute("aria-checked"), "false");
     assert.equal(await gridLogs.nth(1).getAttribute("aria-checked"), "true");
+    assert.equal(await page.locator(".grid-card").getByRole("switch", { name: "RS", exact: true }).count(), 0,
+      "ETF and crypto charts have no RS switch");
     if (fixture) {
       const next = page.getByRole("button", { name: "다음 페이지", exact: true });
       const toolbarTop = await marketToolbar.evaluate(element => element.offsetTop);
@@ -638,6 +757,7 @@ try {
       await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
       await assertChartCap(page, ["시가총액 $2.1B"]);
+      await assertRsOverlay(page, rsRequests, width);
       await page.getByRole("button", { name: "일봉", exact: true }).click();
       await page.getByRole("switch", { name: "로그", checked: false }).click();
       await page.reload();
