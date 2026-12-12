@@ -40,7 +40,7 @@ from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
 from sites.dashboard import build_dashboard, stage_series
-from stage_engine import ADVANCING_STAGES, STAGE_ORDER
+from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
@@ -189,7 +189,7 @@ def add_histories(buckets, scope, frame, histories):
         if row.get("study_status") == "candidate" and forming_high > row.study_breakout_price:
             rows.loc[index, list(STUDY_FIELDS)] = ["already_broken", None, None, None]
         if row.get("breakout_watch_status") == "watch":
-            if row.stage_label != "Stage 1/3":
+            if row.stage_label not in BREAKOUT_WATCH_STAGES:
                 status = "insufficient"
             elif forming_high > row.breakout_price:
                 status = "already_broken"
@@ -390,7 +390,7 @@ def stock_discovery_by_market(rows, legacy):
             item["confirmed"] += bool(not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES
                                       and row["stage2_candidate"])
             item["watch"] += bool(not row["data_stale"] and not row["benchmark_data_stale"]
-                                  and row["price_available"] and row["stage_label"] == "Stage 1/3"
+                                  and row["price_available"] and row["stage_label"] in BREAKOUT_WATCH_STAGES
                                   and row["breakout_watch_status"] == "watch")
             item["study"] += is_study_candidate(row)
             item["market_only"] += row.get("rs_basis") == "market_only"
@@ -493,7 +493,7 @@ def discovery_counts(rows):
         and not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES and row["stage2_candidate"],
         "watch": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
         and not row["data_stale"] and not row["benchmark_data_stale"] and row["price_available"]
-        and row["stage_label"] == "Stage 1/3" and row["breakout_watch_status"] == "watch",
+        and row["stage_label"] in BREAKOUT_WATCH_STAGES and row["breakout_watch_status"] == "watch",
         "study": is_study_candidate,
     }
     fields = {"confirmed": "stage2_new_entry", "watch": "breakout_watch_new_entry", "study": "study_new_entry"}

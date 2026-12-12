@@ -132,7 +132,7 @@ function syntheticSnapshot() {
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
   stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
-    row("WATCHLOW", "stock", { ...waiting, breakout_gap_pct: 1, ret26_pct: 2 }),
+    row("WATCHLOW", "stock", { ...waiting, stage_label: "Stage 1+", breakout_gap_pct: 1, ret26_pct: 2 }),
     row("STALE", "stock", { ...waiting, ...study, data_stale: true }));
   const pensionRow = (symbol, name, country, sector, limit, fields = {}) => row(symbol, "pension_etf", {
     scope: "pension", exchange: "KRX", market: country, name, display_name: name, currency: "KRW",
@@ -726,6 +726,7 @@ try {
       assert.equal(await marketFilter.inputValue(), "Japan");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "2640");
       assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["4816", "9766", "STALE", "WATCH", "WATCHLOW"]);
+      assert.equal(await table.locator("tr", { hasText: "WATCHLOW" }).locator("td.col-stage_label").textContent(), "Stage 1+");
       await table.getByRole("button", { name: "9766", exact: true }).click();
       await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
@@ -937,6 +938,12 @@ try {
       assert.deepEqual(await page.locator("thead th").allTextContents(),
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률"]);
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트", "WATCHLOW"]);
+      // Stage 1+ waits below a valid prior high and joins the breakout watch with its own filter.
+      const watchStage = filters.getByRole("combobox", { name: "Stage", exact: true });
+      assert.deepEqual(await watchStage.locator("option").allTextContents(), ["전체 Stage", "Stage 1+", "Stage 1/3"]);
+      await watchStage.selectOption("Stage 1+");
+      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCHLOW"]);
+      await watchStage.selectOption("");
       assert.match(await page.locator("td.col-breakout_gap_pct").first().textContent(), /2\.50%/);
       assert.equal(await page.locator("th.col-ret26_pct").getAttribute("aria-sort"), "descending");
       if (width === 1440) await assertDesktopTable(page, "ret26_pct");

@@ -32,7 +32,10 @@ CSV templates are in `data/`. Price history should include each stock and the be
 - Stage uses completed weekly prices and moving averages. The common engine
   remembers the last observed trend across Stage 1/3. Stage 2A and 4A mark
   the first confirmed reversal week. The reversal week counts as the first
-  of the 39 weeks required for 2B and 4B. See [Stage rules and verification](docs/stage-analysis.md).
+  of the 39 weeks required for 2B and 4B. After a remembered Stage 4, an
+  advance above a rising 30-week SMA that has not closed above a
+  [valid prior high](docs/stage-analysis.md#stage-1-and-valid-prior-highs)
+  is Stage 1+, which is never counted as Stage 2. See [Stage rules and verification](docs/stage-analysis.md).
 - Candidate eligibility uses the existing 26-week return difference versus
   the market and, for stocks, versus the sector. Market ETF proxies and BTC
   retain their own-trend exceptions. ETH is compared with BTC. Volume remains

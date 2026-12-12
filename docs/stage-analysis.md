@@ -1,7 +1,7 @@
 # Weekly Stage Analysis
 
 The public [Stage Analysis Screener definitions](https://www.stageanalysis.net/blog/1248342/stan-weinsteins-stages-now-available-in-stage-analysis-screener)
-provide the 11 labels. Its [weeks-in-Stage description](https://www.stageanalysis.net/blog/1266025/video-five-new-filters-added-to-the-stage-analysis-screener-17-february-2025)
+provide the 11 labels. Radar adds a twelfth, Stage 1+, described below. Its [weeks-in-Stage description](https://www.stageanalysis.net/blog/1266025/video-five-new-filters-added-to-the-stage-analysis-screener-17-february-2025)
 counts from the latest 2A or 4A. Global Stage Radar uses the following public
 implementation details for the price tests.
 
@@ -13,7 +13,10 @@ implementation details for the price tests.
   requires directional evidence and a close beyond the preceding 15 completed
   weeks' highest high or lowest low. That week is 2A or 4A. Without a break
   the old direction stays in memory. A resumption in that direction keeps the
-  original start date if known.
+  original start date if known. After a remembered Stage 4, a valid prior
+  high replaces the 15-week high for 2A (see
+  [Stage 1+ and valid prior highs](#stage-1-and-valid-prior-highs)). The
+  4A test is unchanged.
 - The 10-week SMA supplies the minus suffix for a close below it in Stage 2
   or above it in Stage 4. A reversal week has priority over the minus suffix.
   The confirmed reversal week counts as week 1 and 39 is the first B week.
@@ -26,6 +29,65 @@ implementation details for the price tests.
   weeks for the alert. Relative-strength qualification changes are recorded
   independently and require two observed benchmark comparisons. Volume remains
   contextual.
+
+## Stage 1+ and valid prior highs
+
+Owner request, 2026-12-12. Stage 1+ separates an advance that has turned
+up after a decline but still trades below the high of its first post-decline
+rally. All tests use completed weekly bars and only data available by that
+week; the forming week never counts.
+
+**Valid prior high.** While the remembered direction is Stage 4, every
+completed bar whose close is above its own 30-week SMA is a candidate. Its
+high is the resistance. It becomes valid once the three following completed
+bars all have highs at or below it, so it is known three weeks after the
+peak. Tracking starts in the week the Stage 4 direction is first remembered
+(the 4A week or the first downtrend observation) and only bars from then on
+count.
+
+- **Raising (갱신).** A later valid high that is higher replaces the line.
+  A lower rebound high never lowers it. An intraday high above the line
+  with a close at or below it is not a breakout; that higher bar replaces
+  the line only after its own three lower bars and only if it closed above
+  its 30-week SMA. Until then the old line still governs 2A.
+- **Keeping.** A close below the 30-week SMA, a declining SMA, or elapsed
+  time do not remove the line.
+- **Reset (초기화).** The line's preceding low is the lowest weekly low from
+  the start of tracking through the peak week. A completed close below that
+  low in a downtrend week (close below a 30-week SMA whose four-week change
+  is below −0.5%) clears the line and its pending state. Tracking restarts
+  with the next week. Before any line exists, the same test uses the lowest
+  low since tracking started.
+- **Leaving Stage 4 memory.** A 2A clears the line. A missing expected
+  week restarts the price history and the line with it.
+
+**Stage 1+.** The remembered direction is Stage 4, a valid prior high
+exists, the completed close is above the 30-week SMA, the SMA's four-week
+change exceeds +0.5%, and the close is at or below the line. Stage 1+ has
+no week count, is not an advancing Stage, and never enters Stage 2 counts,
+confirmed candidates, dashboard Stage 2 shares or new-entry alerts.
+
+**Stage 2A.** With a valid prior high, 2A requires a completed close above
+the line plus the unchanged trend test (close above a 30-week SMA rising
+more than 0.5% over four weeks). Without one, the existing 15-week highest
+high applies. Weeks in Stage count from the 2A week.
+
+**Breakout pending (돌파 보류).** A completed close above the line while the
+trend test fails is pending. The line does not move while closes stay above
+it, even if the pending bars set higher valid highs. The first later week
+with a close still above the line and a passing trend test is 2A. A close
+back at or below the line ends the pending state; the highest valid high
+set during it then replaces the line if it is higher (a failed breakout).
+The Sites breakout watch reports pending weeks as `breakout_pending`, not as
+a watch.
+
+**Linked features.** Market, sector and stock lists show and filter
+Stage 1+. The breakout watch evaluates Stage 1/3 and Stage 1+ assets with a
+remembered Stage 4 and uses the same line as 2A. Its distance, three-week
+base, range, SMA, relative-strength, return-rank and forming-week rules are
+unchanged. Study discovery, the 4A test and Stage 2B/4B are unchanged, but
+a 2A that occurs at a different week can change the remembered direction
+used later, so some later Stage 1/3 versus Stage 4 labels follow it.
 
 ## Stocks without a linked sector ETF
 
@@ -57,8 +119,10 @@ published Screener labels and these local price rules define the Radar results.
 ## Stage 2A breakout watch
 
 Radar Sites offers a breakout watch alongside the existing confirmed candidate
-screen. A watch starts from Stage 1/3 with a remembered downward trend. The
-expected breakout price is the highest high of the latest 15 completed weeks.
+screen. A watch starts from Stage 1/3 or Stage 1+ with a remembered downward
+trend. The expected breakout price is the valid prior high when one exists
+(see [Stage 1+](#stage-1-and-valid-prior-highs)), otherwise the highest high
+of the latest 15 completed weeks.
 It becomes the existing engine's prior resistance for the next completed week.
 The table measures the distance from the latest completed weekly close to
 that price. Stage 2A still requires a completed close above resistance and the
