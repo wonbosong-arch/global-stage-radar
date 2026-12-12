@@ -50,12 +50,18 @@ charts, lists, filters, sorting or MCP tools. Implementation:
   [publication workflow](../.github/workflows/sites_snapshot.yml), after study
   tracking), every market session from the first actual session up to the
   latest saved close is processed. Logs show counts only.
-- **Collection failure**: a session is confirmed only when at least 98% of the
-  recently active (close within 14 days) listings with 12-month history have
-  that session's close. Otherwise it is `held` (`collection_incomplete`) and
-  retried on the next snapshot; once five later sessions exist it is closed as
-  `missing` with the reason. A single listing's missing close is recorded as
-  `missing_close` without holding the market.
+- **Collection failure** (confirmation rule `gate-2`): the base is the latest
+  earlier market session on which at least 90% of the rateable listings active
+  within 14 days have a close. A session is confirmed only when at least 98% of
+  the listings with a base-session close also have this session's close
+  (continuity) and at least 90% of the active listings have it (breadth).
+  Otherwise it is `held` (`collection_incomplete`) and retried on the next
+  snapshot; once five later sessions exist it is closed as `missing` with the
+  reason. A listing that stopped updating therefore holds only the session where
+  it stopped; later sessions rank the rest and record it as `missing_close`,
+  while a broad outage (breadth below 90%) keeps holding. `gate-1` (PR #397,
+  first run only) required 98% of all active listings, which held Japan and
+  mainland sessions with persistently stale listings.
 - **Truncated universe**: if a market's eligible universe falls below 90% of
   the last accepted one, new sessions are held (`universe_drop`) until the
   smaller universe has persisted 3 calendar days; then it is accepted as a
@@ -74,7 +80,7 @@ charts, lists, filters, sorting or MCP tools. Implementation:
   current lists), so survivorship bias is possible and early sessions can have
   much smaller populations where histories start later. Estimates are stored in
   a separate file and are never mixed with actual records. They are rebuilt
-  only for a new formula version.
+  only for a new formula version or confirmation rule.
 
 ## Storage
 

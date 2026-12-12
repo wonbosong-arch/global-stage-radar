@@ -191,6 +191,34 @@ class DailyRecordTest(unittest.TestCase):
         self.assertEqual(result["actual"]["sessions"][gap.isoformat()]["reason"], "collection_incomplete")
         self.assertEqual(result["actual"]["sessions"]["2026-03-24"]["status"], "confirmed")
 
+    def test_listings_that_stopped_updating_hold_only_the_first_failed_session(self):
+        # Regression (2026-12-12 operating run): 42 of 501 TOPIX histories stopped updating, which held
+        # every later Japan session. Only the session where they stopped is held; later sessions rank
+        # the continuing listings and record the others as missing closes.
+        start, stop = date(2026, 3, 20), date(2026, 3, 24)
+        series = {k: daily([d for d in DAYS if d <= start], growth=0.0002 * i) for i, k in enumerate(market(50))}
+        first = self.update({}, series, start)
+        later = {k: [b for b in daily(DAYS, growth=0.0002 * i) if i >= 5 or b[0] < stop.isoformat()]
+                 for i, k in enumerate(market(50))}
+        result = self.update(first, later, date(2026, 3, 31))["actual"]["sessions"]
+        self.assertEqual(result["2026-03-23"]["status"], "confirmed")
+        # Held, then closed as missing once five later sessions exist.
+        self.assertEqual((result["2026-03-24"]["status"], result["2026-03-24"]["reason"]), ("missing", "collection_incomplete"))
+        for day in ("2026-03-25", "2026-03-26", "2026-03-27", "2026-03-30", "2026-03-31"):
+            self.assertEqual(result[day]["status"], "confirmed", day)
+            self.assertEqual(result[day]["population_size"], 45)
+            self.assertEqual(len(result[day]["held"]["missing_close"]), 5)
+
+    def test_a_broad_outage_is_held_even_after_the_first_day(self):
+        start = date(2026, 3, 20)
+        series = {k: daily([d for d in DAYS if d <= start], growth=0.0002 * i) for i, k in enumerate(market(50))}
+        first = self.update({}, series, start)
+        # From 23 March only 40 of 50 listings (80%) are collected: below the 90% breadth floor.
+        later = {k: [b for b in daily(DAYS, growth=0.0002 * i) if i >= 10 or b[0] <= start.isoformat()]
+                 for i, k in enumerate(market(50))}
+        result = self.update(first, later, date(2026, 3, 27))["actual"]["sessions"]
+        self.assertTrue(all(result[day]["status"] == "held" for day in ("2026-03-23", "2026-03-26", "2026-03-27")))
+
     def test_single_missing_close_is_recorded_without_holding_the_market(self):
         series = market(60)
         series["NAS:S00"] = series["NAS:S00"][:-1]

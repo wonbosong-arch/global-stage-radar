@@ -11,6 +11,7 @@ from argparse import ArgumentParser
 from bisect import bisect_right
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from gzip import compress, decompress
 from hashlib import sha256
 import json
@@ -29,7 +30,9 @@ WEIGHTS = (0.4, 0.2, 0.2, 0.2)  # latest quarter first
 QUARTER_MONTHS = 3
 REFERENCE_TOLERANCE_DAYS = 14  # a reference close older than this before its target date is stale
 MIN_POPULATION = 20
-COVERAGE_MIN = 0.98  # share of recently active, rateable stocks that must have the session's close
+COVERAGE_MIN = 0.98  # listings with the previous session's close that must also have this one
+BREADTH_MIN = 0.90  # recently active (14 days) rateable listings that must have the session's close
+GATE_VERSION = "gate-2"  # confirmation rule; estimates are rebuilt when it changes
 MISSING_AFTER_SESSIONS = 5  # a held session is closed as missing once this many later sessions exist
 UNIVERSE_DROP = 0.9  # a universe below 90% of the accepted one is held ...
 UNIVERSE_DROP_DAYS = 3  # ... until it has persisted this many calendar days
@@ -165,31 +168,51 @@ def population_id(market, session, members):
 def compute_session(market, session, universe):
     """Rate one market session from a {listing: Closes} universe.
 
-    Returns a dict with status `rated` or `held` (with a reason) plus the
-    weighted returns, ratings and per-listing held reasons.
+    Confirmation gate: the base session is the latest earlier market session on
+    which at least 90% of the rateable listings active within 14 days have a
+    close. Of the listings with a close on the base session, at least 98% must
+    have this session's close (continuity), and at least 90% of the active
+    listings must have it (breadth). A listing that stopped updating holds only
+    the session where it stopped; afterwards it is recorded as a missing close.
+    Returns status `rated` or `held` (with a reason) plus the weighted returns,
+    ratings and per-listing held reasons.
     """
     window_start = session - timedelta(days=REFERENCE_TOLERANCE_DAYS)
-    weighted, held = {}, {}
-    expected = present = 0
+    weighted, held, rateable = {}, {}, []
     for listing, closes in universe.items():
         recent, _ = closes.on_or_before(session)
-        active = recent is not None and recent >= window_start
-        if active and has_history(closes, session):
-            expected += 1
-            present += session in closes.lookup
+        if recent is not None and recent >= window_start and has_history(closes, session):
+            rateable.append(closes)
         value, reason = evaluate(closes, session)
         if reason:
             held[listing] = reason
         else:
             weighted[listing] = value
+    active = len(rateable)
+    active_present = sum(session in closes.lookup for closes in rateable)
+    base = list(rateable)  # no earlier usable session: every active listing is expected
+    for earlier in reversed(market_sessions(market, window_start, session - timedelta(days=1))):
+        with_close = [closes for closes in rateable if earlier in closes.lookup]
+        if len(with_close) >= BREADTH_MIN * active:
+            base = with_close
+            break
+    expected = len(base)
+    present = sum(session in closes.lookup for closes in base)
     result = {"session": session.isoformat(), "expected": expected, "present": present,
-              "weighted": weighted, "held": held}
-    if expected == 0 or present / expected < COVERAGE_MIN:
+              "breadth": [active_present, active], "weighted": weighted, "held": held}
+    if (expected == 0 or present / expected < COVERAGE_MIN
+            or active == 0 or active_present / active < BREADTH_MIN):
         return {**result, "status": "held", "reason": "collection_incomplete"}
     if len(weighted) < MIN_POPULATION:
         return {**result, "status": "held", "reason": "population_too_small"}
     return {**result, "status": "rated", "reason": None, "ratings": ratings(weighted),
             "population_id": population_id(market, session, weighted)}
+
+
+@lru_cache(maxsize=None)
+def trading_calendar(market):
+    import exchange_calendars as xcals
+    return xcals.get_calendar(MARKETS[market][1])
 
 
 # ---------------------------------------------------------------------------
@@ -215,8 +238,7 @@ def market_sessions(market, start, end):
     """Calendar sessions start <= day <= end of the market's exchange."""
     if end < start:
         return []
-    import exchange_calendars as xcals
-    calendar = xcals.get_calendar(MARKETS[market][1])
+    calendar = trading_calendar(market)
     first = max(start, calendar.first_session.date())
     last = min(end, calendar.last_session.date())
     if last < first:
@@ -250,7 +272,7 @@ def store_session(document, result, extra):
         return index[listing]
 
     entry = {"status": result["status"], "reason": result["reason"],
-             "coverage": [result["present"], result["expected"]], **extra}
+             "coverage": [result["present"], result["expected"]], "breadth": result.get("breadth"), **extra}
     if result["status"] in {"confirmed", "estimated"}:
         members = sorted(result["weighted"], key=position)
         entry.update(population_id=result["population_id"], population_size=len(members),
@@ -342,8 +364,9 @@ def update_actual(document, market, universe, as_of, snapshot, now):
         later = len(calendar) - position - 1
         result = compute_session(market, session, universe) if allowed else {
             "session": key, "status": "held", "reason": "universe_drop", "expected": 0, "present": 0,
-            "weighted": {}, "held": {}}
-        extra = {"checked_at": now, "snapshot": snapshot["id"], "source_commit": snapshot.get("source_commit")}
+            "breadth": None, "weighted": {}, "held": {}}
+        extra = {"checked_at": now, "snapshot": snapshot["id"], "source_commit": snapshot.get("source_commit"),
+                 "gate_version": GATE_VERSION}
         if result["status"] == "rated":
             result["status"] = "confirmed"
             extra["confirmed_at"] = now
@@ -360,7 +383,8 @@ def build_estimated(market, universe, end, now, snapshot):
     """Restore sessions before the first actual record from the current universe (estimate)."""
     document = empty_document(market, "estimated")
     document.update(record_type="estimated_current_universe", generated_at=now, snapshot=snapshot["id"],
-                    source_commit=snapshot.get("source_commit"), universe_size=len(universe), end=end.isoformat())
+                    source_commit=snapshot.get("source_commit"), universe_size=len(universe), end=end.isoformat(),
+                    gate_version=GATE_VERSION)
     firsts = [closes.dates[0] for closes in universe.values() if closes.dates]
     if not firsts:
         return document
@@ -387,6 +411,7 @@ def update_market(market, documents, universe, as_of, snapshot, now):
     actual = update_actual(json.loads(json.dumps(actual)), market, universe, as_of, snapshot, now)
     estimated = documents.get("estimated")
     if actual.get("actual_start") and (not estimated or estimated.get("formula_version") != FORMULA_VERSION
+                                       or estimated.get("gate_version") != GATE_VERSION
                                        or estimated.get("end") != actual["actual_start"]):
         estimated = build_estimated(market, universe, date.fromisoformat(actual["actual_start"]), now, snapshot)
     return {"actual": actual, "estimated": estimated,
