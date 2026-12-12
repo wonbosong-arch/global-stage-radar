@@ -109,7 +109,8 @@ or invalid saved prices blocks the export, including on manual runs. Preserved
 charts keep their original dates. A close older than the latest completed market
 session is flagged as stale and cannot show a new Stage 2 entry. Re-run the
 failed collection or dispatch it with the original schedule slot. Research
-retries with verified progress skip completed symbols and the benchmark batch. A failed export or upload retains the last published generation. The workflow
+retries with verified progress skip completed symbols and the benchmark batch.
+A failed export or upload retains the last published generation. The workflow
 does not call KIS, change collector queues, or write to the collection bucket.
 The enabled GitHub environment and credentials must be in place before it runs.
 The Mainland China and Hong Kong collector uses the same private Site writer
@@ -195,19 +196,20 @@ Verify the signaled SHA is on `data-validation-mvp` and has passed the applicabl
 required GitHub checks. Use pull-request checks for path-filtered workflows and
 integration checks where configured. Pending checks delay publication. A failed or
 unverifiable required check blocks it. Use the signaled revision for all release
-inputs and never substitute a newer branch head. A newer successful production release supersedes
-an older signal. The operating Site's source history records the integration SHA separately
-from the Site source commit SHA.
+inputs and never substitute a newer branch head. A newer successful production
+release supersedes an older signal. The operating Site's source history records
+the integration SHA separately from the Site source commit SHA.
 
 Compare with the last successfully published integration revision. Build and
 publish the Worker when its source or build inputs change. Reuse an existing
 matching saved version or in-flight deployment. Recheck the integration head
 and operating version immediately before publication and use fast-forward Site
-source updates. If a snapshot refresh is required, dispatch the existing
-snapshot publisher with its `integration_sha` input set to the signaled SHA.
-The workflow verifies integration ancestry at dispatch and uses that immutable
-checkout.
-Scheduled collection and the corresponding automatic snapshot refresh continue
+source updates. If a snapshot refresh is required, the Work automation posts
+`deploy-snapshot <SHA> <deploy-ready comment ID>` in the signal PR using the
+repository owner's GitHub connection. The existing snapshot publisher checks
+the original signal and the integration ancestry before checking out that SHA.
+For manual recovery, the publisher accepts the same SHA as its optional
+`integration_sha` input. Scheduled collection and the corresponding automatic snapshot refresh continue
 independently. Never run a price collector for a Worker release.
 
 After publication, match the successful production deployment and saved
