@@ -152,6 +152,14 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                 results[symbol] = "retained_no_price_overlap"
                 continue
             if not compared.close_saved.eq(compared.close_new).all():
+                restated = restated_history(client, old, fresh, symbol, now.date(), target,
+                                            japan_price_pages(latest[symbol], target) if symbol in latest else BACKFILL_PAGES)
+                if restated is not None:
+                    # KIS restated adjusted history (dividend or split). Two adjustment bases are
+                    # never spliced: the complete fresh window replaces the saved history.
+                    updates[symbol] = restated
+                    results[symbol] = "restated_adjusted_history"
+                    continue
                 results[symbol] = "retained_adjustment_conflict"
                 if audit is not None:
                     ratios = compared.close_new / compared.close_saved
@@ -188,6 +196,29 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         if audit is not None:
             audit["histories_written"] += len(updates)
     return results
+
+
+def restated_history(client, old, fresh, symbol, as_of_date, target, pages):
+    """The full fresh adjusted window when it can safely replace `old`, else None.
+
+    It must be a valid, history-ready series that starts no later than the saved one
+    (up to five sessions); otherwise the saved history stays protected.
+    """
+    window = fresh if pages >= BACKFILL_PAGES else client.daily_bars(
+        symbol, exchange="TSE", end_date=target.replace("-", ""), max_pages=BACKFILL_PAGES)
+    if window is None or window.empty:
+        return None
+    window = window.assign(date=pd.to_datetime(window.date).dt.strftime("%Y-%m-%d"))
+    try:
+        combined = append_japan_prices(old.iloc[:0], window, symbol, as_of_date, target)
+        evidence = history_evidence(japan_etf_history(combined, symbol, as_of_date, target), symbol, target)
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return None
+    if evidence["status"] != "history_ready" or combined.empty:
+        return None
+    if len(old) and (combined.date.iloc[0] > old.date.iloc[min(5, len(old) - 1)]):
+        return None
+    return combined
 
 
 def private_target(now):
@@ -310,7 +341,7 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         # Retained adjustment conflicts are known holds: the saved history is protected and
         # reported, but they alone do not make the scheduled close incomplete.
         held = counts.get("retained_adjustment_conflict", 0)
-        if sum(counts.values()) - held:
+        if sum(counts.values()) - held - counts.get("restated_adjusted_history", 0):
             write_step_outputs(incomplete="true")
             print(f"::warning::TOPIX 500 {target}: {sum(counts.values())} symbol(s) not fully updated; "
                   "validated progress preserved.")

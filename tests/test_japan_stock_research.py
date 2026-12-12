@@ -120,6 +120,57 @@ class JapanStockResearchTests(TestCase):
         }
         store.put.assert_not_called()
 
+    def test_restated_adjusted_history_replaces_the_saved_window_when_it_is_valid(self):
+        # KIS restates every saved close by the same factor (a dividend or split adjustment):
+        # the complete fresh window replaces the saved history instead of being spliced.
+        store, client = Mock(), Mock()
+        master = Mock(return_value={"9766"})
+        client.daily_bars.return_value = make_prices("9766", START, TARGET)
+        store.get.return_value = None, None
+        assert refresh_private_stocks(store, NOW, TARGET, TARGET, ("9766",), client_factory=lambda: client,
+                                      master_loader=master) == {}
+        first = store.put.call_args.args[1]
+        saved = read_private_japan_prices(first, NOW.date(), TARGET, symbols=JAPAN_STOCKS)
+        store.get.return_value = first, '"etag"'
+        store.put.reset_mock()
+        next_target, next_now = "2026-11-30", NOW.replace(day=30)
+        restated = make_prices("9766", START, next_target)
+        restated[["open", "high", "low", "close"]] *= .5
+        client.daily_bars.reset_mock()
+        client.daily_bars.return_value = restated
+        audit = __import__("collections").Counter()
+        assert refresh_private_stocks(store, next_now, next_target, next_target, ("9766",), audit=audit,
+                                      client_factory=lambda: client, master_loader=master) == {
+            "9766": "restated_adjusted_history",
+        }
+        # The one-page request found the conflict; the full window was then fetched once.
+        assert [c.kwargs["max_pages"] for c in client.daily_bars.call_args_list] == [1, 3]
+        assert audit["histories_written"] == 1
+        written = read_private_japan_prices(store.put.call_args.args[1], next_now.date(), next_target,
+                                            symbols=JAPAN_STOCKS)
+        assert written.date.iloc[-1] == next_target and len(written) == len(saved) + 1
+        assert written.close.iloc[0] == saved.close.iloc[0] * .5
+        assert written.close.is_monotonic_increasing == restated.close.is_monotonic_increasing
+
+    def test_restatement_that_would_shorten_the_saved_history_is_held(self):
+        store, client = Mock(), Mock()
+        master = Mock(return_value={"9766"})
+        client.daily_bars.return_value = make_prices("9766", START, TARGET)
+        store.get.return_value = None, None
+        refresh_private_stocks(store, NOW, TARGET, TARGET, ("9766",), client_factory=lambda: client,
+                               master_loader=master)
+        first = store.put.call_args.args[1]
+        store.get.return_value = first, '"etag"'
+        store.put.reset_mock()
+        next_target, next_now = "2026-11-30", NOW.replace(day=30)
+        shorter = make_prices("9766", "2026-02-02", next_target)
+        shorter[["open", "high", "low", "close"]] *= .5
+        client.daily_bars.return_value = shorter
+        assert refresh_private_stocks(store, next_now, next_target, next_target, ("9766",),
+                                      client_factory=lambda: client, master_loader=master) == {
+            "9766": "retained_adjustment_conflict",
+        }
+        store.put.assert_not_called()
 
     def test_stock_stage_requires_both_benchmarks_and_one_year_and_keeps_candidate_rows(self):
         stocks = pd.concat([make_prices("9766", START, TARGET), make_prices("7832", "2026-02-02", TARGET)])
