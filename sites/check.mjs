@@ -231,6 +231,30 @@ assert.equal((await invoke("/api/ingest/tracking-source/rs_rating_xx_actual.json
 const rsBytes = gzipSync(JSON.stringify({ schema: "gsr-rs-rating/1", sessions: {} }));
 assert.equal((await writeSource(rsPath, rsBytes, { "If-None-Match": "*" })).status, 200);
 assert.equal(Buffer.from(await (await invoke(rsPath, { headers: writer })).arrayBuffer()).equals(rsBytes), true);
+// Screener MTT: private file in the same path family; only the Site catalog carries it, MCP rows stay plain.
+assert.equal(catalog.mtt, null);
+assert.equal(catalog.rows.some(row => Object.hasOwn(row, "mtt")), false);
+const mttPath = "/api/ingest/tracking-source/mtt_screen.json.gz";
+assert.equal((await invoke(mttPath, { headers })).status, 403);
+assert.deepEqual(await (await invoke(mttPath, { headers: writer })).json(), { missing: true });
+const mttResult = { d: "2026-01-23", s: "formal", r: null, f: Array(8).fill(true), x: [true, true], nf: true, nr: true, v: { rs: 90 } };
+const mttBytes = gzipSync(JSON.stringify({ schema: "gsr-mtt/1", version: "mtt-v1", snapshot_id: manifest.id,
+  snapshot_as_of: manifest.as_of, generated_at: "2026-01-24T00:00:00+00:00", rows: { [market.id]: mttResult } }));
+assert.equal((await writeSource(mttPath, mttBytes, { "If-None-Match": "*" })).status, 200);
+const screened = await (await invoke("/api/catalog", { headers })).json();
+assert.deepEqual(screened.rows.find(row => row.id === market.id).mtt, mttResult);
+assert.deepEqual(screened.mtt, { version: "mtt-v1", snapshot_id: manifest.id, snapshot_as_of: manifest.as_of,
+  generated_at: "2026-01-24T00:00:00+00:00" });
+assert.equal(screened.rows.filter(row => row.mtt).length, 1);
+const plain = JSON.parse((await rpc("tools/call", { name: "search_market_assets",
+  arguments: { query: "SPY", scope: "operating", limit: 10 } })).content[0].text).rows.find(row => row.id === market.id);
+assert.equal(Object.hasOwn(plain, "mtt"), false);
+// A corrupt file never breaks the catalog: MTT is then pending for every row.
+values.set("tracking-source/mtt_screen.json.gz", { value: new TextEncoder().encode("not gzip"), etag: String(++seq) });
+const unreadable = await invoke("/api/catalog", { headers });
+assert.equal(unreadable.status, 200);
+assert.equal((await unreadable.json()).mtt, null);
+values.delete("tracking-source/mtt_screen.json.gz");
 const opportunity = (id, symbol, selected, tracking) => ({ opportunity_id: id, asset_id: "NAS:" + symbol, base_id: "NAS:" + symbol + ":2026-01-02",
   symbol, name: symbol + " Inc", selected_at: selected, tracking });
 const ledger = { schema: "gsr-study-tracking/1", updated_at: "2026-01-24T00:00:00+00:00", backfill: { status: "complete" },

@@ -137,3 +137,13 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: PYTHONPATH=. python -m sites.rs_rating "$RUNNER_TEMP/radar-sites-snapshot" --site
+      - name: Screen Minervini Trend Template
+        # Judges stocks with the confirmed RS Rating recorded just above; never blocks publication.
+        if: steps.failed_collection.outputs.blocked != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: PYTHONPATH=. python -m sites.mtt "$RUNNER_TEMP/radar-sites-snapshot" --site

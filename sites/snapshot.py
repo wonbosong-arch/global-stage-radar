@@ -487,18 +487,21 @@ def apply_discovery_entries(rows, weeks, completed):
             )
 
 
+# Discovery modes of the screener (돌파 확인, 돌파 대기, 스터디 후보) on published catalog rows.
+DISCOVERY_MODES = {
+    "confirmed": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+    and not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES and row["stage2_candidate"],
+    "watch": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
+    and not row["data_stale"] and not row["benchmark_data_stale"] and row["price_available"]
+    and row["stage_label"] in BREAKOUT_WATCH_STAGES and row["breakout_watch_status"] == "watch",
+    "study": is_study_candidate,
+}
+
+
 def discovery_counts(rows):
-    eligible = {
-        "confirmed": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
-        and not row["data_stale"] and row["stage_label"] in ADVANCING_STAGES and row["stage2_candidate"],
-        "watch": lambda row: (row["scope"] == "operating" or row.get("stage2_research_comparable") is True)
-        and not row["data_stale"] and not row["benchmark_data_stale"] and row["price_available"]
-        and row["stage_label"] in BREAKOUT_WATCH_STAGES and row["breakout_watch_status"] == "watch",
-        "study": is_study_candidate,
-    }
     fields = {"confirmed": "stage2_new_entry", "watch": "breakout_watch_new_entry", "study": "study_new_entry"}
     counts = {}
-    for mode, qualifies in eligible.items():
+    for mode, qualifies in DISCOVERY_MODES.items():
         candidates = [row for row in rows if qualifies(row)]
         counts[f"stage2_{mode}_total"] = len(candidates)
         counts[f"stage2_{mode}_new_entries"] = sum(row[fields[mode]] is True for row in candidates)

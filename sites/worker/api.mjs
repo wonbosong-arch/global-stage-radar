@@ -220,8 +220,29 @@ const pensionSourcePath = /^\/api\/ingest\/pension-source\/(pension_etf_list\.cs
 
 // Study-candidate tracking ledger, updated in place after each published snapshot.
 // RS Rating daily records, restored estimates and population history (docs/rs-rating.md).
-const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz|rs_rating_(?:us|kr|jp|cn|hk)_(?:actual|estimated|populations)\.json\.gz)$/;
+// Screener MTT results of the latest published snapshot (docs/mtt.md).
+const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz|mtt_screen\.json\.gz|rs_rating_(?:us|kr|jp|cn|hk)_(?:actual|estimated|populations)\.json\.gz)$/;
 const trackingKey = "tracking-source/study_tracking.json.gz";
+const mttKey = "tracking-source/mtt_screen.json.gz";
+
+// The screener catalog: stock rows get their MTT result (formal/relaxed, eight conditions). Only the
+// Site screener reads it; MCP tools keep the plain catalog. A missing or unreadable file leaves MTT pending.
+async function screenerCatalog(env) {
+  const catalog = await data(env);
+  let screen = null;
+  try {
+    screen = await readGzip(env, mttKey);
+  } catch {
+    screen = null;
+  }
+  const results = screen?.rows && typeof screen.rows === "object" ? screen.rows : {};
+  for (const row of catalog.rows) {
+    if (Object.hasOwn(results, row.id)) row.mtt = results[row.id];
+  }
+  catalog.mtt = screen ? { version: screen.version ?? null, snapshot_id: screen.snapshot_id ?? null,
+    snapshot_as_of: screen.snapshot_as_of ?? null, generated_at: screen.generated_at ?? null } : null;
+  return catalog;
+}
 
 async function ingestSource(request, env, url) {
   if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
@@ -663,7 +684,7 @@ async function handler(request, env) {
     const filename = url.pathname.slice("/fonts/".length);
     if (Object.hasOwn(fonts, filename)) return staticResponse(Uint8Array.from(atob(fonts[filename]), c => c.charCodeAt(0)), "font/woff2");
   }
-  if (url.pathname === "/api/catalog") return json(await data(env));
+  if (url.pathname === "/api/catalog") return json(await screenerCatalog(env));
   if (url.pathname === "/api/runtime") return json(await runtime(env));
   if (url.pathname === "/api/history") {
     return json(await history(env, url.searchParams.get("snapshot") ?? "", url.searchParams.get("id") ?? ""));
