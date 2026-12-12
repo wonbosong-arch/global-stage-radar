@@ -5,7 +5,7 @@ for later use with the price chart. It is an IBD-style in-house formula
 (`gsr-rs-v1`), **not** the official IBD Relative Strength Rating. It does not
 change Stage, breakout-watch or study-candidate rules, collectors, schedules,
 lists, filters, sorting or MCP tools. The chart overlay is described under
-[Price chart overlay](#price-chart-overlay). Implementation:
+[Price chart overlay (RS Line)](#price-chart-overlay-rs-line). Implementation:
 [`sites/rs_rating.py`](../sites/rs_rating.py).
 
 ## Formula
@@ -157,32 +157,42 @@ and writes a flat CSV with these columns. One object may hold up to 16 MiB;
 the run stops with an error above 15 MiB (about two years of US actual
 records at the current universe), when files should be split by year.
 
-## Price chart overlay
+## Price chart overlay (RS Line)
 
 The Site price chart of an individual stock (list, 3×3, search, favorites,
-Stage 2 and study candidates) can show the stock's RS line. It is not offered
-for ETFs, crypto assets, pension ETFs or the comparison view.
+Stage 2 and study candidates) can show the stock's **RS Line**, not the RS
+Rating: the stock's adjusted close divided by its market benchmark's adjusted
+close on the same session, in local currency (no FX). It is not offered for ETFs,
+crypto assets, pension ETFs or the comparison view. The daily RS Rating records
+described above are unchanged and keep accumulating; they are not drawn.
 
+| Market | Index | Benchmark symbol |
+| --- | --- | --- |
+| US (NAS, NYS, AMS) | S&P 500 | SPY |
+| Japan (TSE) | TOPIX | 1306 |
+| Mainland China (SHS, SZS) | CSI 300 | 510300 |
+| Hong Kong (HKS) | Hang Seng | 02800 |
+
+Sector benchmarks are not used.
+
+- **Values**: daily chart = that day's ratio. Weekly chart = the ratio on the week's
+  last trading day (from the saved daily history; weeks older than it use the two
+  weekly closes). A missing stock or benchmark close leaves the day empty: nothing
+  is interpolated or connected. A benchmark without saved prices shows a note
+  instead of a line.
 - **Toggle**: an `RS` switch beside the log switch with the same design; off by
   default; the choice is kept in this browser. Off hides the line and the right
-  axis, and no RS request is made.
-- **Axes**: left axis stays the price axis; the right axis is RS only, fixed 1-99
-  and linear whatever the price scale; its labels (1, 25, 50, 75, 99) have no
-  horizontal reference lines; the latest RS value is shown on the right axis.
-  No separate panel; the chart height and layout are unchanged.
-- **Values**: daily chart = that day's rating; weekly chart = the rating of the
-  week's last trading day. Confirmed ratings are solid, restored estimates
-  dashed. Days without a rating (collection gap, held or missing session) are not
-  connected. The readout under the chart shows the value and its status at the
-  crosshair (estimates also show the population ratio).
-- **Early estimates**: estimated sessions before `quality.population_complete_from`
-  (first session with at least 90% of the eligible population) are hidden. A
-  market with no such date shows every estimate, each with its population ratio.
-- **Data**: `GET /api/rs-rating?id=<chart id>` (signed-in users, same access as the
-  price history) reads the existing private files of the stock's market and returns
-  only that listing's series; the browser asks only for the selected stock while
-  the switch is on and keeps the answer per listing. Nothing is collected or
-  written for the chart; the formula and confirmed records are unchanged.
+  axis and reads nothing extra.
+- **Axes**: left axis stays the price axis; the right axis is the RS Line only,
+  linear whatever the price scale, and fitted to the visible values. Time axis,
+  zoom, pan and crosshair are shared with the price chart. No separate panel and
+  no extra reference lines; the chart height and layout are unchanged.
+- **Style**: black solid 2 px line and black right-axis labels; moving averages
+  keep their colours and periods at 1 px. The crosshair readout shows the RS Line
+  value and the benchmark (for example `RS Line 0.66756 (SPY 대비)`).
+- **Data**: no new endpoint, collection or storage. The browser reads the
+  stock's existing price history and, only while the switch is on, the benchmark's
+  existing price history through the same cache (one read per benchmark).
 
 ## Reviewed events file
 

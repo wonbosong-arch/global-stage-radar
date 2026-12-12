@@ -231,37 +231,6 @@ assert.equal((await invoke("/api/ingest/tracking-source/rs_rating_xx_actual.json
 const rsBytes = gzipSync(JSON.stringify({ schema: "gsr-rs-rating/1", sessions: {} }));
 assert.equal((await writeSource(rsPath, rsBytes, { "If-None-Match": "*" })).status, 200);
 assert.equal(Buffer.from(await (await invoke(rsPath, { headers: writer })).arrayBuffer()).equals(rsBytes), true);
-// RS overlay endpoint: only the selected stock's series, signed-in access, no write path.
-const rsActual = { schema: "gsr-rs-rating/1", formula_version: "gsr-rs-v1", assets: ["NAS:AAA", "NAS:BBB", "TSE:7203"],
-  sessions: {
-    "2026-03-02": { status: "confirmed", i: [0, 1], r: [80, 20], population_size: 2 },
-    "2026-03-03": { status: "held", reason: "coverage", held: {} },
-    "2026-03-04": { status: "confirmed", i: [1], r: [30], population_size: 1, held: { absent_from_snapshot: [0] } },
-    "2026-03-05": { status: "confirmed", i: [0, 1], r: [85, 35], population_size: 2 },
-  } };
-const rsEstimated = { schema: "gsr-rs-rating/1", assets: ["NAS:AAA"], universe_size: 4,
-  quality: { eligible: 4, population_complete_from: "2026-02-03", first_ratio_pct: 25 },
-  sessions: { "2026-02-02": { status: "estimated", i: [0], r: [60], population_size: 1 },
-    "2026-02-03": { status: "estimated", i: [0], r: [65], population_size: 4 } } };
-const rsStored = await invoke(rsPath, { headers: writer });
-assert.equal((await writeSource(rsPath, gzipSync(JSON.stringify(rsActual)), { "If-Match": rsStored.headers.get("ETag") })).status, 200);
-assert.equal((await writeSource("/api/ingest/tracking-source/rs_rating_us_estimated.json.gz", gzipSync(JSON.stringify(rsEstimated)),
-  { "If-None-Match": "*" })).status, 200);
-const rsQuery = id => invoke("/api/rs-rating?" + new URLSearchParams({ id }), { headers });
-const rsAaa = await (await rsQuery("operating/NAS:AAA")).json();
-assert.deepEqual(rsAaa.actual, [["2026-03-02", 80], ["2026-03-03", null], ["2026-03-04", null], ["2026-03-05", 85]]);
-assert.deepEqual(rsAaa.estimated, [["2026-02-02", 60, 25], ["2026-02-03", 65, 100]]);
-assert.equal(rsAaa.estimated_quality.population_complete_from, "2026-02-03");
-assert.equal(JSON.stringify(rsAaa).includes("BBB"), false);
-assert.deepEqual((await (await rsQuery("us-research/NAS:BBB")).json()).actual,
-  [["2026-03-02", 20], ["2026-03-03", null], ["2026-03-04", 30], ["2026-03-05", 35]]);
-assert.deepEqual((await (await rsQuery("us-research/NAS:ZZZ")).json()).actual, []);
-assert.equal((await (await rsQuery("japan-research/TSE:7203")).json()).available, false);  // no Japan record stored here
-assert.equal((await (await rsQuery("operating/CRYPTO:BTC")).json()).available, false);
-assert.equal((await rsQuery("pension/KRX:0001")).status, 400);
-assert.equal((await rsQuery("../x")).status, 400);
-assert.equal((await invoke("/api/rs-rating?id=operating/NAS:AAA")).status, 401);
-assert.equal((await invoke("/api/rs-rating?id=operating/NAS:AAA", { headers, method: "POST" })).status, 405);
 const opportunity = (id, symbol, selected, tracking) => ({ opportunity_id: id, asset_id: "NAS:" + symbol, base_id: "NAS:" + symbol + ":2026-01-02",
   symbol, name: symbol + " Inc", selected_at: selected, tracking });
 const ledger = { schema: "gsr-study-tracking/1", updated_at: "2026-01-24T00:00:00+00:00", backfill: { status: "complete" },

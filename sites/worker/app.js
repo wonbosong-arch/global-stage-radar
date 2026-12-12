@@ -112,17 +112,16 @@ try {
 } catch {
   // Private browsing can disable local storage.
 }
-// RS Rating overlay (docs/rs-rating.md): off by default; the choice is kept in this browser.
+// RS Line overlay (stock close / market benchmark close, docs/rs-rating.md): off by default; the choice is kept in this browser.
 let rsOverlay = false;
 try {
   rsOverlay = localStorage.getItem("radar-sites-rs-overlay") === "on";
 } catch {
   // Private browsing can disable local storage.
 }
-const rsCache = new Map();
-const rsMarkets = new Set(["NAS", "NYS", "AMS", "TSE", "SHS", "SZS", "HKS"]);
-const rsColor = "#7c3aed";
-const rsAxisWidth = 30;
+// Market benchmark of each listing market: S&P 500 (SPY), TOPIX (1306), CSI 300 (510300), Hang Seng (02800).
+const rsBenchmarks = { NAS: "SPY", NYS: "SPY", AMS: "SPY", TSE: "1306", SHS: "510300", SZS: "510300", HKS: "02800" };
+const rsColor = "#000000";
 const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
 function readLocation(params) {
@@ -1484,7 +1483,7 @@ function controls(state, assetId = null, rsRow = null) {
         // The current view continues to work when browser storage is unavailable.
       }
       update(event.currentTarget);
-    }, { class: "log-switch rs-switch", role: "switch", "aria-label": "RS", title: "RS Rating 중첩",
+    }, { class: "log-switch rs-switch", role: "switch", "aria-label": "RS", title: "시장지수 대비 RS Line 중첩",
       "aria-checked": String(rsOverlay) });
     rs.append(el("span", null, { class: "switch-track", "aria-hidden": "true" }), el("span", "RS"));
     node.append(rs);
@@ -1509,46 +1508,43 @@ function getHistory(row) {
   return cache.get(row.id);
 }
 
-// Only individual stocks of markets with daily RS records get the overlay (never ETFs or crypto assets).
+// Only individual stocks of the four markets get the RS Line (never ETFs or crypto assets).
 function rsEligible(row) {
   const [scope, listing = ""] = String(row.id).split("/");
   return category(row) === "stocks" && row.price_available === true && scope !== "pension"
-    && rsMarkets.has(listing.split(":")[0]);
+    && Object.hasOwn(rsBenchmarks, listing.split(":")[0]);
 }
 
-// Fetched only for the selected stock, only while the RS switch is on, and kept per listing.
-function getRs(row) {
-  if (!rsCache.has(row.id)) {
-    rsCache.set(row.id, get("/api/rs-rating?" + new URLSearchParams({ id: row.id })).catch(error => {
-      rsCache.delete(row.id);
-      throw error;
-    }));
-  }
-  return rsCache.get(row.id);
+// Catalog row of the market benchmark that already has saved prices (operating rows first).
+function rsBenchmarkRow(row) {
+  const symbol = rsBenchmarks[String(row.id).split("/")[1].split(":")[0]];
+  const matches = catalog.rows.filter(item => item.symbol === symbol && item.price_available === true
+    && category(item) !== "stocks");
+  return { symbol, row: matches.find(item => item.scope === "operating") ?? matches[0] ?? null };
 }
 
-// RS value for each chart bar: [rating|null, "actual"|"estimated", population ratio %] or null.
-// Daily bars use that day's rating; weekly bars use the last trading day of the week (bar dates are Fridays).
-// Estimated sessions before the first full-population date are hidden by default.
-function rsForBars(bars, period, data) {
-  const from = data.estimated_quality?.population_complete_from ?? null;
-  const points = [
-    ...(data.estimated || []).filter(point => !from || point[0] >= from).map(point => [point[0], point[1], "estimated", point[2]]),
-    ...(data.actual || []).map(point => [point[0], point[1], "actual", null]),
-  ];
-  const byDate = new Map(points.map(point => [point[0], point]));
-  const weekMs = 6 * 86400000;
+const dayMs = 86400000;
+const isoDay = time => new Date(time).toISOString().slice(0, 10);
+
+// RS Line per chart bar: stock close / benchmark close of the same session, in local currency; null when
+// either price is missing (never interpolated). Weekly bars use the week's last trading day; weeks older than
+// the saved daily history use the two weekly closes.
+function rsLineValues(bars, period, own, bench) {
+  const close = bar => numeric(bar?.[4]) && bar[4] > 0 ? bar[4] : null;
+  const ratio = (value, base) => value !== null && base !== null && base !== undefined ? value / base : null;
+  const benchDaily = new Map((bench.daily || []).map(bar => [bar[0], close(bar)]));
+  if (period !== "weekly") return bars.map(bar => ratio(close(bar), benchDaily.get(bar[0])));
+  const benchWeekly = new Map((bench.weekly || []).map(bar => [bar[0], close(bar)]));
+  const daily = own.daily || [];
   let pointer = 0;
   return bars.map(bar => {
-    if (period !== "weekly") {
-      const point = byDate.get(bar[0]);
-      return point ? [point[1], point[2], point[3]] : null;
-    }
-    const end = Date.parse(bar[0]);
-    while (pointer + 1 < points.length && Date.parse(points[pointer + 1][0]) <= end) pointer++;
-    const point = points[pointer];
-    if (!point || Date.parse(point[0]) > end || end - Date.parse(point[0]) > weekMs) return null;
-    return [point[1], point[2], point[3]];
+    const end = bar[0];
+    if (!daily.length || daily[0][0] > end) return ratio(close(bar), benchWeekly.get(end));
+    const start = isoDay(Date.parse(end) - 6 * dayMs);
+    while (pointer < daily.length && daily[pointer][0] <= end) pointer++;
+    const last = daily[pointer - 1];
+    if (!last || last[0] < start) return null;
+    return ratio(close(last), benchDaily.get(last[0]) ?? null);
   });
 }
 
@@ -1674,8 +1670,14 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   node.append(canvas, readout, footer);
   const requestGeneration = generation;
   const wantsRs = !shared && rsOverlay && rsEligible(row);
-  const priceResult = shared || getHistory(row).then(series => ({ [row.id]: series[state.period] }));
-  const rsResult = wantsRs ? getRs(row).catch(() => ({ available: false, failed: true })) : null;
+  const history = shared ? null : getHistory(row);
+  const priceResult = shared || history.then(series => ({ [row.id]: series[state.period] }));
+  const rsBench = wantsRs ? rsBenchmarkRow(row) : null;
+  // The benchmark history is read only while the RS switch is on and is shared through the history cache.
+  const rsResult = !wantsRs ? null : !rsBench.row ? Promise.resolve({ note: "RS Line 비교 지수 " + rsBench.symbol + " 가격 없음" })
+    : Promise.all([history, getHistory(rsBench.row)])
+      .then(([own, bench]) => ({ own, bench, symbol: rsBench.symbol }))
+      .catch(() => ({ note: "RS Line을 불러오지 못했습니다" }));
   Promise.all([priceResult, rsResult]).then(([result, rsData]) => {
     if (requestGeneration !== generation || !canvas.isConnected) return;
     const bars = result[row.id];
@@ -1684,9 +1686,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    const rs = !rsData ? null : rsData.available
-      ? { values: rsForBars(bars, state.period, rsData) }
-      : { values: null, note: rsData.failed ? "RS를 불러오지 못했습니다" : "RS 기록 없음" };
+    const rs = !rsData ? null : rsData.note ? { values: null, note: rsData.note }
+      : { values: rsLineValues(bars, state.period, rsData.own, rsData.bench), symbol: rsData.symbol };
     plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
@@ -1777,9 +1778,18 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   let resize = null;
   let priceAxisWidth = 52;
   const rsValues = rs?.values ?? null;
-  const rsInset = rsValues ? rsAxisWidth : 0;
   let cursorY = null;
   const context = canvas.getContext("2d");
+  // The right axis is as wide as its widest label over the whole series, so panning never moves the plot.
+  const rsFinite = rsValues ? rsValues.filter(value => value !== null) : [];
+  let rsInset = 0;
+  if (rsFinite.length) {
+    context.font = "11px system-ui";
+    const [low, high] = [Math.min(...rsFinite), Math.max(...rsFinite)];
+    const ticks = priceTicks(low, high, "linear", 200);
+    const widest = Math.max(...[...ticks.values, low, high].map(value => context.measureText(formatPrice(value, ticks.digits + 1)).width));
+    rsInset = Math.max(34, Math.min(80, Math.ceil(widest) + 10));
+  }
   function renderPlot() {
     if (!canvas.isConnected) {
       resize?.disconnect();
@@ -1873,45 +1883,38 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       context.fillRect(at - candle / 2, volumeY(volume), candle, volumeBase - volumeY(volume));
       context.globalAlpha = 1;
     }
-    // Right axis: 1-99 linear and independent of the price scale; no horizontal reference lines.
+    // Right axis: RS Line only, linear and fitted to the visible values whatever the price scale;
+    // no reference lines. Missing days break the line.
     function drawRs() {
-      const toY = value => bottom - (value - 1) / 98 * (bottom - top);
+      const visible = data.map(bar => rsValues[indexFor.get(bar)]).filter(value => value !== null);
+      if (!visible.length) { delete canvas.dataset.rsLatest; return; }
+      let low = Math.min(...visible), high = Math.max(...visible);
+      if (low === high) { low *= .99; high *= 1.01; }
+      const toY = value => bottom - (value - low) / (high - low) * (bottom - top);
+      canvas.dataset.rsLatest = String(visible.at(-1));
       context.save();
-      context.lineWidth = 2.25;
+      context.lineWidth = 2;
       context.strokeStyle = rsColor;
       context.lineJoin = "round";
-      let previous = null;
+      context.beginPath();
+      let begun = false;
       for (const bar of data) {
-        const point = rsValues[indexFor.get(bar)];
-        if (!point || point[0] === null) { previous = null; continue; }
-        const at = [x(bar), toY(point[0])];
-        if (previous) {
-          context.setLineDash(point[1] === "estimated" ? [4, 3] : []);
-          context.beginPath();
-          context.moveTo(...previous);
-          context.lineTo(...at);
-          context.stroke();
-        }
-        previous = at;
+        const value = rsValues[indexFor.get(bar)];
+        if (value === null) { begun = false; continue; }
+        context[begun ? "lineTo" : "moveTo"](x(bar), toY(value));
+        begun = true;
       }
+      context.stroke();
       context.restore();
+      const ticks = priceTicks(low, high, "linear", bottom - top);
       context.fillStyle = rsColor;
       context.font = "11px system-ui";
       context.textAlign = "left";
-      for (const mark of [1, 25, 50, 75, 99]) context.fillText(String(mark), right + 5, toY(mark) + 4);
-      const shown = data.map(bar => rsValues[indexFor.get(bar)]).filter(point => point && point[0] !== null).at(-1);
-      if (!shown) { delete canvas.dataset.rsLatest; return; }
-      canvas.dataset.rsLatest = String(shown[0]);
-      const boxY = Math.max(top, Math.min(bottom - 14, toY(shown[0]) - 7));
-      context.beginPath();
-      context.rect(right + 2, boxY, rsAxisWidth - 3, 14);
-      context.fill();
-      context.fillStyle = "#fff";
-      context.fillText(String(shown[0]), right + 5, boxY + 11);
+      for (const value of ticks.values) context.fillText(formatPrice(value, ticks.digits), right + 5, toY(value) + 4, rsInset - 6);
     }
     function drawAverage(values, color, toY) {
       context.strokeStyle = color;
-      context.lineWidth = 1.5;
+      context.lineWidth = 1;
       context.beginPath();
       let begun = false;
       for (const bar of data) {
@@ -1923,8 +1926,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       context.stroke();
     }
     drawAverage(priceAverage, "#63b0fa", y);
-    if (rsValues) drawRs();
     drawAverage(volumeAverage, "#d97706", volumeY);
+    if (rsFinite.length) drawRs();
     if (breakout > 0) {
       context.strokeStyle = "#1d5aac";
       context.setLineDash([5, 4]);
@@ -1972,10 +1975,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const index = indexFor.get(bar);
     const rsPoint = rsValues?.[index] ?? null;
     const rsText = !rs ? "" : !rsValues ? " · " + rs.note
-      : rsPoint && rsPoint[0] !== null
-        ? " · RS " + rsPoint[0] + (rsPoint[1] === "estimated"
-          ? " (추정" + (rsPoint[2] !== null ? " · 산출 " + rsPoint[2] + "%" : "") + ")" : " (확정)")
-        : " · RS 산출 없음";
+      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumSignificantDigits: 5 }).format(rsPoint))
+        + " (" + rs.symbol + " 대비)";
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
