@@ -375,19 +375,9 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
   body:has(.split-breakout-watch) main { padding-inline: 8px; }
 }
 
-/* Screener MTT result under the chart footer (docs/mtt.md). */
-.mtt-result { display: grid; gap: 2px; font-size: 11px; color: #4f6072; font-variant-numeric: tabular-nums; }
-.mtt-status { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mtt-status.mtt-formal { color: #1c6b4f; }
-.mtt-status.mtt-relaxed { color: #1f5c99; }
-.mtt-status.mtt-none { color: #4f6072; }
-.mtt-status.mtt-pending { color: #8a5a12; }
-.mtt-conditions { display: flex; flex-wrap: wrap; gap: 1px 10px; margin: 0; padding: 0; list-style: none; }
-.mtt-conditions li { display: inline-flex; gap: 3px; white-space: nowrap; }
-.mtt-conditions li > span:first-child { width: 1em; text-align: center; font-weight: 700; }
-.mtt-mark-pass > span:first-child { color: #1c6b4f; }
-.mtt-mark-relaxed > span:first-child { color: #1f5c99; }
-.mtt-mark-fail > span:first-child { color: #b23b3b; }
-.mtt-mark-unknown > span:first-child { color: #8a5a12; }
-.candidate-list-panel td.col-mtt { white-space: nowrap; }
-.candidate-list-panel .mtt-new { margin-left: 3px; }
+/* Screener MTT verdict beside the Stage label: same badge as Stage, colour only (docs/mtt.md). */
+.compact-workspace .asset-heading strong.mtt-formal { background: #e2f2ea; color: #1c6b4f; }
+.compact-workspace .asset-heading strong.mtt-relaxed { background: #e6effa; color: #1f5c99; }
+.compact-workspace .asset-heading strong.mtt-none { background: #eef1f5; color: #4f6072; }
+.compact-workspace .asset-heading strong.mtt-pending { background: #fbf1df; color: #8a5a12; }
+.compact-workspace .asset-heading .mtt-relaxed-items { flex: none; color: #1f5c99; font-size: 11px; }
