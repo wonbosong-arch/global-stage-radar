@@ -85,10 +85,8 @@ const chinaBankAlternative = "china-research/SHS:512700";
 const candidateGroups = [["", "전체"], ["markets", "국가 및 원자재"], ["sectors", "업종"], ["stocks", "종목"]];
 const candidateModes = [["all", "전체"], ["confirmed", "돌파 확인"], ["watch", "돌파 대기"], ["study", "스터디 후보"]];
 // Minervini Trend Template (docs/mtt.md): independent of Stage, individual stocks only, screener menu only.
-const mttLevels = [["", "MTT 전체"], ["relaxed", "MTT 완화 충족"], ["formal", "MTT 정식 충족"]];
-const mttConditions = ["주가 > 150·200일선", "150일선 > 200일선", "200일선 1개월 상승", "50일선 > 150·200일선",
-  "주가 > 50일선", "52주 저점 대비 +25% 이상", "52주 고점 대비 -25% 이내", "RS Rating 70 이상"];
-const mttRelaxedConditions = { 1: "150일선 ≥ 200일선의 97%", 2: "200일선 1개월 변화 -1% 이상" };
+const mttLevels = [["", "MTT 미적용"], ["relaxed", "MTT 완화 충족"], ["formal", "MTT 정식 충족"]];
+const mttBadges = { formal: "MTT 정식", relaxed: "MTT 완화", none: "MTT 미충족", pending: "MTT 보류" };
 const mttPending = { stale_price: "최신 종가 없음", price_error: "가격 데이터 오류", price_history: "가격 이력 부족",
   rs_history: "RS Rating 산출 이력 부족", rs_unconfirmed: "RS Rating 미확정", missing: "판정 자료 없음",
   outdated: "최신 일봉 판정 대기" };
@@ -99,7 +97,7 @@ const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [k
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   limit: "", order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
   chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {}, candidateMode: "confirmed",
-  mtt: "", mttFresh: false,
+  mtt: "",
 }]));
 views.stocks.market = us;
 // Stage 2 candidates open on study candidates, new entries only; users can change both.
@@ -147,7 +145,6 @@ function readLocation(params) {
     state.assetGroup = candidateGroups.some(([key]) => key === group) ? group : "";
     const mtt = params.get("mtt");
     state.mtt = mttLevels.some(([key]) => key && key === mtt) ? mtt : "";
-    if (!state.mtt) state.mttFresh = false;
     return;
   }
   if (params.has("market")) state.market = params.get("market");
@@ -352,7 +349,8 @@ const tableFields = {
   ticker: ["티커", row => row.symbol],
   sector: ["업종", listAssetName],
   entry: ["신규", row => row.stage2_new_entry && !row.data_stale ? 1 : 0],
-  mtt: ["MTT", row => ({ formal: 2, relaxed: 1 })[mttResult(row)?.s] ?? 0],
+  // Confirmed RS Rating of the latest daily bar (carried by the MTT result); otherwise "—".
+  rs_rating: ["RS Rating", row => numeric(mttResult(row)?.v?.rs) ? mttResult(row).v.rs : null],
   ret26_pct: ["26주 수익률", row => row.ret26_pct],
   breakout_gap_pct: ["남은 상승률", row => views.stage2.candidateMode === "study" ? row.study_breakout_gap_pct : row.breakout_gap_pct],
   stage_label: ["Stage", row => row.stage_label],
@@ -377,7 +375,7 @@ function tableColumns(view, rows) {
       ? ["name", "stage_label", "breakout_gap_pct", "ret26_pct",
         ...(views.stage2.candidateMode === "study" ? ["ret1y_pct"] : [])]
       : ["name", "entry", "stage_label", "ret26_pct", "ret1y_pct"])
-      .flatMap(key => key === "stage_label" && views.stage2.mtt ? [key, "mtt"] : [key]),
+      .flatMap(key => key === "ret26_pct" ? [key, "rs_rating"] : [key]),
   };
   return ["favorite", ...(layout[view] || ["name", "ret26_pct", "stage_label", "ret1y_pct"]),
     ...["marketRS", "sectorRS", "slope4_pct", "ma30_distance_pct"].filter(key =>
@@ -456,13 +454,8 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
         td.append(name);
       } else if (key === "entry") {
         if (value) td.append(el("span", "N", { class: "new-entry", "aria-label": "신규 진입" }));
-      } else if (key === "mtt") {
-        const result = mttResult(row);
-        td.textContent = value === 2 ? "정식" : value === 1 ? "완화" : "—";
-        if (mttIsNew(row, views.stage2.mtt)) {
-          td.append(el("span", "N", { class: "new-entry mtt-new", "aria-label": "MTT 신규 충족" }));
-        }
-        if (result) td.title = mttSummary(row);
+      } else if (key === "rs_rating") {
+        td.textContent = numeric(value) ? String(value) : "—";
       } else if (key === "stage_label") {
         if (view === "stocks") {
           const stage = normalizedStage(value);
@@ -1227,79 +1220,27 @@ function mttMatches(row, level) {
   return level === "formal" ? status === "formal" : status === "formal" || status === "relaxed";
 }
 
-// MTT 신규 충족: met on this daily bar and judged not met on the previous one (separate from Stage 신규 진입).
-function mttIsNew(row, level) {
+const ratioPct = (value, base) => numeric(value) && numeric(base) && base > 0 ? (value / base * 100).toFixed(2) + "%" : "—";
+
+// MTT verdict beside the Stage label (screener, stocks only). Relaxed results name only the conditions
+// that pass on the relaxed threshold alone; values and pending causes are in the hover text.
+function mttBadge(row) {
   const result = mttResult(row);
-  if (!result || !level) return false;
-  return level === "formal" ? result.nf === true : result.nr === true;
-}
-
-function mttStatusText(result) {
-  if (result.s === "formal") return "MTT 정식 충족";
-  if (result.s === "relaxed") return "MTT 완화 충족";
-  if (result.s === "none") return "MTT 미충족";
-  return "MTT 판정 보류 · " + (mttPending[result.r] || "판정 자료 없음");
-}
-
-function mttSummary(row) {
-  const result = mttResult(row);
-  if (!result) return "";
-  const parts = [mttStatusText(result)];
-  if (result.nf === true) parts.push("정식 신규 충족");
-  else if (result.nr === true) parts.push("완화 신규 충족");
-  if (result.d) parts.push("기준일 " + result.d);
-  if (numeric(result.v?.rs)) parts.push("RS " + result.v.rs);
-  return parts.join(" · ");
-}
-
-function mttValueText(index, values) {
-  if (!values) return "";
-  const price = value => numeric(value) ? number(value) : "—";
-  return [
-    "종가 " + price(values.close) + " · 150일 " + price(values.sma150) + " · 200일 " + price(values.sma200),
-    "150일 " + price(values.sma150) + " · 200일 " + price(values.sma200),
-    "200일선 1개월 " + pct(values.sma200_1m_pct),
-    "50일 " + price(values.sma50) + " · 150일 " + price(values.sma150) + " · 200일 " + price(values.sma200),
-    "종가 " + price(values.close) + " · 50일 " + price(values.sma50),
-    "52주 저점 " + price(values.low52) + " 대비 " + pct(values.from_low_pct),
-    "52주 고점 " + price(values.high52) + " 대비 " + pct(values.from_high_pct),
-    numeric(values.rs) ? "RS Rating " + values.rs : "RS Rating 미확정",
-  ][index];
-}
-
-// Chart bottom (screener only): verdict, base day and the eight conditions (✓ formal, △ relaxed only, ✕ not met, ? unknown).
-function mttPanel(row, compact) {
-  const result = mttResult(row);
-  if (!result) return null;
-  const node = div("mtt-result");
-  const status = el("p", mttSummary(row), { class: "mtt-status mtt-" + result.s });
-  node.append(status);
+  if (!result) return [];
+  const badge = el("strong", mttBadges[result.s] || mttBadges.pending, { class: "mtt-badge mtt-" + (mttBadges[result.s] ? result.s : "pending") });
+  badge.title = result.s === "pending" ? "MTT 판정 보류 · " + (mttPending[result.r] || mttPending.missing)
+    : { formal: "MTT 정식 기준 충족", relaxed: "MTT 완화 기준 충족", none: "MTT 기준 미충족" }[result.s];
+  if (result.s !== "relaxed") return [badge];
   const formal = Array.isArray(result.f) ? result.f : [];
-  const relaxed = Array.isArray(result.x) ? result.x : [];
-  const marks = mttConditions.map((label, index) => {
-    const pass = formal[index];
-    const relaxedPass = index === 1 || index === 2 ? relaxed[index - 1] : pass;
-    const mark = pass === true ? "✓" : relaxedPass === true ? "△" : pass === false ? "✕" : "?";
-    const meaning = { "✓": "충족", "△": "완화 기준만 충족", "✕": "미충족", "?": "판정 불가" }[mark];
-    const detail = mttValueText(index, result.v);
-    const relaxedNote = mttRelaxedConditions[index] ? " (완화: " + mttRelaxedConditions[index] + ")" : "";
-    return { mark, text: label, title: label + relaxedNote + " · " + meaning + (detail ? " · " + detail : "") };
-  });
-  if (compact) {
-    status.textContent += " · 정식 " + formal.filter(value => value === true).length + "/8";
-    status.title = marks.map(item => item.mark + " " + item.title).join("\n");
-    return node;
-  }
-  const list = el("ul", null, { class: "mtt-conditions", "aria-label": "MTT 조건별 충족 여부" });
-  for (const item of marks) {
-    const entry = el("li", null, { class: "mtt-mark-" + { "✓": "pass", "△": "relaxed", "✕": "fail", "?": "unknown" }[item.mark],
-      title: item.title });
-    entry.append(el("span", item.mark, { "aria-hidden": "true" }), el("span", item.text));
-    entry.setAttribute("aria-label", item.title);
-    list.append(entry);
-  }
-  node.append(list);
-  return node;
+  const values = result.v || {};
+  const relaxed = [];
+  if (formal[1] === false) relaxed.push(["정배열", "150일선 " + number(values.sma150) + " · 200일선 " + number(values.sma200)
+    + " (200일선 대비 " + ratioPct(values.sma150, values.sma200) + ", 완화 기준 97% 이상)"]);
+  if (formal[2] === false) relaxed.push(["200일선 상승", "200일선 1개월 변화 " + pct(values.sma200_1m_pct) + " (완화 기준 -1% 이상)"]);
+  if (!relaxed.length) return [badge];
+  const note = el("small", "완화: " + relaxed.map(([label]) => label).join("·"), { class: "mtt-relaxed-items" });
+  note.title = relaxed.map(([, detail]) => detail).join("\n");
+  return [badge, note];
 }
 
 function listPage() {
@@ -1329,8 +1270,8 @@ function listPage() {
     && (active !== "search" || !state.scope || row.scope === state.scope)
     && (!state.stage || (isStage2 && !isStudy && !isAll ? normalizedStage(row.stage_label) : row.stage_label) === state.stage)
     && (!isStage2 || !state.mtt || mttMatches(row, state.mtt))
-    && (!isStage2 || !state.mttFresh || mttIsNew(row, state.mtt))
-    && (!state.fresh || isNewEntry(row, isStage2 ? state.candidateMode : "confirmed")) && (!state.favorite || favorites.has(row.id))
+    && (!state.fresh || isNewEntry(row, isStage2 ? state.candidateMode : "confirmed"))
+    && (isStage2 || !state.favorite || favorites.has(row.id))
     && (!query || [row.symbol, row.name, assetName(row), tableAssetName(row), row.sector, row.sub_industry, row.industry, row.native_industry,
       sectorCaption(row), isSector ? sectorCaption(row, "search") : null]
       .some(value => typeof value === "string" && value.toLocaleLowerCase().includes(query))));
@@ -1438,7 +1379,6 @@ function listPage() {
     value => update("stage", value), !compactWorkspace));
   if (isStage2) {
     filter.append(select("MTT", state.mtt, mttLevels, value => {
-      if (!value) state.mttFresh = false;
       update("mtt", value);
       locationState(true);
     }, false));
@@ -1450,8 +1390,8 @@ function listPage() {
   if (!isFavorites) {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
     checks.append(check(isStage2 || isPension ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
-    checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
-    if (isStage2 && state.mtt) checks.append(check("MTT 신규 충족만", state.mttFresh, value => update("mttFresh", value)));
+    // The screener has no favorites-only filter (favorites keep their own menu and the star).
+    if (!isStage2) checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
     if (compactWorkspace) filter.append(checks);
   }
   filterBox.append(filter);
@@ -1747,6 +1687,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   heading.append(el("h2", label));
   for (const field of fields) heading.append(el("span", field));
   heading.append(el("strong", stage));
+  if (active === "stage2" && !shared) heading.append(...mttBadge(row));
   head.append(favoriteButton(row));
   if (picker) head.append(picker);
   head.append(heading);
@@ -1809,17 +1750,14 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     if (cap.title) capNode.title = cap.title;
     footer.append(el("span", details.join(" · "), { class: "chart-footer-text" }), capNode);
   } else footer.textContent = details.join(" · ");
-  const mtt = active === "stage2" && !shared ? mttPanel(row, compact) : null;
   if (!row.price_available) {
     node.append(notice("저장된 차트 이력이 없습니다."), footer);
-    if (mtt) node.append(mtt);
     return node;
   }
   const canvas = el("canvas", null, { role: "img",
     "aria-label": [row.symbol + " 가격과 거래량", breakoutLabel].filter(Boolean).join(" · "), tabindex: "0" });
   const readout = el("p", "차트를 불러오는 중입니다.", { class: "readout" });
   node.append(canvas, readout, footer);
-  if (mtt) node.append(mtt);
   const requestGeneration = generation;
   const wantsRs = !shared && rsOverlay && rsEligible(row);
   const history = shared ? null : getHistory(row);

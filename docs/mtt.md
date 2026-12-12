@@ -86,17 +86,26 @@ unchanged.
 - `탐색 유형` gains `전체`: every Stage-menu asset with a saved chart (countries,
   commodities, sectors and stocks; pension ETFs stay in their own menu) without
   any candidate requirement. `돌파 확인`, `돌파 대기` and `스터디 후보` are unchanged.
-- `MTT` filter: `MTT 전체` (no MTT condition), `MTT 완화 충족`, `MTT 정식 충족`.
+- `MTT` filter: `MTT 미적용` (no MTT condition), `MTT 완화 충족`, `MTT 정식 충족`.
   It is independent of the Stage filter and crosses discovery type, asset
-  type, market, sector, Stage, `신규 진입만` and `관심 목록만`. Non-stock rows
-  never match an MTT level. `MTT 신규 충족만` appears while a level is chosen.
-  The level is kept in the URL (`mtt=`).
-- While a level is chosen, the list adds an `MTT` column after Stage (`정식`,
-  `완화`, `N` for new).
-- Below the chart (screener only, stocks only): verdict, base day and RS
-  Rating, then the eight conditions (`✓` met, `△` relaxed only, `✕` not met,
-  `?` unknown; hover shows values). The 3×3 card shows the verdict line with
-  the formal count.
+  type, market, sector, Stage and `신규 진입만`. Non-stock rows never match an
+  MTT level. The level is kept in the URL (`mtt=`). The screener has no
+  `관심 목록만` or `MTT 신규 충족만` checkbox (2026-12-12 simplification); a
+  favorites flag never filters screener rows. The star and the favorites menu
+  are unchanged.
+- The list has no MTT column. `RS Rating` follows `26주 수익률` and is reached
+  by horizontal scroll (the default visible columns end at the 26-week
+  return). It shows the confirmed RS Rating of the row's latest daily bar,
+  carried by the MTT result; unconfirmed or unavailable is `—` (sorted last).
+- Chart heading (screener, stocks only, whatever the MTT filter): an MTT badge
+  beside the Stage badge, same size, shape and font, different colour:
+  `MTT 정식`, `MTT 완화`, `MTT 미충족`, `MTT 보류` (hover: pending cause). A relaxed
+  result names only the conditions that pass on the relaxed threshold alone:
+  `완화: 정배열` (condition 2), `완화: 200일선 상승` (condition 3) or both; hover
+  shows the values. Formal results show no condition. The same rule applies
+  to the list chart and 3×3. No MTT base day, new-qualification text or
+  condition list is shown; the chart footer keeps the price data date. New
+  qualification (`nf`/`nr`) is still computed and stored.
 
 ## Pre-validation (2026-12-12)
 

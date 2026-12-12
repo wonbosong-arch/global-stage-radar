@@ -54,7 +54,7 @@ async function assertViewModeIcons(toolbar) {
   assert.notEqual(on, off);
 }
 
-// Screener MTT: independent filter crossed with discovery type, market and Stage; chart bottom shows the verdict.
+// Screener MTT: independent filter crossed with discovery type, market and Stage; the verdict sits beside Stage.
 async function assertScreenerMtt(page, width) {
   const filters = page.locator(".candidate-filter-panel");
   const names = () => page.locator("tbody .asset-name").allTextContents();
@@ -62,42 +62,59 @@ async function assertScreenerMtt(page, width) {
   const level = filters.getByRole("combobox", { name: "MTT" });
   const groups = filters.getByRole("combobox", { name: "자산 유형" });
   const views = filters.getByRole("group", { name: "보기 방식" });
+  const table = page.locator(".split-stage2 .table-wrap");
+  // A favorites-only flag saved by an older screener in this browser session cannot hide rows.
   await page.goto(origin + "/?view=stage2&candidateMode=all");
   await modes.waitFor();
   await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
   assert.equal(await modes.inputValue(), "all");
   assert.equal(await level.inputValue(), "");
-  assert.equal(await filters.getByRole("checkbox", { name: "MTT 신규 충족만" }).count(), 0);
-  // 전체 covers every Stage-menu asset with a chart (not pension ETFs), with or without candidate status.
+  assert.equal(await level.locator("option:checked").textContent(), "MTT 미적용");
+  assert.deepEqual(await filters.getByRole("checkbox").evaluateAll(items => items.map(item => item.parentElement.textContent)),
+    ["신규 진입만"]);
   const search = filters.getByRole("searchbox", { name: "이름·티커 검색" });
   const find = async query => {
     await search.fill(query);
     await search.press("Enter");
     return names();
   };
+  // 전체 covers every Stage-menu asset with a chart (not pension ETFs), with or without candidate status.
   for (const name of ["ST102", "ST103", "금", "미국"]) assert((await find(name)).includes(name), name);
   assert.deepEqual(await find("KODEX 200"), []);
   await find("");
-  assert.equal(await page.locator("thead th.col-mtt").count(), 0, "MTT column only while filtering");
+  // RS Rating follows the 26-week return, beyond the default visible columns; no MTT column.
+  const headers = await table.locator("thead th").allTextContents();
+  assert.equal(headers[headers.indexOf("26주 수익률") + 1], "RS Rating");
+  assert.equal(await table.locator("thead th.col-mtt").count(), 0);
+  if (width === 1440) await assertDesktopTable(page, "ret26_pct");
+  const rsBox = await table.locator("thead th.col-rs_rating").evaluate(header => {
+    const wrap = header.closest(".table-wrap");
+    return { left: header.getBoundingClientRect().left - wrap.getBoundingClientRect().left, visible: wrap.clientWidth };
+  });
+  assert(rsBox.left >= rsBox.visible - 2, "RS Rating needs a horizontal scroll: " + JSON.stringify(rsBox));
+  await table.getByRole("button", { name: "RS Rating" }).click();
+  assert.equal(await table.locator("th.col-rs_rating").getAttribute("aria-sort"), "descending");
+  const ranked = await names();
+  assert.deepEqual(ranked.slice(0, 6).sort(), ["9766", "ST000", "ST003", "ST004", "ST008", "ST102"]);
+  assert.equal(ranked[6], "ST005");
+  assert.deepEqual(await table.locator("td.col-rs_rating").evaluateAll(cells => cells.slice(0, 8).map(cell => cell.textContent)),
+    ["92", "92", "92", "92", "92", "92", "40", "—"]);
   await level.selectOption("formal");
+  assert.deepEqual((await names()).sort(), ["ST000", "ST003", "ST102"]);
+  await table.getByRole("button", { name: "26주 수익률" }).click();
+  assert.equal(await table.locator("th.col-ret26_pct").getAttribute("aria-sort"), "descending");
   // MTT applies to stocks only: SPY (an ETF) never matches even with a result.
   assert.deepEqual(await names(), ["ST000", "ST003", "ST102"]);
   assert.equal(new URL(page.url()).searchParams.get("mtt"), "formal");
-  assert.deepEqual(await page.locator("td.col-mtt").allTextContents(), ["정식N", "정식", "정식"]);
-  if (width === 1440) await assertDesktopTable(page, "mtt");
+  assert.equal(await table.locator("thead th.col-mtt").count(), 0);
   await level.selectOption("relaxed");
-  assert.deepEqual(await names(), ["ST000", "ST003", "ST004", "9766", "ST102"]);
-  const fresh = filters.getByRole("checkbox", { name: "MTT 신규 충족만" });
-  await fresh.check();
-  assert.deepEqual(await names(), ["ST000", "ST004"]);
-  await level.selectOption("formal");
-  assert.deepEqual(await names(), ["ST000"]);
-  await fresh.uncheck();
+  assert.deepEqual(await names(), ["ST000", "ST003", "ST004", "ST008", "9766", "ST102"]);
   // Stage and MTT cross: only the Stage 4B- stock that meets MTT.
   const stage = filters.getByRole("combobox", { name: "Stage", exact: true });
   await stage.selectOption("Stage 4B-");
   assert.deepEqual(await names(), ["ST102"]);
   await stage.selectOption("");
+  await level.selectOption("formal");
   // Discovery type and MTT cross: confirmed candidates that also meet MTT (ST102 is not a candidate).
   await modes.selectOption("confirmed");
   assert.deepEqual(await names(), ["ST000", "ST003"]);
@@ -111,53 +128,65 @@ async function assertScreenerMtt(page, width) {
   await level.waitFor();
   assert.equal(await level.inputValue(), "relaxed");
   assert.equal(await modes.inputValue(), "study");
-  // Chart bottom: verdict, base day, RS and the eight conditions.
+  // Chart top: MTT verdict beside Stage, same badge as Stage; relaxed items only where relaxed applied.
   await page.goto(origin + "/?view=stage2&candidateMode=all&id=us-research/NAS:ST000");
   await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
-  await page.locator(".split .mtt-status").waitFor();
-  const panel = page.locator(".split .mtt-result");
-  assert.equal(await panel.locator(".mtt-status").textContent(), "MTT 정식 충족 · 정식 신규 충족 · 기준일 2026-01-23 · RS 92");
-  assert.equal(await panel.locator(".mtt-conditions li").count(), 8);
-  assert.equal(await panel.locator(".mtt-mark-pass").count(), 8);
+  const heading = page.locator(".split .asset-heading");
+  const badge = heading.locator(".mtt-badge");
+  await badge.waitFor();
+  assert.equal(await badge.textContent(), "MTT 정식");
+  assert.equal(await heading.locator(".mtt-relaxed-items").count(), 0);
+  const [stageStyle, badgeStyle] = await heading.locator("strong").evaluateAll(items => items.map(item => {
+    const style = getComputedStyle(item);
+    return { font: style.font, size: [item.offsetHeight], radius: style.borderRadius, padding: style.padding,
+      color: style.color, background: style.backgroundColor };
+  }));
+  assert.equal(badgeStyle.font, stageStyle.font);
+  assert.deepEqual([badgeStyle.size, badgeStyle.radius, badgeStyle.padding], [stageStyle.size, stageStyle.radius, stageStyle.padding]);
+  assert.notEqual(badgeStyle.background, stageStyle.background);
+  assert.equal(await page.locator(".mtt-result, .mtt-conditions, .mtt-status").count(), 0, "No MTT area below the chart");
+  assert.doesNotMatch(await heading.textContent(), /기준일|신규/);
+  assert.match(await page.locator(".split .chart-footer").textContent(), /기준일 2026-01-23/);
   const statusOf = async query => {
     await search.fill(query);
     await search.press("Enter");
     await page.locator(`tbody .asset-name:text-is("${query}")`).click();
-    return page.locator(".split .mtt-status").textContent();
+    await page.locator(".split .asset-heading h2", { hasText: query }).waitFor();
+    return { badge: await badge.textContent(), title: await badge.getAttribute("title"),
+      items: await heading.locator(".mtt-relaxed-items").allTextContents(),
+      detail: await heading.locator(".mtt-relaxed-items").evaluateAll(items => items.map(item => item.title)) };
   };
-  assert.equal(await statusOf("ST004"), "MTT 완화 충족 · 완화 신규 충족 · 기준일 2026-01-23 · RS 92");
-  assert.deepEqual(await panel.locator(".mtt-conditions li > span:first-child").allTextContents(),
-    ["✓", "△", "✓", "✓", "✓", "✓", "✓", "✓"]);
-  assert.equal(await statusOf("ST005"), "MTT 미충족 · 기준일 2026-01-23 · RS 40");
-  assert.equal(await panel.locator(".mtt-mark-fail").count(), 1);
-  assert.equal(await statusOf("ST006"), "MTT 판정 보류 · RS Rating 미확정 · 기준일 2026-01-23");
-  assert.equal(await panel.locator(".mtt-mark-unknown").count(), 1);
-  assert.equal(await statusOf("ST007"), "MTT 판정 보류 · 최신 일봉 판정 대기 · 기준일 2026-01-22");
-  assert.equal(await statusOf("ST010"), "MTT 판정 보류 · 판정 자료 없음");
-  // Footer layout is unchanged: the market cap stays at the bottom right of the footer line.
-  await assertChartCap(page, ["시가총액 3.0B".replace("3.0B", "$3.0B")]);
+  assert.deepEqual(await statusOf("ST004"), { badge: "MTT 완화", title: "MTT 완화 기준 충족", items: ["완화: 정배열"],
+    detail: ["150일선 450 · 200일선 430 (200일선 대비 104.65%, 완화 기준 97% 이상)"] });
+  assert.deepEqual(await statusOf("ST008"), { badge: "MTT 완화", title: "MTT 완화 기준 충족", items: ["완화: 정배열·200일선 상승"],
+    detail: ["150일선 425 · 200일선 430 (200일선 대비 98.84%, 완화 기준 97% 이상)\n200일선 1개월 변화 -0.40% (완화 기준 -1% 이상)"] });
+  assert.deepEqual((await statusOf("ST005")).badge, "MTT 미충족");
+  assert.deepEqual(await statusOf("ST006"), { badge: "MTT 보류", title: "MTT 판정 보류 · RS Rating 미확정", items: [], detail: [] });
+  assert.equal((await statusOf("ST007")).title, "MTT 판정 보류 · 최신 일봉 판정 대기");
+  assert.equal((await statusOf("ST010")).title, "MTT 판정 보류 · 판정 자료 없음");
+  await assertChartCap(page, ["시가총액 $3.0B"]);
   await search.fill("금");
   await search.press("Enter");
-  assert.equal(await page.locator(".split .mtt-result").count(), 0, "No MTT for non-stock assets");
+  assert.equal(await page.locator(".split .mtt-badge").count(), 0, "No MTT for non-stock assets");
   await search.fill("");
   await search.press("Enter");
-  await level.selectOption("formal");
+  await level.selectOption("relaxed");
   await views.getByRole("button", { name: "3×3" }).click();
-  assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["ST000", "ST003", "ST102"]);
-  assert.deepEqual(await page.locator(".grid-card .mtt-status").allTextContents(), [
-    "MTT 정식 충족 · 정식 신규 충족 · 기준일 2026-01-23 · RS 92 · 정식 8/8",
-    "MTT 정식 충족 · 기준일 2026-01-23 · RS 92 · 정식 8/8",
-    "MTT 정식 충족 · 기준일 2026-01-23 · RS 92 · 정식 8/8"]);
+  assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["ST000", "ST003", "ST004", "ST008", "9766", "ST102"]);
+  assert.deepEqual(await page.locator(".grid-card .mtt-badge").allTextContents(),
+    ["MTT 정식", "MTT 정식", "MTT 완화", "MTT 완화", "MTT 완화", "MTT 정식"]);
+  assert.deepEqual(await page.locator(".grid-card .mtt-relaxed-items").allTextContents(),
+    ["완화: 정배열", "완화: 정배열·200일선 상승", "완화: 200일선 상승"]);
   for (const card of await page.locator(".grid-card").all()) {
-    const box = await card.boundingBox();
-    const status = await card.locator(".mtt-status").boundingBox();
-    assert(status.y + status.height <= box.y + box.height + 1, "MTT line stays inside the 3x3 card");
+    const box = await card.locator(".asset-heading").boundingBox();
+    const tag = await card.locator(".mtt-badge").boundingBox();
+    assert(tag.x + tag.width <= box.x + box.width + 1 || width === 390, "MTT badge stays in the card heading");
   }
   await views.getByRole("button", { name: "목록" }).click();
   // Other menus never show MTT.
   await page.goto(origin + "/?view=stocks&market=United%20States");
   await page.locator(".split .chart-footer").waitFor();
-  assert.equal(await page.locator(".mtt-result").count(), 0);
+  assert.equal(await page.locator(".mtt-badge").count(), 0);
   await page.goto(origin + "/?view=stage2&candidateMode=confirmed");
   await groups.waitFor();
 }
@@ -301,6 +330,8 @@ function syntheticSnapshot() {
       "us-research/NAS:ST003": mtt(),
       "us-research/NAS:ST102": mtt(),
       "us-research/NAS:ST004": mtt({ s: "relaxed", f: [true, false, true, true, true, true, true, true], nr: true }),
+      "us-research/NAS:ST008": mtt({ s: "relaxed", f: [true, false, false, true, true, true, true, true], nr: true,
+        v: { ...values, sma150: 425, sma200_1m_pct: -0.4 } }),
       "us-research/NAS:ST005": mtt({ s: "none", f: [true, true, true, true, true, true, true, false], x: [true, true],
         v: { ...values, rs: 40 } }),
       "us-research/NAS:ST006": mtt({ s: "pending", r: "rs_unconfirmed", f: [...met.slice(0, 7), null],
@@ -972,7 +1003,7 @@ try {
       input.getAttribute("aria-label"))), ["이름·티커 검색", "탐색 유형", "자산 유형", "국가 / 시장", "업종", "Stage", "MTT"]);
     assert.deepEqual(await breakoutModes.locator("option").allTextContents(), ["전체", "돌파 확인", "돌파 대기", "스터디 후보"]);
     assert.deepEqual(await filters.getByRole("combobox", { name: "MTT" }).locator("option").allTextContents(),
-      ["MTT 전체", "MTT 완화 충족", "MTT 정식 충족"]);
+      ["MTT 미적용", "MTT 완화 충족", "MTT 정식 충족"]);
     if (width === 1440) {
       const centers = await filters.locator(":is(input,select,.list-view-controls)").evaluateAll(items =>
         items.map(item => {
@@ -981,7 +1012,7 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Stage 2 filters share one desktop row");
     }
-    await assertCompactTable(candidateTable);
+    await assertCompactTable(candidateTable, "rs_rating");
     if (fixture) {
       assert.equal(await candidateTable.locator("tbody tr").count(), 100);
       const confirmedOrder = (await candidateTable.locator("tbody .asset-name").allTextContents()).slice(0, 9);
@@ -1070,7 +1101,7 @@ try {
       await candidateTable.waitFor();
       await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
       assert.deepEqual(await page.locator("thead th").allTextContents(),
-        ["☆", "이름", "Stage", "남은 상승률", "26주 수익률"]);
+        ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "RS Rating"]);
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트", "WATCHLOW"]);
       // Stage 1+ waits below a valid prior high and joins the breakout watch with its own filter.
       const watchStage = filters.getByRole("combobox", { name: "Stage", exact: true });
@@ -1093,15 +1124,13 @@ try {
       await star.click();
       await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: false }).waitFor();
       const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
-      const favoritesOnly = filters.getByRole("checkbox", { name: "관심 목록만" });
       const visibleNames = () => page.locator("tbody .asset-name").allTextContents();
       await candidateGroups.selectOption("stocks");
       await page.getByRole("combobox", { name: "업종", exact: true }).selectOption("게임·애니메이션");
       await newOnly.check();
       assert.deepEqual(await visibleNames(), ["돌파 대기 테스트"]);
-      await favoritesOnly.check();
-      assert.deepEqual(await visibleNames(), []);
-      await favoritesOnly.uncheck();
+      // The screener has no favorites-only filter; the star stays.
+      assert.equal(await filters.getByRole("checkbox", { name: "관심 목록만" }).count(), 0);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH"]);
       await breakoutModes.selectOption("study");
@@ -1121,7 +1150,7 @@ try {
       await breakoutModes.selectOption("study");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCH", "9766"]);
       assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 6),
-        ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "1년 수익률"]);
+        ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "RS Rating"]);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH", "9766"]);
       await assertChartCap(page, ["시가총액 미확인", "시가총액 3.5조 엔"]);
@@ -1135,11 +1164,11 @@ try {
       await page.getByRole("combobox", { name: "업종", exact: true }).selectOption("게임·애니메이션");
       await candidateGroups.selectOption("stocks");
       await star.click();
-      await page.getByRole("checkbox", { name: "관심 목록만" }).check();
-      assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCH"]);
+      // A favorite never hides the other rows (no hidden favorites-only state in the screener).
+      assert.deepEqual((await page.locator("tbody .asset-name").allTextContents()).sort(), ["9766", "WATCH"]);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       await page.locator(".grid-card").getByRole("img", { name: /WATCH.*예상 돌파 가격 270 JPY/ }).waitFor();
-      await page.locator('.grid-card canvas[data-breakout-line="true"]').waitFor();
+      await page.locator('.grid-card canvas[data-breakout-line="true"]').first().waitFor();
       await viewModes.getByRole("button", { name: "목록" }).click();
       await breakoutModes.selectOption("watch");
       assert.equal(await candidateGroups.inputValue(), "stocks");
@@ -1147,7 +1176,6 @@ try {
       await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: true }).waitFor();
       await page.getByRole("img", { name: /WATCH.*예상 돌파 가격 254\.5 JPY/ }).waitFor();
       await star.click();
-      await page.getByRole("checkbox", { name: "관심 목록만" }).uncheck();
       await breakoutModes.selectOption("study");
       await page.goto(origin + "/?view=stage2");
       assert.equal(await breakoutModes.inputValue(), "study");
