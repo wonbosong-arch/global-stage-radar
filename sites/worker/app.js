@@ -112,6 +112,17 @@ try {
 } catch {
   // Private browsing can disable local storage.
 }
+// RS Rating overlay (docs/rs-rating.md): off by default; the choice is kept in this browser.
+let rsOverlay = false;
+try {
+  rsOverlay = localStorage.getItem("radar-sites-rs-overlay") === "on";
+} catch {
+  // Private browsing can disable local storage.
+}
+const rsCache = new Map();
+const rsMarkets = new Set(["NAS", "NYS", "AMS", "TSE", "SHS", "SZS", "HKS"]);
+const rsColor = "#7c3aed";
+const rsAxisWidth = 30;
 const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
 function readLocation(params) {
@@ -1431,7 +1442,7 @@ function saveViewPreferences() {
   }
 }
 
-function controls(state, assetId = null) {
+function controls(state, assetId = null, rsRow = null) {
   const node = div("controls chart-controls");
   const periods = div("joined-control");
   periods.setAttribute("role", "group");
@@ -1464,6 +1475,20 @@ function controls(state, assetId = null) {
     "aria-checked": String(currentScale(state, assetId) === "log") });
   log.append(el("span", null, { class: "switch-track", "aria-hidden": "true" }), el("span", "로그"));
   node.append(periods, log);
+  if (rsRow) {
+    const rs = button(null, event => {
+      rsOverlay = !rsOverlay;
+      try {
+        localStorage.setItem("radar-sites-rs-overlay", rsOverlay ? "on" : "off");
+      } catch {
+        // The current view continues to work when browser storage is unavailable.
+      }
+      update(event.currentTarget);
+    }, { class: "log-switch rs-switch", role: "switch", "aria-label": "RS", title: "RS Rating 중첩",
+      "aria-checked": String(rsOverlay) });
+    rs.append(el("span", null, { class: "switch-track", "aria-hidden": "true" }), el("span", "RS"));
+    node.append(rs);
+  }
   return node;
 }
 
@@ -1482,6 +1507,49 @@ function getHistory(row) {
     }));
   }
   return cache.get(row.id);
+}
+
+// Only individual stocks of markets with daily RS records get the overlay (never ETFs or crypto assets).
+function rsEligible(row) {
+  const [scope, listing = ""] = String(row.id).split("/");
+  return category(row) === "stocks" && row.price_available === true && scope !== "pension"
+    && rsMarkets.has(listing.split(":")[0]);
+}
+
+// Fetched only for the selected stock, only while the RS switch is on, and kept per listing.
+function getRs(row) {
+  if (!rsCache.has(row.id)) {
+    rsCache.set(row.id, get("/api/rs-rating?" + new URLSearchParams({ id: row.id })).catch(error => {
+      rsCache.delete(row.id);
+      throw error;
+    }));
+  }
+  return rsCache.get(row.id);
+}
+
+// RS value for each chart bar: [rating|null, "actual"|"estimated", population ratio %] or null.
+// Daily bars use that day's rating; weekly bars use the last trading day of the week (bar dates are Fridays).
+// Estimated sessions before the first full-population date are hidden by default.
+function rsForBars(bars, period, data) {
+  const from = data.estimated_quality?.population_complete_from ?? null;
+  const points = [
+    ...(data.estimated || []).filter(point => !from || point[0] >= from).map(point => [point[0], point[1], "estimated", point[2]]),
+    ...(data.actual || []).map(point => [point[0], point[1], "actual", null]),
+  ];
+  const byDate = new Map(points.map(point => [point[0], point]));
+  const weekMs = 6 * 86400000;
+  let pointer = 0;
+  return bars.map(bar => {
+    if (period !== "weekly") {
+      const point = byDate.get(bar[0]);
+      return point ? [point[1], point[2], point[3]] : null;
+    }
+    const end = Date.parse(bar[0]);
+    while (pointer + 1 < points.length && Date.parse(points[pointer + 1][0]) <= end) pointer++;
+    const point = points[pointer];
+    if (!point || Date.parse(point[0]) > end || end - Date.parse(point[0]) > weekMs) return null;
+    return [point[1], point[2], point[3]];
+  });
 }
 
 const capUnits = {
@@ -1555,7 +1623,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   }
   node.append(head);
   if (!shared) {
-    const tools = controls(state, row.id);
+    const tools = controls(state, row.id, rsEligible(row) ? row : null);
     if (!compact) {
       const actions = div("chart-actions");
       const drilldown = head.querySelector(".drilldown");
@@ -1605,7 +1673,10 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   const readout = el("p", "차트를 불러오는 중입니다.", { class: "readout" });
   node.append(canvas, readout, footer);
   const requestGeneration = generation;
-  (shared || getHistory(row).then(series => ({ [row.id]: series[state.period] }))).then(result => {
+  const wantsRs = !shared && rsOverlay && rsEligible(row);
+  const priceResult = shared || getHistory(row).then(series => ({ [row.id]: series[state.period] }));
+  const rsResult = wantsRs ? getRs(row).catch(() => ({ available: false, failed: true })) : null;
+  Promise.all([priceResult, rsResult]).then(([result, rsData]) => {
     if (requestGeneration !== generation || !canvas.isConnected) return;
     const bars = result[row.id];
     if (!bars?.length) {
@@ -1613,7 +1684,10 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout);
+    const rs = !rsData ? null : rsData.available
+      ? { values: rsForBars(bars, state.period, rsData) }
+      : { values: null, note: rsData.failed ? "RS를 불러오지 못했습니다" : "RS 기록 없음" };
+    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
   });
@@ -1690,7 +1764,7 @@ function breakoutPrice(value, currency) {
   return currency ? label + " " + currency : label;
 }
 
-function plot(canvas, output, rows, scale, period, axis, breakout) {
+function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   const weekly = period === "weekly";
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
   const priceAverage = weekly ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), 50);
@@ -1702,6 +1776,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
   let drag = null;
   let resize = null;
   let priceAxisWidth = 52;
+  const rsValues = rs?.values ?? null;
+  const rsInset = rsValues ? rsAxisWidth : 0;
   let cursorY = null;
   const context = canvas.getContext("2d");
   function renderPlot() {
@@ -1717,7 +1793,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
     canvas.width = width * ratio;
     canvas.height = height * ratio;
     context.scale(ratio, ratio);
-    const right = width - 12, top = 8, bottom = height * .74;
+    const right = width - 12 - rsInset, top = 8, bottom = height * .74;
     const range = axis.range;
     const cursor = weekly || (axis.cursor >= range[0] && axis.cursor <= range[1]) ? axis.cursor : null;
     const span = range[1] - range[0] || (weekly ? 86400000 : 1);
@@ -1797,6 +1873,42 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       context.fillRect(at - candle / 2, volumeY(volume), candle, volumeBase - volumeY(volume));
       context.globalAlpha = 1;
     }
+    // Right axis: 1-99 linear and independent of the price scale; no horizontal reference lines.
+    function drawRs() {
+      const toY = value => bottom - (value - 1) / 98 * (bottom - top);
+      context.save();
+      context.lineWidth = 2.25;
+      context.strokeStyle = rsColor;
+      context.lineJoin = "round";
+      let previous = null;
+      for (const bar of data) {
+        const point = rsValues[indexFor.get(bar)];
+        if (!point || point[0] === null) { previous = null; continue; }
+        const at = [x(bar), toY(point[0])];
+        if (previous) {
+          context.setLineDash(point[1] === "estimated" ? [4, 3] : []);
+          context.beginPath();
+          context.moveTo(...previous);
+          context.lineTo(...at);
+          context.stroke();
+        }
+        previous = at;
+      }
+      context.restore();
+      context.fillStyle = rsColor;
+      context.font = "11px system-ui";
+      context.textAlign = "left";
+      for (const mark of [1, 25, 50, 75, 99]) context.fillText(String(mark), right + 5, toY(mark) + 4);
+      const shown = data.map(bar => rsValues[indexFor.get(bar)]).filter(point => point && point[0] !== null).at(-1);
+      if (!shown) { delete canvas.dataset.rsLatest; return; }
+      canvas.dataset.rsLatest = String(shown[0]);
+      const boxY = Math.max(top, Math.min(bottom - 14, toY(shown[0]) - 7));
+      context.beginPath();
+      context.rect(right + 2, boxY, rsAxisWidth - 3, 14);
+      context.fill();
+      context.fillStyle = "#fff";
+      context.fillText(String(shown[0]), right + 5, boxY + 11);
+    }
     function drawAverage(values, color, toY) {
       context.strokeStyle = color;
       context.lineWidth = 1.5;
@@ -1811,6 +1923,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       context.stroke();
     }
     drawAverage(priceAverage, "#63b0fa", y);
+    if (rsValues) drawRs();
     drawAverage(volumeAverage, "#d97706", volumeY);
     if (breakout > 0) {
       context.strokeStyle = "#1d5aac";
@@ -1857,17 +1970,23 @@ function plot(canvas, output, rows, scale, period, axis, breakout) {
       }
     }
     const index = indexFor.get(bar);
+    const rsPoint = rsValues?.[index] ?? null;
+    const rsText = !rs ? "" : !rsValues ? " · " + rs.note
+      : rsPoint && rsPoint[0] !== null
+        ? " · RS " + rsPoint[0] + (rsPoint[1] === "estimated"
+          ? " (추정" + (rsPoint[2] !== null ? " · 산출 " + rsPoint[2] + "%" : "") + ")" : " (확정)")
+        : " · RS 산출 없음";
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
       " · 종 " + number(bar[4]) + " (" + pct(change) + ") · 거래량 " + number(bar[5]) +
       " · " + (weekly ? "30주선" : "50일선") + " " + number(priceAverage[index]) +
-      " · " + (weekly ? "10주" : "50일") + " 거래량 평균 " + number(volumeAverage[index]);
+      " · " + (weekly ? "10주" : "50일") + " 거래량 평균 " + number(volumeAverage[index]) + rsText;
   }
   const ratio = event => {
     const rect = canvas.getBoundingClientRect();
     return Math.max(0, Math.min(1, (event.clientX - rect.left - priceAxisWidth - 3)
-      / Math.max(1, rect.width - priceAxisWidth - 18)));
+      / Math.max(1, rect.width - priceAxisWidth - 18 - rsInset)));
   };
   canvas.addEventListener("pointerdown", event => {
     if (event.button !== 0 || event.pointerType === "touch") return;

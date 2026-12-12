@@ -4,7 +4,8 @@ GSR records a daily market-relative strength rating for every eligible stock,
 for later use with the price chart. It is an IBD-style in-house formula
 (`gsr-rs-v1`), **not** the official IBD Relative Strength Rating. It does not
 change Stage, breakout-watch or study-candidate rules, collectors, schedules,
-charts, lists, filters, sorting or MCP tools. Implementation:
+lists, filters, sorting or MCP tools. The chart overlay is described under
+[Price chart overlay](#price-chart-overlay). Implementation:
 [`sites/rs_rating.py`](../sites/rs_rating.py).
 
 ## Formula
@@ -97,6 +98,11 @@ charts, lists, filters, sorting or MCP tools. Implementation:
   a reviewed `include` event — starting a new period on that date. Reappearing in
   a snapshot never releases a verified exclusion, and an exclusion record older
   than a later verified inclusion is ignored.
+- **Inclusion does not depend on price collection**: a verified new member (on the
+  verified list) or re-inclusion enters the population from its effective date even
+  when collection has no row or price for it that day. It counts as a member and is
+  recorded as missing (`absent_from_snapshot`); confirmed scores and earlier
+  populations are not changed, and the later arrival of its rows adds no second period.
 - **No automatic acceptance**: a listing missing without a verified record stays
   a member, counted as missing and recorded as `absent_from_snapshot`. More than
   2% of the population absent holds the session (`universe_incomplete`). The earlier
@@ -150,6 +156,33 @@ return, population size and ID, formula version, status and record type.
 and writes a flat CSV with these columns. One object may hold up to 16 MiB;
 the run stops with an error above 15 MiB (about two years of US actual
 records at the current universe), when files should be split by year.
+
+## Price chart overlay
+
+The Site price chart of an individual stock (list, 3×3, search, favorites,
+Stage 2 and study candidates) can show the stock's RS line. It is not offered
+for ETFs, crypto assets, pension ETFs or the comparison view.
+
+- **Toggle**: an `RS` switch beside the log switch with the same design; off by
+  default; the choice is kept in this browser. Off hides the line and the right
+  axis, and no RS request is made.
+- **Axes**: left axis stays the price axis; the right axis is RS only, fixed 1-99
+  and linear whatever the price scale; its labels (1, 25, 50, 75, 99) have no
+  horizontal reference lines; the latest RS value is shown on the right axis.
+  No separate panel; the chart height and layout are unchanged.
+- **Values**: daily chart = that day's rating; weekly chart = the rating of the
+  week's last trading day. Confirmed ratings are solid, restored estimates
+  dashed. Days without a rating (collection gap, held or missing session) are not
+  connected. The readout under the chart shows the value and its status at the
+  crosshair (estimates also show the population ratio).
+- **Early estimates**: estimated sessions before `quality.population_complete_from`
+  (first session with at least 90% of the eligible population) are hidden. A
+  market with no such date shows every estimate, each with its population ratio.
+- **Data**: `GET /api/rs-rating?id=<chart id>` (signed-in users, same access as the
+  price history) reads the existing private files of the stock's market and returns
+  only that listing's series; the browser asks only for the selected stock while
+  the switch is on and keeps the answer per listing. Nothing is collected or
+  written for the chart; the formula and confirmed records are unchanged.
 
 ## Reviewed events file
 

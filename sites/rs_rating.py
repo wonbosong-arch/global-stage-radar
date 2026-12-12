@@ -493,7 +493,9 @@ def update_roster(document, universe, as_of, listed, removals, events):
     of the market) that no longer contains it. A listing missing from a snapshot but still on
     the verified list is a collection gap and stays a member. Without a verified list the roster
     is kept. A closed listing returns only through a verified inclusion (verified list or reviewed
-    event), never by reappearing in a snapshot. Every period is kept.
+    event), never by reappearing in a snapshot. A verified inclusion (new or re-included) counts
+    in the population whether or not collection produced a row or price for it: it is a member
+    that is recorded as missing. Every period is kept.
     """
     roster = migrate_roster(document, universe)
     today = as_of.isoformat()
@@ -522,16 +524,18 @@ def update_roster(document, universe, as_of, listed, removals, events):
         if member and (is_open(member) or any(p.get("source") == source and p.get("from") == event["effective"]
                                               for p in member["periods"])):
             continue
-        if event["listing"] in universe:
-            open_period(document, today, roster, event["listing"], event["effective"], source)
+        # A verified inclusion does not depend on price collection: without a row it counts as missing.
+        open_period(document, today, roster, event["listing"], event["effective"], source)
     document["revision"] = (listed or {}).get("revision", document.get("revision"))
     if listed is None:
         return roster  # no verified member list: the existing population stays
     eligible = set(listed["eligible"])
     revision = listed["revision"]
-    for listing in sorted(universe):
-        member = roster[listing]
-        if listing in eligible and not is_open(member) and member["periods"][-1].get("closed_by", "").startswith("roster_list:"):
+    for listing in sorted(eligible):
+        member = roster.get(listing)
+        if member is None:  # newly verified member: in the population even if collection has no row for it yet
+            open_period(document, today, roster, listing, today, "roster_list:" + revision)
+        elif not is_open(member) and member["periods"][-1].get("closed_by", "").startswith("roster_list:"):
             open_period(document, today, roster, listing, today, "roster_list:" + revision)
     removable = sorted(listing for listing, member in roster.items()
                        if is_open(member) and listing not in universe and listing not in eligible)
