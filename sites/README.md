@@ -195,9 +195,8 @@ Verify the signaled SHA is on `data-validation-mvp` and has passed the applicabl
 required GitHub checks. Use pull-request checks for path-filtered workflows and
 integration checks where configured. Pending checks delay publication. A failed or
 unverifiable required check blocks it. Use the signaled revision for all release
-inputs and never substitute a newer branch head. If the branch has advanced or
-a newer release is already published, require a newly validated completion
-signal. The operating Site's source history records the integration SHA separately
+inputs and never substitute a newer branch head. A newer successful production release supersedes
+an older signal. The operating Site's source history records the integration SHA separately
 from the Site source commit SHA.
 
 Compare with the last successfully published integration revision. Build and
@@ -206,7 +205,8 @@ matching saved version or in-flight deployment. Recheck the integration head
 and operating version immediately before publication and use fast-forward Site
 source updates. If a snapshot refresh is required, dispatch the existing
 snapshot publisher with its `integration_sha` input set to the signaled SHA.
-The workflow verifies the dispatch revision and uses that immutable checkout.
+The workflow verifies integration ancestry at dispatch and uses that immutable
+checkout.
 Scheduled collection and the corresponding automatic snapshot refresh continue
 independently. Never run a price collector for a Worker release.
 
