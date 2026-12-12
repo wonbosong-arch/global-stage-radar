@@ -106,12 +106,14 @@ routing/model switching; separate API costs or external routers require approval
 After all changes are implemented, all related PRs are merged into
 `data-validation-mvp`, and the applicable checks on the final integration
 commit pass, Claude Code and Codex send one `deploy-ready <full integration SHA>`
-signal when the task requires an authorized production Sites release. Use a new
-single-line top-level comment in [PR #399](https://github.com/wonbosong-arch/global-stage-radar/pull/399)
-using an authenticated GitHub account with repository write access.
-Keep intermediate merges, interrupted tasks, failed or unverified checks, and
-work that needs no production release silent. See the
+signal when the task requires an authorized production Sites release. Post a new
+top-level comment in [PR #399](https://github.com/wonbosong-arch/global-stage-radar/pull/399)
+using an authenticated GitHub account with repository write access. Codex sends
+the single line. Claude Code sends the same line with its automatic signature
+if the client appends it. Follow the exact formats in the
 [production release procedure](sites/README.md#production-worker-releases).
+Keep intermediate merges, interrupted tasks, failed or unverified checks, and
+work that needs no production release silent.
 
 ## Browser use
 
