@@ -187,6 +187,18 @@ class JapanTopixResearchTests(TestCase):
             refresh_topix(store, NOW, TARGET, TARGET, 0, 500)
         outputs.assert_not_called()
 
+    def test_restated_histories_alone_do_not_mark_scheduled_close_incomplete(self):
+        store = Mock()
+        roster = roster_for(workbook(), {"1001", "1002"})
+        roster["scheduled"] = True
+        store.get.side_effect = [(json.dumps(roster).encode(), '"roster"'), (None, None)]
+        with patch("refresh_japan_candidate_prices.monotonic", return_value=500), \
+             patch("refresh_japan_candidate_prices.write_step_outputs") as outputs, \
+             patch("refresh_japan_candidate_prices.refresh_private_stocks") as refresh:
+            refresh.return_value = {"1002": "restated_adjusted_history"}
+            refresh_topix(store, NOW, TARGET, TARGET, 0, 500)
+        outputs.assert_not_called()
+
     def test_topix_keeps_conflicts_and_no_overlap_out_of_the_saved_snapshot(self):
         from collections import Counter
         from gzip import compress
