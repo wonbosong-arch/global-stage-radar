@@ -47,6 +47,9 @@ CSV templates are in `data/`. Price history should include each stock and the be
 - Study-candidate stocks are recorded when they first appear and their first
   closing breakout is followed with a simulated trade; see
   [study-candidate outcome tracking](docs/study-tracking.md).
+- A daily IBD-style RS Rating (1–99, in-house formula, not the official IBD
+  Rating) is recorded per market for all eligible stocks; see
+  [RS Rating](docs/rs-rating.md).
 
 ## Data operating policy
 

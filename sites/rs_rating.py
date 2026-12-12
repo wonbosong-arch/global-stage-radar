@@ -1,0 +1,581 @@
+"""GSR RS Rating: daily market-relative strength ratings (1-99) per market.
+
+IBD-style in-house formula, not the official IBD Rating. For each market
+session T the four quarter returns of the saved adjusted daily closes are
+weighted 40/20/20/20 and ranked within each market's eligible stocks. Only
+closes on or before T are used. Actual daily records are confirmed once from
+each published snapshot and never rewritten; history restored from current
+holdings is stored separately as an estimate. See docs/rs-rating.md.
+"""
+from argparse import ArgumentParser
+from bisect import bisect_right
+from calendar import monthrange
+from datetime import date, datetime, timedelta, timezone
+from gzip import compress, decompress
+from hashlib import sha256
+import json
+from math import floor, isfinite
+import os
+from pathlib import Path
+import statistics
+import sys
+import time
+
+from favorite_assets import asset_id
+
+SCHEMA = "gsr-rs-rating/1"
+FORMULA_VERSION = "gsr-rs-v1"
+WEIGHTS = (0.4, 0.2, 0.2, 0.2)  # latest quarter first
+QUARTER_MONTHS = 3
+REFERENCE_TOLERANCE_DAYS = 14  # a reference close older than this before its target date is stale
+MIN_POPULATION = 20
+COVERAGE_MIN = 0.98  # share of recently active, rateable stocks that must have the session's close
+MISSING_AFTER_SESSIONS = 5  # a held session is closed as missing once this many later sessions exist
+UNIVERSE_DROP = 0.9  # a universe below 90% of the accepted one is held ...
+UNIVERSE_DROP_DAYS = 3  # ... until it has persisted this many calendar days
+SPLIT_TOLERANCE = 0.015
+TIE_DIGITS = 10
+MAX_OBJECT_BYTES = 15 * 1024 * 1024  # the Site writer accepts 16 MiB per object
+MARKETS = {  # market code -> (exchanges, trading calendar)
+    "us": (("NAS", "NYS", "AMS"), "XNYS"),
+    "kr": (("KRX",), "XKRX"),
+    "jp": (("TSE",), "XTKS"),
+    "cn": (("SHS", "SZS"), "XSHG"),
+    "hk": (("HKS",), "XHKG"),
+}
+EXCHANGE_MARKET = {exchange: market for market, (exchanges, _) in MARKETS.items() for exchange in exchanges}
+KINDS = ("actual", "estimated", "populations")
+HELD_REASONS = ("insufficient_history", "missing_close", "stale_reference", "price_integrity")
+
+
+def object_key(market, kind):
+    return f"rs_rating_{market}_{kind}.json.gz"
+
+
+# ---------------------------------------------------------------------------
+# Formula
+
+
+def months_back(day, months):
+    """Same calendar day `months` earlier, clamped to that month's last day."""
+    index = day.year * 12 + day.month - 1 - months
+    year, month = divmod(index, 12)
+    month += 1
+    return date(year, month, min(day.day, monthrange(year, month)[1]))
+
+
+def weighted_return(r1, r2, r3, r4):
+    return sum(weight * value for weight, value in zip(WEIGHTS, (r1, r2, r3, r4)))
+
+
+def ratings(values):
+    """Map {listing: weighted return} to 1-99 by percentile within the population.
+
+    rating = 1 + floor(98 * below / (N - 1)), where `below` counts strictly lower
+    weighted returns. Equal returns share one rating; the lowest gets 1 and the
+    highest 99.
+    """
+    keyed = {listing: round(value, TIE_DIGITS) for listing, value in values.items()}
+    ordered = sorted(keyed.values())
+    span = len(ordered) - 1
+    result = {}
+    for listing, value in keyed.items():
+        below = bisect_left_value(ordered, value)
+        result[listing] = 99 if span == 0 else 1 + floor(98 * below / span)
+    return result
+
+
+def bisect_left_value(ordered, value):
+    low, high = 0, len(ordered)
+    while low < high:
+        middle = (low + high) // 2
+        if ordered[middle] < value:
+            low = middle + 1
+        else:
+            high = middle
+    return low
+
+
+def split_like(previous, current):
+    """A one-day close ratio within 1.5% of n or 1/n (n = 2..20) looks like an unadjusted split."""
+    ratio = current / previous
+    return any(abs(ratio / target - 1) <= SPLIT_TOLERANCE
+               for n in range(2, 21) for target in (n, 1 / n))
+
+
+class Closes:
+    """Positive saved daily closes of one listing, sorted by date."""
+
+    def __init__(self, daily):
+        closes = {}
+        for bar in daily or ():
+            try:
+                day = date.fromisoformat(str(bar[0])[:10])
+                close = float(bar[4])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if isfinite(close) and close > 0:
+                closes[day] = close
+        self.dates = sorted(closes)
+        self.values = [closes[day] for day in self.dates]
+        self.lookup = closes
+        self.jumps = [self.dates[i] for i in range(1, len(self.dates))
+                      if split_like(self.values[i - 1], self.values[i])]
+
+    def on_or_before(self, day):
+        """(date, close) of the last saved close at or before `day`; never a later one."""
+        index = bisect_right(self.dates, day)
+        return (self.dates[index - 1], self.values[index - 1]) if index else (None, None)
+
+    def jump_between(self, start, end):
+        """Any split-like jump on a date d with start < d <= end."""
+        index = bisect_right(self.jumps, start)
+        return index < len(self.jumps) and self.jumps[index] <= end
+
+
+def evaluate(closes, session):
+    """Weighted return of one listing at `session`, or (None, held reason)."""
+    if session not in closes.lookup:
+        return None, "missing_close"
+    references = [(session, closes.lookup[session])]
+    for quarter in range(1, 5):
+        target = months_back(session, QUARTER_MONTHS * quarter)
+        day, close = closes.on_or_before(target)
+        if day is None:
+            return None, "insufficient_history"
+        if (target - day).days > REFERENCE_TOLERANCE_DAYS:
+            return None, "stale_reference"
+        references.append((day, close))
+    if closes.jump_between(references[-1][0], session):
+        return None, "price_integrity"
+    prices = [close for _, close in references]
+    quarters = [prices[i] / prices[i + 1] - 1 for i in range(4)]
+    return weighted_return(*quarters), None
+
+
+def has_history(closes, session):
+    return closes.on_or_before(months_back(session, 12))[0] is not None
+
+
+def population_id(market, session, members):
+    digest = sha256("\n".join(sorted(members)).encode()).hexdigest()[:12]
+    return f"{market}:{session.isoformat()}:{digest}"
+
+
+def compute_session(market, session, universe):
+    """Rate one market session from a {listing: Closes} universe.
+
+    Returns a dict with status `rated` or `held` (with a reason) plus the
+    weighted returns, ratings and per-listing held reasons.
+    """
+    window_start = session - timedelta(days=REFERENCE_TOLERANCE_DAYS)
+    weighted, held = {}, {}
+    expected = present = 0
+    for listing, closes in universe.items():
+        recent, _ = closes.on_or_before(session)
+        active = recent is not None and recent >= window_start
+        if active and has_history(closes, session):
+            expected += 1
+            present += session in closes.lookup
+        value, reason = evaluate(closes, session)
+        if reason:
+            held[listing] = reason
+        else:
+            weighted[listing] = value
+    result = {"session": session.isoformat(), "expected": expected, "present": present,
+              "weighted": weighted, "held": held}
+    if expected == 0 or present / expected < COVERAGE_MIN:
+        return {**result, "status": "held", "reason": "collection_incomplete"}
+    if len(weighted) < MIN_POPULATION:
+        return {**result, "status": "held", "reason": "population_too_small"}
+    return {**result, "status": "rated", "reason": None, "ratings": ratings(weighted),
+            "population_id": population_id(market, session, weighted)}
+
+
+# ---------------------------------------------------------------------------
+# Universe from the published snapshot
+
+
+def eligible_universe(catalog, bars):
+    """{market: {listing: Closes}} for GSR stocks; one series per listing (operating first)."""
+    universe = {market: {} for market in MARKETS}
+    for row in sorted(catalog["rows"], key=lambda row: row.get("scope") != "operating"):
+        market = EXCHANGE_MARKET.get(str(row.get("exchange") or "").upper())
+        if (row.get("asset_type_norm") != "stock" or market is None or row.get("broker_tradable") is False):
+            continue
+        listing = asset_id(row)
+        if listing in universe[market]:
+            continue
+        saved = bars.get(row.get("id")) or {}
+        universe[market][listing] = Closes(saved.get("daily"))
+    return universe
+
+
+def market_sessions(market, start, end):
+    """Calendar sessions start <= day <= end of the market's exchange."""
+    if end < start:
+        return []
+    import exchange_calendars as xcals
+    calendar = xcals.get_calendar(MARKETS[market][1])
+    first = max(start, calendar.first_session.date())
+    last = min(end, calendar.last_session.date())
+    if last < first:
+        return []
+    return [stamp.date() for stamp in calendar.sessions_in_range(first, last)]
+
+
+def latest_data_day(universe, as_of):
+    days = [closes.on_or_before(as_of)[0] for closes in universe.values()]
+    days = [day for day in days if day]
+    return max(days) if days else None
+
+
+# ---------------------------------------------------------------------------
+# Stored documents (columnar: one asset list, per-session index arrays)
+
+
+def empty_document(market, kind):
+    return {"schema": SCHEMA, "market": market, "kind": kind, "formula_version": FORMULA_VERSION,
+            "assets": [], "sessions": {}}
+
+
+def store_session(document, result, extra):
+    """Columnar session entry: indices into document['assets'] (appended, never reordered)."""
+    index = {listing: position for position, listing in enumerate(document["assets"])}
+
+    def position(listing):
+        if listing not in index:
+            index[listing] = len(document["assets"])
+            document["assets"].append(listing)
+        return index[listing]
+
+    entry = {"status": result["status"], "reason": result["reason"],
+             "coverage": [result["present"], result["expected"]], **extra}
+    if result["status"] in {"confirmed", "estimated"}:
+        members = sorted(result["weighted"], key=position)
+        entry.update(population_id=result["population_id"], population_size=len(members),
+                     i=[position(m) for m in members],
+                     r=[result["ratings"][m] for m in members],
+                     w=[round(result["weighted"][m] * 100, 6) for m in members])
+    held = {}
+    for listing, reason in sorted(result["held"].items()):
+        held.setdefault(reason, []).append(position(listing))
+    entry["held"] = held
+    document["sessions"][result["session"]] = entry
+    return entry
+
+
+def members_of(document, entry):
+    return {document["assets"][i] for i in entry.get("i", ())}
+
+
+def population_events(document):
+    """Population change history derived from stored sessions (deterministic, rerun-safe)."""
+    events, previous = [], None
+    for session in sorted(document["sessions"]):
+        entry = document["sessions"][session]
+        if "i" not in entry:
+            continue
+        members = members_of(document, entry)
+        reasons = {document["assets"][i]: reason for reason, items in entry.get("held", {}).items() for i in items}
+        event = {"session": session, "population_id": entry["population_id"], "size": len(members)}
+        if previous is not None:
+            event["added"] = sorted(members - previous)
+            event["removed"] = [[listing, reasons.get(listing, "not_in_universe")]
+                                for listing in sorted(previous - members)]
+        events.append(event)
+        previous = members
+    return events
+
+
+def populations_document(market, actual, estimated):
+    return {"schema": SCHEMA, "market": market, "kind": "populations", "formula_version": FORMULA_VERSION,
+            "actual": population_events(actual) if actual else [],
+            "estimated": population_events(estimated) if estimated else []}
+
+
+def encode(document):
+    return compress(json.dumps(document, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                               separators=(",", ":")).encode(), mtime=0)
+
+
+def decode(payload):
+    document = json.loads(decompress(payload))
+    if document.get("schema") != SCHEMA:
+        raise ValueError("Unknown RS Rating schema")
+    return document
+
+
+# ---------------------------------------------------------------------------
+# Daily update
+
+
+def accept_universe(document, universe, as_of):
+    """Guard against a temporarily truncated universe; True when new sessions may be confirmed."""
+    size = len(universe)
+    accepted = document.get("universe")
+    if accepted and size < UNIVERSE_DROP * accepted["size"]:
+        drop = document.get("universe_drop")
+        if not drop or drop["size"] != size:
+            drop = document["universe_drop"] = {"size": size, "first_seen": as_of.isoformat()}
+        if (as_of - date.fromisoformat(drop["first_seen"])).days < UNIVERSE_DROP_DAYS:
+            return False
+    document.pop("universe_drop", None)
+    document["universe"] = {"size": size, "id": sha256("\n".join(sorted(universe)).encode()).hexdigest()[:12]}
+    return True
+
+
+def update_actual(document, market, universe, as_of, snapshot, now):
+    """Confirm new sessions once; held sessions are retried and closed as missing later."""
+    latest = latest_data_day(universe, as_of)
+    if latest is None:
+        return document
+    document.setdefault("actual_start", latest.isoformat())
+    start = date.fromisoformat(document["actual_start"])
+    allowed = accept_universe(document, universe, as_of)
+    calendar = market_sessions(market, start, latest)
+    for position, session in enumerate(calendar):
+        key = session.isoformat()
+        entry = document["sessions"].get(key)
+        if entry and entry["status"] in {"confirmed", "missing"}:
+            continue  # confirmed history is never rewritten
+        later = len(calendar) - position - 1
+        result = compute_session(market, session, universe) if allowed else {
+            "session": key, "status": "held", "reason": "universe_drop", "expected": 0, "present": 0,
+            "weighted": {}, "held": {}}
+        extra = {"checked_at": now, "snapshot": snapshot["id"], "source_commit": snapshot.get("source_commit")}
+        if result["status"] == "rated":
+            result["status"] = "confirmed"
+            extra["confirmed_at"] = now
+        elif later >= MISSING_AFTER_SESSIONS:
+            result["status"] = "missing"
+        if entry and result["status"] == "held" and entry.get("reason") == result["reason"] \
+                and entry.get("coverage") == [result["present"], result["expected"]]:
+            continue  # nothing new; keep the earlier check
+        store_session(document, result, extra)
+    return document
+
+
+def build_estimated(market, universe, end, now, snapshot):
+    """Restore sessions before the first actual record from the current universe (estimate)."""
+    document = empty_document(market, "estimated")
+    document.update(record_type="estimated_current_universe", generated_at=now, snapshot=snapshot["id"],
+                    source_commit=snapshot.get("source_commit"), universe_size=len(universe), end=end.isoformat())
+    firsts = [closes.dates[0] for closes in universe.values() if closes.dates]
+    if not firsts:
+        return document
+    start = months_back(min(firsts), -12)  # the first session that can have a 12-month reference
+    skipped = 0
+    for session in market_sessions(market, start, end - timedelta(days=1)):
+        result = compute_session(market, session, universe)
+        if result["status"] == "rated":
+            result["status"] = "estimated"
+            store_session(document, result, {})
+        elif document["sessions"]:
+            store_session(document, {**result, "status": "missing"}, {})
+        else:
+            skipped += 1  # before the first rateable session: counted, not stored
+    document["start"] = min(document["sessions"], default=None)
+    document["sessions_before_start"] = skipped
+    return document
+
+
+def update_market(market, documents, universe, as_of, snapshot, now):
+    """Return updated {kind: document} for one market (inputs unchanged)."""
+    actual = documents.get("actual") or empty_document(market, "actual")
+    actual.setdefault("record_type", "actual")
+    actual = update_actual(json.loads(json.dumps(actual)), market, universe, as_of, snapshot, now)
+    estimated = documents.get("estimated")
+    if actual.get("actual_start") and (not estimated or estimated.get("formula_version") != FORMULA_VERSION
+                                       or estimated.get("end") != actual["actual_start"]):
+        estimated = build_estimated(market, universe, date.fromisoformat(actual["actual_start"]), now, snapshot)
+    return {"actual": actual, "estimated": estimated,
+            "populations": populations_document(market, actual, estimated)}
+
+
+def summarize(market, documents, universe, sizes=None):
+    """Counts only (safe for public logs)."""
+    actual, estimated = documents["actual"], documents["estimated"] or {"sessions": {}, "assets": []}
+    statuses = {}
+    for entry in actual["sessions"].values():
+        statuses[entry["status"]] = statuses.get(entry["status"], 0) + 1
+    confirmed = [s for s in sorted(actual["sessions"]) if actual["sessions"][s]["status"] == "confirmed"]
+    latest = actual["sessions"][confirmed[-1]] if confirmed else None
+    rated_days = {}
+    population = []
+    for document, kind in ((estimated, "estimated"), (actual, "confirmed")):
+        for session in sorted(document["sessions"]):
+            entry = document["sessions"][session]
+            if entry["status"] != kind:
+                continue
+            population.append((session, entry["population_size"]))
+            for i in entry["i"]:
+                rated_days[document["assets"][i]] = rated_days.get(document["assets"][i], 0) + 1
+    lengths = sorted(rated_days.values())
+    held_now = {reason: len(items) for reason, items in (latest or {}).get("held", {}).items()}
+    sizes_only = [size for _, size in population]
+    report = {
+        "eligible": len(universe),
+        "rated_latest": latest["population_size"] if latest else 0,
+        "latest_confirmed": confirmed[-1] if confirmed else None,
+        "actual_start": actual.get("actual_start"),
+        "actual_sessions": statuses,
+        "estimated_start": estimated.get("start"),
+        "estimated_sessions": sum(e["status"] == "estimated" for e in estimated["sessions"].values()),
+        "estimated_missing_sessions": sum(e["status"] == "missing" for e in estimated["sessions"].values()),
+        "records_estimated": sum(e.get("population_size", 0) for e in estimated["sessions"].values()),
+        "records_actual": sum(actual["sessions"][s]["population_size"] for s in confirmed),
+        "series_length": ({"listings": len(lengths), "min": lengths[0], "median": statistics.median(lengths),
+                           "max": lengths[-1]} if lengths else None),
+        "population": ({"first": population[0], "last": population[-1], "min": min(sizes_only),
+                        "max": max(sizes_only)} if population else None),
+        "held_latest": held_now,
+        "not_in_any_population": len(universe) - len(rated_days),
+    }
+    if report["eligible"]:
+        report["rated_latest_pct"] = round(100 * report["rated_latest"] / report["eligible"], 1)
+    if sizes:
+        report["bytes"] = sizes
+    return report
+
+
+def records_csv(documents_by_market):
+    """Flat CSV (one row per listing and session) for portability."""
+    import csv
+    import io
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(("asset_id", "market", "session", "rs_rating", "weighted_return_pct", "population_size",
+                     "population_id", "formula_version", "status", "record_type"))
+    for market, documents in sorted(documents_by_market.items()):
+        for kind in ("estimated", "actual"):
+            document = documents.get(kind)
+            if not document:
+                continue
+            record_type = "estimated_current_universe" if kind == "estimated" else "actual"
+            for session in sorted(document["sessions"]):
+                entry = document["sessions"][session]
+                for i, rating, weighted in zip(entry.get("i", ()), entry.get("r", ()), entry.get("w", ())):
+                    writer.writerow((document["assets"][i], market, session, rating, weighted,
+                                     entry["population_size"], entry["population_id"],
+                                     document["formula_version"], entry["status"], record_type))
+                for reason, items in sorted(entry.get("held", {}).items()):
+                    for i in items:
+                        writer.writerow((document["assets"][i], market, session, "", "", "", "",
+                                         document["formula_version"], "held:" + reason, record_type))
+    return output.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Storage
+
+
+class LocalStore:
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def load(self, key):
+        path = self.directory / key
+        return (decode(path.read_bytes()), "local") if path.exists() else (None, None)
+
+    def save(self, key, payload, previous):
+        (self.directory / key).write_bytes(payload)
+
+
+class SiteStore:
+    """Owner-private RS Rating files on the Site writer API (same path family as study tracking)."""
+
+    def __init__(self, credentials):
+        from sites.upload import writer_config
+        import requests
+        self.requests = requests
+        self.origin, self.headers = writer_config(credentials)
+
+    def load(self, key):
+        response = self.requests.get(self.origin + "/api/ingest/tracking-source/" + key, headers=self.headers,
+                                     timeout=(8, 60), allow_redirects=False)
+        if response.status_code == 404 and response.json() == {"missing": True}:
+            return None, None
+        if response.status_code == 400:
+            raise LookupError("The Site Worker does not accept the RS Rating path yet")
+        if response.status_code != 200 or not response.headers.get("ETag"):
+            raise RuntimeError(f"RS Rating read failed (HTTP {response.status_code})")
+        return decode(response.content), response.headers["ETag"]
+
+    def save(self, key, payload, previous):
+        condition = {"If-Match": previous} if previous else {"If-None-Match": "*"}
+        response = self.requests.put(
+            self.origin + "/api/ingest/tracking-source/" + key, data=payload, timeout=(8, 120),
+            allow_redirects=False, headers={**self.headers, **condition, "X-Radar-SHA256": sha256(payload).hexdigest()})
+        if response.status_code != 200 or response.json() != {"stored": True}:
+            raise RuntimeError(f"RS Rating write failed (HTTP {response.status_code})")
+
+
+def read_bundle(path):
+    from sites.study_tracking import read_bundle as read
+    return read(path)
+
+
+def run(bundle, store, now, *, markets=None):
+    started = time.monotonic()
+    snapshot_id, catalog, bars = read_bundle(bundle)
+    as_of = date.fromisoformat(catalog["as_of"][:10])
+    snapshot = {"id": snapshot_id, "source_commit": catalog.get("source_commit")}
+    universes = eligible_universe(catalog, bars)
+    reports, results = {}, {}
+    for market in markets or MARKETS:
+        universe = universes[market]
+        if not universe:
+            reports[market] = {"eligible": 0, "skipped": "no_eligible_stocks_in_snapshot"}
+            continue
+        market_started = time.monotonic()
+        loaded = {kind: store.load(object_key(market, kind)) for kind in KINDS}
+        documents = update_market(market, {k: v[0] for k, v in loaded.items()}, universe, as_of, snapshot, now)
+        sizes, written = {}, []
+        for kind in KINDS:
+            previous, etag = loaded[kind]
+            payload = encode(documents[kind])
+            sizes[kind] = len(payload)
+            if len(payload) > MAX_OBJECT_BYTES:
+                raise RuntimeError(f"RS Rating {market}/{kind} is near the 16 MiB private object limit")
+            if previous is not None and encode(previous) == payload:
+                continue  # rerun on the same snapshot: nothing to write
+            store.save(object_key(market, kind), payload, etag)
+            written.append(kind)
+        results[market] = documents
+        reports[market] = {**summarize(market, documents, universe, sizes), "written": written,
+                           "seconds": round(time.monotonic() - market_started, 1)}
+    return results, {"snapshot_as_of": catalog["as_of"], "formula_version": FORMULA_VERSION,
+                     "seconds": round(time.monotonic() - started, 1), "markets": reports}
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    location = parser.add_mutually_exclusive_group(required=True)
+    location.add_argument("--site", action="store_true", help="Read and write the private Site store")
+    location.add_argument("--dir", type=Path, help="Local directory for checks")
+    parser.add_argument("--csv", type=Path, help="Also write a flat CSV export (local checks only)")
+    args = parser.parse_args()
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    if args.site:
+        store = SiteStore(os.environ)
+        try:
+            store.load(object_key("us", "actual"))
+        except LookupError as error:
+            # The Worker release that adds the private path follows the merge.
+            print(f"::warning::RS Rating skipped: {error}")
+            return 0
+    else:
+        store = LocalStore(args.dir)
+    results, report = run(args.bundle, store, now)
+    if args.csv:
+        args.csv.write_text(records_csv(results), encoding="utf-8")
+    # Counts only: the public Actions log never lists private listings.
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

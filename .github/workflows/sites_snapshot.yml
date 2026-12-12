@@ -88,3 +88,13 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: PYTHONPATH=. python -m sites.study_tracking "$RUNNER_TEMP/radar-sites-snapshot" --site
+      - name: Record daily RS Rating
+        # Confirms each market's new sessions from the published snapshot; never blocks publication.
+        if: steps.failed_collection.outputs.blocked != 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: PYTHONPATH=. python -m sites.rs_rating "$RUNNER_TEMP/radar-sites-snapshot" --site

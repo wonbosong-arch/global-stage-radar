@@ -219,7 +219,8 @@ const japanSourcePath = /^\/api\/ingest\/japan-source\/(japan_candidate_prices\.
 const pensionSourcePath = /^\/api\/ingest\/pension-source\/(pension_etf_list\.csv|pension_etf_prices_[0-7]\.csv\.gz|pension_etf_status\.json)$/;
 
 // Study-candidate tracking ledger, updated in place after each published snapshot.
-const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz)$/;
+// RS Rating daily records, restored estimates and population history (docs/rs-rating.md).
+const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz|rs_rating_(?:us|kr|jp|cn|hk)_(?:actual|estimated|populations)\.json\.gz)$/;
 const trackingKey = "tracking-source/study_tracking.json.gz";
 
 async function ingestSource(request, env, url) {

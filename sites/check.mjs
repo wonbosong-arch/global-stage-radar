@@ -223,6 +223,14 @@ assert.equal((await rpc("tools/call", { name: "study_candidate_tracking", argume
 assert.equal((await invoke(trackingPath, { headers })).status, 403);
 assert.deepEqual(await (await invoke(trackingPath, { headers: writer })).json(), { missing: true });
 assert.equal((await invoke("/api/ingest/tracking-source/other.json.gz", { headers: writer })).status, 400);
+// RS Rating private files share the tracking path family; other names stay refused.
+const rsPath = "/api/ingest/tracking-source/rs_rating_us_actual.json.gz";
+assert.equal((await invoke(rsPath, { headers })).status, 403);
+assert.deepEqual(await (await invoke(rsPath, { headers: writer })).json(), { missing: true });
+assert.equal((await invoke("/api/ingest/tracking-source/rs_rating_xx_actual.json.gz", { headers: writer })).status, 400);
+const rsBytes = gzipSync(JSON.stringify({ schema: "gsr-rs-rating/1", sessions: {} }));
+assert.equal((await writeSource(rsPath, rsBytes, { "If-None-Match": "*" })).status, 200);
+assert.equal(Buffer.from(await (await invoke(rsPath, { headers: writer })).arrayBuffer()).equals(rsBytes), true);
 const opportunity = (id, symbol, selected, tracking) => ({ opportunity_id: id, asset_id: "NAS:" + symbol, base_id: "NAS:" + symbol + ":2026-01-02",
   symbol, name: symbol + " Inc", selected_at: selected, tracking });
 const ledger = { schema: "gsr-study-tracking/1", updated_at: "2026-01-24T00:00:00+00:00", backfill: { status: "complete" },
