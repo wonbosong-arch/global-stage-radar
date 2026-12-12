@@ -576,6 +576,48 @@ class RosterPeriodTest(unittest.TestCase):
         self.assertEqual(len(periods), 2)
         self.assertEqual((periods[0]["until"], periods[1]["from"]), ("2026-03-30", "2026-03-31"))
 
+    def test_verified_new_member_counts_even_when_collection_has_no_row_for_it(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(80))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        before = rs.encode({"s": docs["actual"]["sessions"]["2026-03-27"]})
+        listed = roster_list("r2", [*market(80), "NAS:NEW"])  # verified addition, price collection failed
+        docs = self.step(docs, market(80), date(2026, 3, 30), listed=listed)
+        entry = docs["actual"]["sessions"]["2026-03-30"]
+        self.assertEqual(entry["status"], "confirmed")
+        self.assertEqual((entry["eligible"], entry["population_size"]), (81, 80))  # member counted, close missing
+        absent = [docs["actual"]["assets"][i] for i in entry["held"]["absent_from_snapshot"]]
+        self.assertEqual(absent, ["NAS:NEW"])
+        self.assertEqual(rs.encode({"s": docs["actual"]["sessions"]["2026-03-27"]}), before)  # earlier day untouched
+        # The row arrives later: it is the same member (no second period) and later sessions rate it.
+        later = {**market(80), "NAS:NEW": daily([d for d in DAYS if d <= date(2026, 3, 31)])}
+        docs = self.step(docs, later, date(2026, 3, 31), listed=listed)
+        self.assertEqual(len(docs["actual"]["roster"]["NAS:NEW"]["periods"]), 1)
+        self.assertEqual(docs["actual"]["sessions"]["2026-03-30"]["eligible"], 81)
+
+    def test_verified_reinclusion_and_include_event_do_not_wait_for_a_row(self):
+        days = [d for d in DAYS if d <= date(2026, 3, 27)]
+        series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(120))}
+        docs = self.step({}, series, date(2026, 3, 27), listed=roster_list("r1", series))
+        snapshot = market(120)
+        del snapshot["NAS:S03"], snapshot["NAS:S04"]
+        listed = [k for k in market(120) if k not in {"NAS:S03", "NAS:S04"}]
+        docs = self.step(docs, snapshot, date(2026, 3, 30), listed=roster_list("r2", listed))
+        self.assertFalse(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
+        self.assertEqual(docs["actual"]["sessions"]["2026-03-30"]["eligible"], 118)
+        # S03 is back on the verified list, S04 returns by a reviewed event; neither has a row yet.
+        with TemporaryDirectory() as folder:
+            include = {"market": "us", "type": "include", "listing": "NAS:S04", "effective": "2026-03-31",
+                       "source_url": SOURCE}
+            docs = self.step(docs, snapshot, date(2026, 3, 31), listed=roster_list("r3", [*listed, "NAS:S03", "NAS:S04"]),
+                             root=events_root(folder, [include]))
+        entry = docs["actual"]["sessions"]["2026-03-31"]
+        self.assertEqual(entry["eligible"], 120)
+        absent = sorted(docs["actual"]["assets"][i] for i in entry["held"]["absent_from_snapshot"])
+        self.assertEqual(absent, ["NAS:S03", "NAS:S04"])
+        self.assertEqual(docs["actual"]["sessions"]["2026-03-30"]["eligible"], 118)  # confirmed day kept
+        self.assertEqual(len(docs["actual"]["roster"]["NAS:S03"]["periods"]), 2)  # exclusion period preserved
+
 
 class RunTest(unittest.TestCase):
     def test_bundle_run_writes_private_files_once(self):
