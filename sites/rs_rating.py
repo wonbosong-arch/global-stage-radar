@@ -36,7 +36,8 @@ GATE_VERSION = "gate-2"  # confirmation rule; estimates are rebuilt when it chan
 RAMP_MIN_GROWTH = 0.10  # a session whose population grows by this share (and >= 20 listings) is a ramp event
 MISSING_AFTER_SESSIONS = 5  # a held session is closed as missing once this many later sessions exist
 ABSENT_MAX = 0.02  # roster members missing from a snapshot (unverified) tolerated before the market is held
-REVISION_REMOVAL_MAX = 0.10  # share of the roster a verified index revision may remove at once
+REVISION_REMOVAL_MAX = 0.10  # share of the roster a verified member-list change may remove without review
+EVENTS_FILE = "rs_rating_universe_events.json"
 STATUS_FILES = ("candidate_daily_prices_status.json", "daily_prices_status.json")
 SPLIT_TOLERANCE = 0.015
 TIE_DIGITS = 10
@@ -112,7 +113,7 @@ def split_like(previous, current):
 class Closes:
     """Positive saved daily closes of one listing, sorted by date."""
 
-    def __init__(self, daily, unavailable=False):
+    def __init__(self, daily, unavailable=False, confirmed_moves=()):
         # `unavailable`: the snapshot has no usable saved history for the listing (it failed the
         # shared history validation, e.g. trading-suspension gaps), distinct from a missing close.
         self.unavailable = unavailable
@@ -128,8 +129,9 @@ class Closes:
         self.dates = sorted(closes)
         self.values = [closes[day] for day in self.dates]
         self.lookup = closes
+        # A split-like one-day move on a date with a reviewed real-event record is not a data error.
         self.jumps = [self.dates[i] for i in range(1, len(self.dates))
-                      if split_like(self.values[i - 1], self.values[i])]
+                      if split_like(self.values[i - 1], self.values[i]) and self.dates[i] not in confirmed_moves]
 
     def on_or_before(self, day):
         """(date, close) of the last saved close at or before `day`; never a later one."""
@@ -234,8 +236,11 @@ def trading_calendar(market):
 # Universe from the published snapshot
 
 
-def eligible_universe(catalog, bars):
-    """{market: {listing: Closes}} for GSR stocks; one series per listing (operating first)."""
+def eligible_universe(catalog, bars, moves=None):
+    """{market: {listing: Closes}} for GSR stocks; one series per listing (operating first).
+
+    `moves` maps a listing to the dates of reviewed real price moves (see `price_moves`)."""
+    moves = moves or {}
     universe = {market: {} for market in MARKETS}
     for row in sorted(catalog["rows"], key=lambda row: row.get("scope") != "operating"):
         market = EXCHANGE_MARKET.get(str(row.get("exchange") or "").upper())
@@ -245,7 +250,8 @@ def eligible_universe(catalog, bars):
         if listing in universe[market]:
             continue
         saved = bars.get(row.get("id")) or {}
-        universe[market][listing] = Closes(saved.get("daily"), unavailable=row.get("price_available") is False)
+        universe[market][listing] = Closes(saved.get("daily"), unavailable=row.get("price_available") is False,
+                                           confirmed_moves=moves.get(listing, ()))
     return universe
 
 
@@ -383,55 +389,175 @@ def verified_removals(root, market, listings):
     return found
 
 
-def update_roster(document, universe, as_of, revision, removals):
-    """Maintain the population roster: additions follow the snapshot, removals need a verified record.
+def reviewed_events(root, market):
+    """Reviewed universe events of one market from `data/rs_rating_universe_events.json`.
 
-    A listing missing from a snapshot is never dropped on its own. It stays a member (counted as
-    missing) until a verified listing exclusion or a verified index revision removes it.
+    Entries: {"market", "type": "exclude" | "include" | "accept_removals", "effective" (YYYY-MM-DD),
+    "source_url", and "listing" (exclude/include) or "revision" (accept_removals)}.
+    """
+    path = Path(root) / "data" / EVENTS_FILE if root is not None else None
+    if path is None or not path.exists():
+        return []
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8")).get("events") or []
+    except (ValueError, OSError):
+        return []
+    events = []
+    for entry in entries:
+        try:
+            date.fromisoformat(entry["effective"])
+            if entry["market"] == market and entry["type"] in {"exclude", "include", "accept_removals"} \
+                    and entry["source_url"].startswith("https://"):
+                events.append(entry)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return events
+
+
+def price_moves(root):
+    """{listing: {dates}} of one-day moves confirmed as real events (reviewed `price_move` entries:
+    {"type": "price_move", "listing", "effective" (the session of the move), "source_url", "note"}).
+
+    The exception covers only that session of that listing; the split-like check stays in force
+    for every other date and listing."""
+    path = Path(root) / "data" / EVENTS_FILE if root is not None else None
+    moves = {}
+    if path is None or not path.exists():
+        return moves
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8")).get("events") or []
+    except (ValueError, OSError):
+        return moves
+    for entry in entries:
+        try:
+            if entry["type"] == "price_move" and entry["source_url"].startswith("https://") and ":" in entry["listing"]:
+                moves.setdefault(entry["listing"], set()).add(date.fromisoformat(entry["effective"]))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return moves
+
+
+def migrate_roster(document, universe):
+    """Roster of {listing: {"periods": [{"from", "until", "source", "closed_by", "kind"}]}}.
+
+    Records written before periods existed ({"from", "until", "source"}) are converted without
+    loss; a document without a roster starts with every known listing as an initial member.
     """
     roster = document.get("roster")
     if roster is None:
-        # First run, or records written before the roster existed: every known listing is a member.
         known = {document["assets"][i] for entry in document["sessions"].values() if entry.get("status") == "confirmed"
                  for i in entry.get("i", ())}
-        roster = {listing: {"from": None} for listing in sorted(known | set(universe))}
+        roster = {listing: {"periods": [{"from": None, "kind": "initial"}]} for listing in sorted(known | set(universe))}
+    for member in roster.values():
+        if "periods" not in member:
+            period = {"from": member.get("from"), "kind": "initial" if member.get("from") is None else "snapshot"}
+            if "until" in member:
+                period["until"] = member["until"]
+            if "source" in member:  # the earlier format recorded only what closed the membership
+                period["closed_by"] = member["source"]
+            member.clear()
+            member["periods"] = [period]
     document["roster"] = roster
-    changes = document.setdefault("roster_changes", [])
+    return roster
+
+
+def is_open(member):
+    return "until" not in member["periods"][-1]
+
+
+def log_change(document, today, listing, kind, **fields):
+    document.setdefault("roster_changes", []).append({"date": today, "listing": listing, "type": kind, **fields})
+
+
+def close_period(document, today, listing, member, effective, source):
+    """Close the open period at `effective` (first session no longer a member)."""
+    period = member["periods"][-1]
+    if period.get("from") is not None and effective < period["from"]:
+        effective = period["from"]  # never before the period began: an empty period
+    period.update(until=effective, closed_by=source)
+    log_change(document, today, listing, "removed", effective=effective, source=source)
+
+
+def open_period(document, today, roster, listing, effective, source):
+    member = roster.setdefault(listing, {"periods": []})
+    member["periods"].append({"from": effective, "kind": "verified_include", "source": source})
+    log_change(document, today, listing, "readded" if len(member["periods"]) > 1 else "added",
+               effective=effective, source=source)
+
+
+def update_roster(document, universe, as_of, listed, removals, events):
+    """Maintain the population roster with membership periods.
+
+    Additions follow the snapshot. A listing leaves only through a verified record: a reviewed
+    listing exclusion or event, or a verified member list (`listed`: the validated stock roster
+    of the market) that no longer contains it. A listing missing from a snapshot but still on
+    the verified list is a collection gap and stays a member. Without a verified list the roster
+    is kept. A closed listing returns only through a verified inclusion (verified list or reviewed
+    event), never by reappearing in a snapshot. Every period is kept.
+    """
+    roster = migrate_roster(document, universe)
     today = as_of.isoformat()
     for listing in sorted(universe):
         if listing not in roster:
-            roster[listing] = {"from": today}
-            changes.append({"date": today, "listing": listing, "type": "added", "source": "snapshot"})
-    for listing, record in removals.items():
+            roster[listing] = {"periods": [{"from": today, "kind": "snapshot"}]}
+            log_change(document, today, listing, "added", source="snapshot")
+    # Reviewed exclusions (records and events). One superseded by a later verified inclusion is ignored.
+    exclusions = dict(removals)
+    for event in events:
+        if event["type"] == "exclude":
+            exclusions[event["listing"]] = {"effective": event["effective"], "source": "event:" + event["source_url"]}
+    for listing, record in exclusions.items():
         member = roster.get(listing)
-        if member and "until" not in member:
-            member.update(until=record["effective"], source=record["source"])
-            changes.append({"date": today, "listing": listing, "type": "removed", "effective": record["effective"],
-                            "source": record["source"]})
-    previous = document.get("revision")
-    absent = sorted(listing for listing, member in roster.items() if "until" not in member and listing not in universe)
-    if revision is not None and previous is not None and revision != previous and absent:
-        active = sum("until" not in member for member in roster.values())
-        if len(absent) <= REVISION_REMOVAL_MAX * active:
-            for listing in absent:
-                roster[listing].update(until=today, source="universe_revision:" + revision)
-                changes.append({"date": today, "listing": listing, "type": "removed", "effective": today,
-                                "source": "universe_revision:" + revision})
-        else:
-            document["revision_pending"] = {"revision": revision, "absent": len(absent), "seen": today}
-    if revision is not None and (previous is None or "revision_pending" not in document):
-        document["revision"] = revision
+        if not member or not is_open(member):
+            continue
+        period = member["periods"][-1]
+        if period["kind"] == "verified_include" and record["effective"] <= period["from"]:
+            continue
+        close_period(document, today, listing, member, record["effective"], record["source"])
+    for event in events:
+        if event["type"] != "include" or event["effective"] > today:
+            continue
+        member = roster.get(event["listing"])
+        source = "event:" + event["source_url"]
+        if member and (is_open(member) or any(p.get("source") == source and p.get("from") == event["effective"]
+                                              for p in member["periods"])):
+            continue
+        if event["listing"] in universe:
+            open_period(document, today, roster, event["listing"], event["effective"], source)
+    document["revision"] = (listed or {}).get("revision", document.get("revision"))
+    if listed is None:
+        return roster  # no verified member list: the existing population stays
+    eligible = set(listed["eligible"])
+    revision = listed["revision"]
+    for listing in sorted(universe):
+        member = roster[listing]
+        if listing in eligible and not is_open(member) and member["periods"][-1].get("closed_by", "").startswith("roster_list:"):
+            open_period(document, today, roster, listing, today, "roster_list:" + revision)
+    removable = sorted(listing for listing, member in roster.items()
+                       if is_open(member) and listing not in universe and listing not in eligible)
+    active = sum(is_open(member) for member in roster.values())
+    approved = any(e["type"] == "accept_removals" and e["revision"] == revision for e in events)
+    if removable and (approved or len(removable) <= REVISION_REMOVAL_MAX * active):
+        for listing in removable:
+            close_period(document, today, listing, roster[listing], today, "roster_list:" + revision)
+        document.pop("revision_pending", None)
+    elif removable:
+        pending = document.get("revision_pending") or {}
+        document["revision_pending"] = {"revision": revision, "removable": len(removable), "active": active,
+                                        "seen": pending.get("seen", today) if pending.get("revision") == revision else today}
+    else:
+        document.pop("revision_pending", None)
     return roster
 
 
 def members_at(roster, session):
     key = session.isoformat()
     return {listing for listing, member in roster.items()
-            if (member.get("from") is None or member["from"] <= key)
-            and ("until" not in member or key < member["until"])}
+            if any((period.get("from") is None or period["from"] <= key)
+                   and ("until" not in period or key < period["until"]) for period in member["periods"])}
 
 
-def update_actual(document, market, universe, as_of, snapshot, now, *, revision=None, root=None):
+def update_actual(document, market, universe, as_of, snapshot, now, *, listed=None, root=None):
     """Confirm new sessions once; held sessions are retried with their own population."""
     latest = latest_data_day(universe, as_of)
     if latest is None:
@@ -439,9 +565,8 @@ def update_actual(document, market, universe, as_of, snapshot, now, *, revision=
     document.setdefault("actual_start", latest.isoformat())
     start = date.fromisoformat(document["actual_start"])
     document["universe"] = {"size": len(universe)}
-    roster = document.get("roster")
-    removals = verified_removals(root, market, [*universe, *(roster or ())])
-    roster = update_roster(document, universe, as_of, revision, removals)
+    removals = verified_removals(root, market, [*universe, *(document.get("roster") or ())])
+    roster = update_roster(document, universe, as_of, listed, removals, reviewed_events(root, market))
     calendar = market_sessions(market, start, latest)
     for position, session in enumerate(calendar):
         key = session.isoformat()
@@ -516,12 +641,12 @@ def estimate_quality(document, universe_size):
     }
 
 
-def update_market(market, documents, universe, as_of, snapshot, now, *, revision=None, root=None):
+def update_market(market, documents, universe, as_of, snapshot, now, *, listed=None, root=None):
     """Return updated {kind: document} for one market (inputs unchanged)."""
     actual = documents.get("actual") or empty_document(market, "actual")
     actual.setdefault("record_type", "actual")
     actual = update_actual(json.loads(json.dumps(actual)), market, universe, as_of, snapshot, now,
-                           revision=revision, root=root)
+                           listed=listed, root=root)
     estimated = documents.get("estimated")
     if actual.get("actual_start") and (not estimated or estimated.get("formula_version") != FORMULA_VERSION
                                        or estimated.get("gate_version") != GATE_VERSION
@@ -666,8 +791,8 @@ def run(bundle, store, now, *, markets=None, root=ROOT):
     snapshot_id, catalog, bars = read_bundle(bundle)
     as_of = date.fromisoformat(catalog["as_of"][:10])
     snapshot = {"id": snapshot_id, "source_commit": catalog.get("source_commit")}
-    universes = eligible_universe(catalog, bars)
-    revisions = (catalog.get("sources") or {}).get("universe_revisions") or {}
+    universes = eligible_universe(catalog, bars, price_moves(root))
+    rosters = (catalog.get("sources") or {}).get("universe_rosters") or {}
     reports, results = {}, {}
     for market in markets or MARKETS:
         universe = universes[market]
@@ -677,7 +802,7 @@ def run(bundle, store, now, *, markets=None, root=ROOT):
         market_started = time.monotonic()
         loaded = {kind: store.load(object_key(market, kind)) for kind in KINDS}
         documents = update_market(market, {k: v[0] for k, v in loaded.items()}, universe, as_of, snapshot, now,
-                                  revision=revisions.get(market), root=root)
+                                  listed=rosters.get(market), root=root)
         sizes, written = {}, []
         for kind in KINDS:
             previous, etag = loaded[kind]

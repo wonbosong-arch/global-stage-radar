@@ -40,7 +40,9 @@ charts, lists, filters, sorting or MCP tools. Implementation:
   `insufficient_history` (no close on or before `T` − 12 months, e.g. a new
   listing), `missing_close` (no close on `T`), `stale_reference`, and
   `price_integrity` (a one-day close ratio within 1.5% of n or 1/n, n = 2–20,
-  between the 12-month reference and `T`, i.e. a possible unadjusted split),
+  between the 12-month reference and `T`, i.e. a possible unadjusted split; a
+  reviewed `price_move` event for that listing and session, backed by a company
+  filing, marks a real move and exempts only that session of that listing),
   `history_unavailable` (the snapshot has no usable saved history because the
   shared validation rejected it, e.g. a trading-suspension gap; not counted as a
   collection failure) and `absent_from_snapshot` (a roster member the snapshot
@@ -66,28 +68,43 @@ charts, lists, filters, sorting or MCP tools. Implementation:
   while a broad outage (breadth below 90%) keeps holding. `gate-1` (PR #397,
   first run only) required 98% of all active listings, which held Japan and
   mainland sessions with persistently stale listings.
-- **Roster and population**: each market keeps a roster in its actual file
-  (`roster`, with `roster_changes`). A listing joins when it first appears in a
-  snapshot (`from` = that snapshot date; the first run's listings have no
-  start) and leaves only through a verified record (`until` = first session it
-  is no longer a member):
+- **Roster and membership periods**: each market keeps a roster in its actual
+  file (`roster`, `roster_changes`). A listing has one or more periods
+  (`from`, `until` = first session it is no longer a member, `source`,
+  `closed_by`, `kind`); every period is kept, so include → exclude → re-include →
+  exclude is fully traceable. A listing joins when it first appears in a snapshot
+  (`from` = that snapshot date; the first run's listings have no start).
+- **Verified removal** (a closed period needs one of):
   1. `listing_exclusions` in the saved US collection status files (listing
-     ended or transferred, with effective date and source URL), or
-  2. a verified index revision: the snapshot catalog carries the identity of each
-     stock roster (`sources.universe_revisions`: TOPIX 500 reference date, CSI 800
-     reference and Connect dates, HSCI reference date). When it changes, listings
-     absent from the snapshot are accepted as removed on that snapshot date, up
-     to 10% of the roster; a larger loss stays pending (`pending_revision`) and
-     the market is held.
-- **No automatic acceptance**: a listing missing from a snapshot without a
-  verified record stays a member, is counted as missing, and is recorded as
-  `absent_from_snapshot`. More than 2% of the population absent holds the
-  session (`universe_incomplete`); a truncated or missing snapshot is therefore
-  never turned into exclusions however long it lasts. (The earlier rule that
-  accepted a universe more than 10% smaller after 3 days is withdrawn.)
-- **Held sessions** are recomputed with the population of that session (roster
-  members as of that date), not today's: listings added later are excluded,
-  members removed later are included. A market absent from a snapshot is skipped.
+     ended or transferred, with effective date and source URL);
+  2. a reviewed `exclude` event in
+     [`data/rs_rating_universe_events.json`](../data/rs_rating_universe_events.json);
+  3. the **verified member list** of the market's stock roster. The snapshot
+     catalog carries it (`sources.universe_rosters`: TOPIX 500 plus the approved
+     research stocks, CSI 800/HSCI buyable listings; listings only, no prices).
+     A roster listing absent from the snapshot rows **and not on that list** is
+     removed on the snapshot date. One that is still on the list is a collection
+     gap and stays a member. The list's reference date or revision changing does
+     not remove anything by itself. Without a verified list (US, or a roster that
+     failed to load) the roster is kept as is.
+- **Large change review**: if more than 10% of the roster would be removed at
+  once, nothing is removed, the market is held and the change is recorded as
+  `revision_pending` (revision, count, first seen). It clears when the rows
+  return or the list restores the listings, or when a reviewed
+  `accept_removals` event names that exact revision.
+- **Re-inclusion**: a closed listing returns only through a verified inclusion —
+  the verified list contains it again (when it had been closed by a list change) or
+  a reviewed `include` event — starting a new period on that date. Reappearing in
+  a snapshot never releases a verified exclusion, and an exclusion record older
+  than a later verified inclusion is ignored.
+- **No automatic acceptance**: a listing missing without a verified record stays
+  a member, counted as missing and recorded as `absent_from_snapshot`. More than
+  2% of the population absent holds the session (`universe_incomplete`). The earlier
+  rule that accepted a universe more than 10% smaller after 3 days is withdrawn.
+  Records written before periods existed are converted without loss.
+- **Held sessions** are recomputed with the population of that session (the
+  periods covering that date), not today's: listings added later are excluded,
+  members removed later are included, re-included ones only from their new period. A market absent from a snapshot is skipped.
 - Normal additions and verified removals follow the roster; a population change
   is derived from stored sessions and kept in the populations file.
 - Confirmed and missing sessions are never recomputed or overwritten. Reruns on
@@ -133,3 +150,23 @@ return, population size and ID, formula version, status and record type.
 and writes a flat CSV with these columns. One object may hold up to 16 MiB;
 the run stops with an error above 15 MiB (about two years of US actual
 records at the current universe), when files should be split by year.
+
+## Reviewed events file
+
+[`data/rs_rating_universe_events.json`](../data/rs_rating_universe_events.json)
+holds public facts with an `https` source: `exclude`/`include` (market, listing,
+effective), `accept_removals` (market, revision, effective) and `price_move`
+(listing, effective = session). Entries need a company filing or other reliable
+source and are added through a reviewed PR. The first `price_move` entries
+(2026-12-12): NAS:CORT 2025-12-31 (FDA complete response letter), NAS:GRAL
+2026-02-20 (NHS-Galleri primary endpoint missed), NYS:PRIM 2026-05-06 (Q1 results and
+guidance cut). They apply to sessions confirmed from then on; confirmed records and
+the restored estimate are not rewritten.
+
+## Known data gaps
+
+- NYS:ARIS (Aris Mining) has no usable US history before 2026-02-19: it moved to
+  the NYSE under the symbol ARIS on that date (formerly ARMN), and the saved rows
+  before it are partly flat zero-volume placeholders. It is held as
+  `stale_reference`/`insufficient_history` until 12 months exist (about 2027-02-19).
+  Filling it from the former symbol would be a new source-data write and needs approval.
