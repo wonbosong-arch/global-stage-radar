@@ -210,59 +210,6 @@ async function history(env, pointerId, assetId) {
   return group[assetId];
 }
 
-// RS Rating series of one stock for the chart overlay (docs/rs-rating.md). Only the selected listing is
-// returned; the private daily records are read from the existing tracking store and parsed once per version.
-const rsMarkets = { NAS: "us", NYS: "us", AMS: "us", TSE: "jp", SHS: "cn", SZS: "cn", HKS: "hk" };
-const rsDocuments = new Map();
-
-async function rsDocument(env, market, kind) {
-  const key = "tracking-source/rs_rating_" + market + "_" + kind + ".json.gz";
-  const head = await env.BUCKET.head(key);
-  if (!head) return null;
-  const cached = rsDocuments.get(key);
-  if (cached?.etag === head.etag) return cached.document;
-  const document = await readGzip(env, key);
-  rsDocuments.delete(key);
-  rsDocuments.set(key, { etag: head.etag, document });
-  while (rsDocuments.size > 6) rsDocuments.delete(rsDocuments.keys().next().value);
-  return document;
-}
-
-// One point per recorded session: the rating, or null where the listing has no rating that session
-// (collection gap, held or missing session). Leading nulls are dropped.
-function rsSeries(document, listing, ratio) {
-  const position = document?.assets?.indexOf(listing) ?? -1;
-  if (position < 0) return [];
-  const points = [];
-  for (const [session, entry] of Object.entries(document.sessions).sort(([a], [b]) => a < b ? -1 : 1)) {
-    const rated = entry.status === "confirmed" || entry.status === "estimated";
-    const at = rated ? entry.i.indexOf(position) : -1;
-    const point = [session, at >= 0 ? entry.r[at] : null];
-    if (ratio) point.push(ratio(entry));
-    points.push(point);
-  }
-  const first = points.findIndex(point => point[1] !== null);
-  return first < 0 ? [] : points.slice(first);
-}
-
-async function rsRating(env, assetId) {
-  if (!assetPattern.test(assetId) || assetId.startsWith("pension/")) throw new HttpError(400, "자산 식별자를 확인하세요.");
-  const listing = assetId.slice(assetId.indexOf("/") + 1);
-  const market = rsMarkets[listing.slice(0, listing.indexOf(":"))];
-  if (!market) return { available: false, reason: "market" };
-  const [actual, estimated] = await Promise.all([rsDocument(env, market, "actual"), rsDocument(env, market, "estimated")]);
-  if (!actual) return { available: false, reason: "no_records" };
-  const quality = estimated?.quality ?? null;
-  const total = quality?.eligible || estimated?.universe_size || 0;
-  return {
-    available: true, listing, market, formula_version: actual.formula_version,
-    actual: rsSeries(actual, listing),
-    estimated: rsSeries(estimated, listing, entry => total ? Math.round(1000 * (entry.population_size ?? 0) / total) / 10 : null),
-    estimated_quality: quality && { population_complete_from: quality.population_complete_from ?? null,
-      first_ratio_pct: quality.first_ratio_pct ?? null, eligible: quality.eligible ?? null },
-  };
-}
-
 const chinaSourcePath = /^\/api\/ingest\/china-source\/(current\.json|china_stocks\.json|china_stock_prices_(?:shs|szs|hks)\.csv\.gz|generations\/[a-f0-9]{32}\/(?:china_candidate_prices\.csv|kis_stage_manifest\.json|csi300_kis_history\.json|hong_kong_etf_stage\.json|china_market_fx\.csv))$/;
 // Private CSI 800/HSCI roster and per-venue price files are updated in place.
 const chinaStockFile = /^(?:china_stocks\.json|china_stock_prices_(?:shs|szs|hks)\.csv\.gz)$/;
@@ -721,7 +668,6 @@ async function handler(request, env) {
   if (url.pathname === "/api/history") {
     return json(await history(env, url.searchParams.get("snapshot") ?? "", url.searchParams.get("id") ?? ""));
   }
-  if (url.pathname === "/api/rs-rating") return json(await rsRating(env, url.searchParams.get("id") ?? ""));
   throw new HttpError(404, "페이지를 찾을 수 없습니다.");
 }
 
