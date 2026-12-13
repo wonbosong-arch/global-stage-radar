@@ -2345,7 +2345,7 @@ WRD,NAS,NAS,False,100,2026-12-11,price_response_only_not_identity_verification,n
 WS,NYS,NYS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 WSBC,NAS,NAS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 WSC,NAS,NAS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
-WSE,NAS,NAS,False,150,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
+WSE,NAS,NAS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 WSFS,NAS,NAS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 WSM,NYS,NYS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 WSO,NYS,NYS,False,100,2026-12-11,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
