@@ -602,6 +602,29 @@ async function assertRsOverlay(page, requests, width) {
 }
 
 // MA ▾: per-period multi-select shared by all charts, applied at once with the menu left open, kept across reloads.
+// Every row is one line: checkbox 14px | period | swatch 24px in fixed columns, centred, 28px high.
+async function assertMaRows(list) {
+  const rows = await list.locator(".ma-item").evaluateAll(items => items.map(item => {
+    const rect = node => node.getBoundingClientRect();
+    const [box, text, swatch] = [item.querySelector("input"), item.querySelector("span:not(.ma-swatch)"), item.querySelector(".ma-swatch")].map(node => rect(node));
+    return { row: rect(item), box, text, swatch };
+  }));
+  assert(rows.length >= 4);
+  for (const { row, box, text, swatch } of rows) {
+    assert(Math.abs(row.height - 28) < .6, "Row height 28px: " + row.height);
+    assert(Math.abs(box.width - 14) < .6 && Math.abs(box.height - 14) < .6, "Checkbox 14px");
+    assert(Math.abs(swatch.width - 24) < .6, "Swatch 24px");
+    const centre = row.top + row.height / 2;
+    for (const part of [box, text, swatch]) assert(Math.abs(part.top + part.height / 2 - centre) < 1.2, "Vertically centred");
+    assert(box.right <= text.left + .5 && text.right <= swatch.left + .5, "One horizontal line: checkbox, period, swatch");
+    assert(text.height < 20, "The period does not wrap");
+  }
+  for (const key of ["box", "swatch"]) {
+    assert(rows.every(item => Math.abs(item[key].left - rows[0][key].left) < .6), key + " column is fixed");
+  }
+  assert(rows.every((item, index) => index === 0 || Math.abs(item.row.top - rows[index - 1].row.bottom) < .6), "No extra gaps between rows");
+}
+
 async function assertMaMenu(page) {
   const chart = page.locator(".split .chart");
   const canvas = chart.locator("canvas");
@@ -615,6 +638,7 @@ async function assertMaMenu(page) {
   await page.getByRole("button", { name: "주봉", exact: true, pressed: true }).waitFor();
   await menu.getByRole("button", { name: /MA/ }).click();
   assert.deepEqual(await list.locator("label").allTextContents(), ["10주", "20주", "30주", "40주"]);
+  await assertMaRows(list);
   assert.deepEqual(await shown(), ["#16a34a"], "Default is the 30-week line");
   assert.equal(await list.getByRole("checkbox", { name: "30주" }).isChecked(), true);
   await list.getByRole("checkbox", { name: "10주" }).check();
@@ -632,6 +656,7 @@ async function assertMaMenu(page) {
   await page.getByRole("button", { name: "일봉", exact: true }).click();
   await menu.getByRole("button", { name: /MA/ }).click();
   assert.deepEqual(await list.locator("label").allTextContents(), ["10일", "20일", "50일", "100일", "150일", "200일"]);
+  await assertMaRows(list);
   assert.deepEqual(await shown(), ["#16a34a"]);
   await list.getByRole("checkbox", { name: "200일" }).check();
   await list.getByRole("checkbox", { name: "10일" }).check();
@@ -767,7 +792,7 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Market filters share one desktop row");
     } else {
-      console.log("H", (await markets.locator(".split .chart canvas").boundingBox()).height); assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
+      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
         "The mobile market chart reserves space for the price and volume axes");
     }
     await page.getByRole("button", { name: "3×3", exact: true }).click();
