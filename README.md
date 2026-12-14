@@ -97,19 +97,34 @@ CSV templates are in `data/`. Price history should include each stock and the be
   The owner decided (2026-12-08) that data-rights uncertainty does not block
   storing, sharing or displaying data; see the [provider notes](DATA_PROVIDER_VALIDATION.md).
 
-### US market-cap sources
+### Overseas stock market-cap sources
 
-Use KIS market cap where supported and verify its currency, date and security
-basis for a threshold decision. Use exchange, issuer or appropriately licensed
-data for independent confirmation. The existing automated Yahoo Finance batch
-fills US KIS coverage gaps with secondary estimates for candidate review. It
-runs after Monday's KIS discovery through the schedule below. Yahoo-only
-estimates may inform review priority and provisional research screens. Verified
-cap, threshold-based exclusion and operating activation require independent
-evidence and the existing review gates. A query or quote
-timestamp does not establish a market-cap as-of date.
+KIS is the only automatic market-cap source. The weekly collection calls the KIS
+overseas price-detail API once per stock for the US (reviewed candidates and KIS master
+stocks, without ETFs, warrants, units and rights), Japan (TOPIX 500), mainland China and
+Hong Kong (the buyable CSI 800/HSCI roster). Korea is outside it. Results go only to the
+private Site store (`market_caps.csv.gz` and a status file in the tracking source) and
+reach Sites through the normal snapshot. Nothing is committed to the repository.
 
-The current workflow writes secondary observations and review files to GitHub.
+- The value is KIS's market cap for the listed share class (price × listed shares). It is
+  never converted to a company-wide value, so multi-class, ADR and A/H listings can differ
+  from other providers. Sites shows it in the local currency; the tooltip gives the source,
+  the collection date and the basis.
+- KIS gives no market-cap as-of date. `collected_at` is the call time and is never used as
+  the as-of date, which stays unconfirmed.
+- A failed, empty or zero answer never overwrites the last good value or its collection
+  date. A run resumes by skipping stocks already answered in the same cycle (rerun with the
+  same `scheduled_at`). Per-market targets, stored values, coverage, failures, missing
+  reasons and the last collection time are saved in the status file and shown on the data
+  status screen; a market below 95% stored values fails the run.
+- The USD 1 billion screen, exclusions, review gates and activation rules are unchanged. The
+  KIS value alone does not verify a market cap; missing, unconfirmed, multi-class, ADR or
+  conflicting values never exclude a stock automatically.
+- MarketScreener, exchange and issuer data are manual supplements and cross-checks only
+  (MarketScreener refuses automated access). The Yahoo Finance batch is manual-only and no
+  scheduled or called run uses it; its saved observations are kept. Yahoo-only values keep
+  their earlier review-priority role. A query or quote timestamp does not establish an as-of date.
+
 Provider terms are recorded in the [provider notes](DATA_PROVIDER_VALIDATION.md) for
 information; they do not gate storage, sharing or display (owner decision 2026-12-08).
 
@@ -120,7 +135,8 @@ information; they do not gate storage, sharing or display (owner decision 2026-1
 | KST | 요일 | 수집 대상 | Cloudflare Cron (UTC) |
 | --- | --- | --- | --- |
 | 07:00 | 월~토 | 미국 운영 유니버스 (KIS). 국내 ETF는 포함하지 않는다. 운영 수집 단계가 종료되면 미국 연구 종목 전체 가격을 순차 수집한다. | `0 22 * * 0-5` |
-| 오전 가격 수집 후 | 월 | KIS 주간 신규 종목 발굴 → Yahoo 시가총액 보완 | 07:00 워크플로에 포함 |
+| 오전 가격 수집 후 | 월 | KIS 주간 신규 종목 발굴 → 새로 발굴된 종목의 KIS 시가총액(`market_caps.yml`, `new` 모드) | 07:00 워크플로에 포함 |
+| 09:30 | 일 | 미국·일본·중국 본토·홍콩 전체 종목의 KIS 시가총액 개별 조회를 단일 워크플로에서 순차 수집 (약 3시간, 비공개 저장본, `market_caps.yml`). 중단되면 같은 `scheduled_at`으로 이어서 수집한다 | `30 0 * * 0` |
 | 09:15 | 매일 | BTC·ETH 전일 UTC 완성 일봉 (Coinbase) | `15 0 * * *` |
 | 09:15 수집 후 | 토 | 미국 테마·산업 ETF 구성 종목 (발행사 공식 파일, 가격 수집 없음). 실패한 ETF는 기존 목록 유지 ([정책](docs/us-theme-industry-etfs.md#holdings-and-stock-links)) | 09:15 워크플로 완료 후 (`etf_constituents.yml`) |
 | 16:30 | 월~금 | 국내 운영 ETF 종가(KIS) → 연금 ETF 종가 (`korea_prices.yml`) | `30 7 * * 1-5` |
@@ -140,7 +156,7 @@ information; they do not gate storage, sharing or display (owner decision 2026-1
 Sites는 이 저장본을 사용하고 Streamlit 일본 업종 화면은 기존 KIS 조회 경로를 사용한다.
 두 화면 모두 TOPIX ETF(1306)와 완료 거래일을 기준으로 같은 Stage·수익률·상대강도 함수를 사용한다.
 - 일부 저장 후 실패한 경우 Actions에서 실패한 작업을 재실행하거나 같은 `scheduled_at`을 전달한다. 수집기는 이미 완료된 종목·세션을 제외한다. 중국·홍콩은 비공개 저장본에서 누락분을 확인한다. 전체 집합을 다시 도는 수동 실행과 정상 예약을 구분한다.
-- 배포 시 통합 SHA의 Worker와 위 네 Cron을 함께 반영한다. 기존 운영·연구 분리 Cron과 중국·홍콩 오전 보완 트리거의 제거를 확인한다. 실제 Worker 버전·Cron, 최초 예약별 Actions 실행, 최신 거래일 및 누락 건수를 검증한다.
+- 배포 시 통합 SHA의 Worker와 위 여섯 Cron(`0 22 * * 0-5`, `15 0 * * *`, `30 7 * * 1-5`, `30 8 * * 1-5`, `30 9 * * 1-5`, `30 0 * * 0`)을 함께 반영한다. 기존 운영·연구 분리 Cron과 중국·홍콩 오전 보완 트리거의 제거를 확인한다. 실제 Worker 버전·Cron, 최초 예약별 Actions 실행, 최신 거래일 및 누락 건수를 검증한다.
 - 수집 정책 변경 전에 통합 브랜치의 이 절, Worker, 워크플로 트리거 및 예약 검증을 대조한다. 승인된 변경은 기준 문서, 관련 구현과 회귀 검증을 같은 PR에서 동기화한다. 다른 매뉴얼은 이 절을 참조한다. 중국 비공개 전달은 [전달 설계](docs/china-private-delivery.md)를 참조한다.
 - 정상 저장 후 일부 종목의 종가가 누락된 경우 Sites에 검증된 데이터만 게시한다. 수집 실패 기록과 같은 슬롯 재시도는 유지한다. 저장·데이터 검증 오류는 게시를 차단한다. [Sites 게시 및 복구](sites/README.md#data-flow)
 

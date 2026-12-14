@@ -36,17 +36,37 @@ class CollectionScheduleTests(unittest.TestCase):
         for job, needs, filename in (
             ("research", "refresh", "candidate_prices_manual"),
             ("weekly-discovery", "[refresh, research]", "candidate_collection"),
-            ("weekly-market-caps", "[refresh, weekly-discovery]", "yahoo_master_cap_batch"),
+            ("weekly-market-caps", "[refresh, weekly-discovery]", "market_caps"),
         ):
             with self.subTest(job=job):
                 block = workflow.split(f"  {job}:\n", 1)[1].split("\n\n", 1)[0]
                 self.assertIn(f"needs: {needs}", block)
                 self.assertIn(f"uses: ./.github/workflows/{filename}.yml", block)
-                if job != "weekly-market-caps":
-                    self.assertIn("parent_holds_queue: true", block)
-                    reusable = (WORKFLOWS / f"{filename}.yml").read_text(encoding="utf-8")
-                    self.assertIn("inputs.parent_holds_queue && format(", reusable)
-                    self.assertIn("|| 'daily-closing-price-snapshot'", reusable)
+                self.assertIn("parent_holds_queue: true", block)
+                reusable = (WORKFLOWS / f"{filename}.yml").read_text(encoding="utf-8")
+                self.assertIn("inputs.parent_holds_queue && format(", reusable)
+                self.assertIn("|| 'daily-closing-price-snapshot'", reusable)
+
+    def test_yahoo_market_caps_are_no_longer_collected_automatically(self):
+        yahoo = (WORKFLOWS / "yahoo_master_cap_batch.yml").read_text(encoding="utf-8")
+        self.assertNotIn("workflow_call:", yahoo)
+        for workflow in WORKFLOWS.glob("*.y*ml"):
+            if workflow.name != "yahoo_master_cap_batch.yml":
+                with self.subTest(workflow=workflow.name):
+                    self.assertNotIn("yahoo_master_cap_batch.yml", workflow.read_text(encoding="utf-8"))
+
+    def test_market_caps_use_the_shared_queue_and_private_storage_only(self):
+        workflow = (WORKFLOWS / "market_caps.yml").read_text(encoding="utf-8")
+        self.assertIn("|| 'daily-closing-price-snapshot'", workflow)
+        self.assertIn("queue: max", workflow)
+        self.assertIn("python -m sites.market_caps", workflow)
+        self.assertIn("continue-on-error: ${{ inputs.parent_holds_queue == true }}", workflow)
+        self.assertNotIn("git push", workflow)
+        self.assertNotIn("upload-artifact", workflow)
+        self.assertNotIn("yahoo", workflow.lower())
+        snapshot = (WORKFLOWS / "sites_snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn("- Weekly KIS market caps", snapshot)
+        self.assertIn("--market-caps-from-site", snapshot)
 
     def test_korea_and_japan_are_independent_scheduled_workflows(self):
         korea = (WORKFLOWS / "korea_prices.yml").read_text(encoding="utf-8")

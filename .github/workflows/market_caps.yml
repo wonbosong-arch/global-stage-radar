@@ -1,0 +1,68 @@
+name: Weekly KIS market caps
+
+# One KIS price-detail call per overseas stock (US, Japan, mainland China, Hong Kong).
+# Results go only to the private Site store; nothing is committed. Sunday 09:30 KST is
+# requested by the Cloudflare Worker; the Monday sequence calls mode `new` after discovery.
+on:
+  workflow_dispatch:
+    inputs:
+      scheduled_at:
+        description: Scheduled UTC time supplied by the Cloudflare Worker (reuse it to resume the same cycle)
+        required: false
+        type: string
+      mode:
+        description: full = every stock not yet answered in this cycle; new = only stocks never collected
+        type: choice
+        default: full
+        options: [full, new]
+
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: new
+      parent_holds_queue:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shares the KIS queue with the price collections; the morning parent keeps it for its whole sequence.
+  group: ${{ inputs.parent_holds_queue && format('market_caps-{0}', github.run_id) || 'daily-closing-price-snapshot' }}
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect market caps privately
+    if: github.repository == 'wonbosong-arch/global-stage-radar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    environment: radar-sites
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Collect KIS market caps (resumes completed stocks of the same cycle)
+        # Inside the Monday price sequence a market-cap problem must not fail the price run.
+        continue-on-error: ${{ inputs.parent_holds_queue == true }}
+        env:
+          SCHEDULED_AT: ${{ inputs.scheduled_at }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: PYTHONPATH=. python -m sites.market_caps "${{ inputs.mode || 'full' }}"
+      - name: Verify tracked data was untouched
+        if: always()
+        run: git diff --exit-code HEAD -- data/

@@ -221,7 +221,8 @@ const pensionSourcePath = /^\/api\/ingest\/pension-source\/(pension_etf_list\.cs
 // Study-candidate tracking ledger, updated in place after each published snapshot.
 // RS Rating daily records, restored estimates and population history (docs/rs-rating.md).
 // Screener MTT results of the latest published snapshot (docs/mtt.md).
-const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz|mtt_screen\.json\.gz|rs_rating_(?:us|kr|jp|cn|hk)_(?:actual|estimated|populations)\.json\.gz)$/;
+// Weekly KIS market caps of overseas stocks and their collection status (README, market-cap policy).
+const trackingSourcePath = /^\/api\/ingest\/tracking-source\/(study_tracking\.json\.gz|mtt_screen\.json\.gz|market_caps\.csv\.gz|market_caps_status\.json|rs_rating_(?:us|kr|jp|cn|hk)_(?:actual|estimated|populations)\.json\.gz)$/;
 const trackingKey = "tracking-source/study_tracking.json.gz";
 const mttKey = "tracking-source/mtt_screen.json.gz";
 

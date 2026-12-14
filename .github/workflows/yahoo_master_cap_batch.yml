@@ -1,5 +1,7 @@
 name: Yahoo secondary market-cap inventory batch
 
+# Manual only. No scheduled or called run: KIS market caps replaced the automatic Yahoo collection.
+
 on:
   workflow_dispatch:
     inputs:
@@ -13,15 +15,6 @@ on:
         required: false
         default: "200"
         type: string
-
-  workflow_call:
-    inputs:
-      mode:
-        required: true
-        type: string
-      batch_size:
-        type: string
-        default: '200'
 
 permissions:
   actions: write

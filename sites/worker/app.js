@@ -373,7 +373,8 @@ const tableFields = {
   ret26_pct: ["26주 수익률", row => row.ret26_pct],
   breakout_gap_pct: ["남은 상승률", row => views.stage2.candidateMode === "study" ? row.study_breakout_gap_pct : row.breakout_gap_pct],
   stage_label: ["Stage", row => row.stage_label],
-  market_cap_usd: ["시가총액($B)", row => row.market_cap_usd],
+  // Shown in the local currency; sorting uses USD values only (no exchange rates are stored for other markets).
+  market_cap_usd: ["시가총액", row => numeric(row.market_cap_usd) && row.market_cap_usd > 0 ? row.market_cap_usd : null],
   ret1y_pct: ["1년 수익률", row => row.ret1y_pct],
   marketRS: ["시장 대비 26주", row => relativeStrength(row) ?? row.rs_market_pct],
   sectorRS: ["업종 대비 26주", row => row.sector_rs_26w_pct ?? row.rs_sector_pct],
@@ -485,9 +486,11 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
           td.textContent = value || "판정 보류";
           if (["markets", "sectors"].includes(view) && value) td.title = value;
         }
-      } else if (key === "market_cap_usd") td.textContent = numeric(value) && value > 0
-        ? new Intl.NumberFormat("ko", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1e9) : "—";
-      else {
+      } else if (key === "market_cap_usd") {
+        const cap = marketCapParts(row);
+        td.textContent = cap.amount ?? "—";
+        if (cap.title) td.title = cap.title;
+      } else {
         td.textContent = pct(value);
         td.classList.add(tone(value) || "neutral");
       }
@@ -926,7 +929,7 @@ const collectionJobs = {
   japan_candidate_prices: ["일본 연구 후보", "평일 17:30", 84],
   china_candidate_prices: ["본토 연구 파일 · 기존 저장", "평일 18:30", 84],
   candidate_collection: ["후보 발굴", "월요일 07:00", 200],
-  yahoo_master_cap_batch: ["시가총액 보완", "월요일 07:00", 200],
+  market_caps: ["시가총액 (KIS)", "일요일 09:30", 200],
   large_cap_review_intake: ["대형주 검토", "월요일 07:00", 200],
 };
 
@@ -1737,16 +1740,28 @@ function capAmount(value, currency) {
 }
 
 // Only individual stocks show a market cap. A value without a known currency stays unconfirmed.
-function marketCapLabel(row) {
-  if (category(row) !== "stocks") return null;
+// The collection date is when KIS was queried; KIS gives no market-cap as-of date.
+function marketCapParts(row) {
+  if (category(row) !== "stocks") return { amount: null, title: "" };
   const currency = row.currency || (row.market === "United States" || usExchanges.has(row.exchange) ? "USD" : "");
   const local = numeric(row.market_cap_local) && row.market_cap_local > 0 ? row.market_cap_local
     : currency === "USD" && numeric(row.market_cap_usd) && row.market_cap_usd > 0 ? row.market_cap_usd : null;
   const amount = local === null ? null : capAmount(local, currency);
-  if (amount === null) return { text: "시가총액 미확인", title: "" };
+  if (amount === null) return { amount: null, title: "" };
   const usd = currency !== "USD" && numeric(row.market_cap_usd) && row.market_cap_usd > 0
     ? "달러 환산 약 " + capAmount(row.market_cap_usd, "USD") : "";
-  return { text: "시가총액 " + amount, title: usd };
+  const kis = numeric(row.market_cap_local) && row.market_cap_local > 0 && row.market_cap_source === "kis";
+  const origin = kis
+    ? "출처 KIS · 수집일 " + String(row.market_cap_collected_at || "").slice(0, 10)
+      + " · 해당 상장 주식 종류 기준 · 시가총액 기준일 " + (row.market_cap_asof || "미확인")
+    : "";
+  return { amount, title: [origin, usd].filter(Boolean).join("\n") };
+}
+
+function marketCapLabel(row) {
+  if (category(row) !== "stocks") return null;
+  const cap = marketCapParts(row);
+  return cap.amount === null ? { text: "시가총액 미확인", title: "" } : { text: "시가총액 " + cap.amount, title: cap.title };
 }
 
 function chartCard(row, state, compact = false, shared = null, picker = null) {

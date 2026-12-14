@@ -67,6 +67,17 @@ test("Local and crypto closes use distinct schedules and weekdays", async () => 
   }
 });
 
+test("Sunday 09:30 KST dispatches only the weekly market-cap collection", async () => {
+  const timestamp = "2026-12-13T00:30:00.000Z";
+  const { calls, failure } = await invoke(timestamp);
+  assert.equal(failure, undefined);
+  assert.deepEqual(calls, { "market_caps.yml": { scheduled_at: timestamp } });
+  for (const other of ["2026-12-14T00:30:00.000Z", "2026-12-13T00:31:00.000Z", "2026-12-12T00:30:00.000Z",
+    "2026-12-13T01:30:00.000Z"]) {
+    assert.deepEqual((await invoke(other)).calls, {});
+  }
+});
+
 test("A dispatch failure identifies its workflow and does not request other jobs", async () => {
   const timestamp = "2026-11-27T22:00:00.000Z";
   const { calls, failure } = await invoke(timestamp, "daily_prices.yml");

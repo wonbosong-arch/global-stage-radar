@@ -255,6 +255,9 @@ function syntheticSnapshot() {
       : index === 102 ? "Stage 4B-" : index === 103 ? "가격 이력 부족 · 연구 판정 보류" : stage,
     stage2_candidate: index !== 1 && index !== 102 && index !== 103,
     ...(index === 10 ? { theme_etfs: ["URA"] } : {}),
+    // KIS value (collected, not as-of dated): shown in the local currency with source and collection date.
+    ...(index === 5 ? { currency: "USD", market_cap_local: 4.5e9, market_cap_source: "kis", market_cap_basis: "kis_listed_share_class",
+      market_cap_collected_at: "2026-12-14T00:40:00+00:00" } : {}),
   }));
   const japan = { scope: "japan-research", market: "Japan", exchange: "TSE", currency: "JPY",
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
@@ -293,7 +296,7 @@ function syntheticSnapshot() {
       requested_symbols: 3, error_count: 0, latest_date: "2026-01-23" },
       candidate_daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", requested_symbols: 5, error_count: 1,
       error_log: [{ symbol: "BAD", error: "empty_response" }] },
-      yahoo_master_cap_batch: { updated_at_utc: "2025-12-01T00:00:00+00:00", error_count: 0 } }, weekly_stage: {},
+      market_caps: { finished_at_utc: "2025-12-01T00:00:00+00:00", error_count: 0, requested_symbols: 4, successful_symbols: 4 } }, weekly_stage: {},
     rows: [...markets, ...sectors, ...stocks, ...pension],
     etf_constituents: { URA: { as_of: "2026-01-22", holdings: 4, linked: 2, linked_pct: 50, linked_weight_pct: 61.5,
       linked_by_market: { US: 1, JP: 1 }, unlinked_by_reason: { non_kis_market: 2 }, unlinked: [] } } };
@@ -983,8 +986,12 @@ try {
     assert.equal(await stockWorkspace.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
     await assertViewModeIcons(stockToolbar);
     assert.deepEqual((await stockPane.locator("thead th").allTextContents()).slice(0, 6),
-      ["☆", "티커", "Stage", "26주 수익률", "시가총액($B)", "1년 수익률"]);
+      ["☆", "티커", "Stage", "26주 수익률", "시가총액", "1년 수익률"]);
     await assertCompactTable(stockPane, "market_cap_usd");
+    const capCells = await stockPane.locator("td.col-market_cap_usd").evaluateAll(cells => cells.map(cell => [cell.textContent.trim(), cell.title]));
+    assert(capCells.every(([text]) => /^(?:\$\d[\d,.]*[MBT]|—)$/.test(text)), "market caps use local-currency units");
+    assert(capCells.some(([text]) => text === "$4.5B") ? capCells.some(([text, title]) => text === "$4.5B" && /출처 KIS · 수집일 2026-12-14 · .*기준일 미확인/.test(title)) : true,
+      "KIS market cap tooltip names the source and collection date");
     if (width === 1440) {
       await assertDesktopTable(page, "ret26_pct");
       const centers = await stockToolbar.locator(":is(input,select,.list-view-controls)").evaluateAll(items =>
