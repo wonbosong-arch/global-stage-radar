@@ -1386,6 +1386,43 @@ try {
       await preview.getByRole("option").first().click();
       await page.locator(".asset-heading", { hasText: "QQQ" }).first().waitFor();
     }
+    for (const [label, query] of [["국가 및 원자재", "SPY"], ["업종", "5128"], ["종목", "ST00"], ["스크리너", "ST00"], ["연금 ETF", "KODEX"], ["관심 목록", "ST0"]]) {
+      // Menu search autocomplete: stays in the menu, keeps its filters, Enter without a choice filters the list.
+      await navigate(label);
+      const menuBox = page.locator(".candidate-filter-panel form[role=search] input");
+      const names = await page.locator(".split tbody .asset-name").allTextContents();
+      if (!names.length) continue;
+      const preview = page.locator("#list-search-results");
+      const market = page.getByRole("combobox", { name: "국가 / 시장" });
+      const before = await market.inputValue();
+      const view = new URL(page.url()).searchParams.get("view");
+      await menuBox.fill(query);
+      await preview.waitFor();
+      assert.ok(await preview.getByRole("option").count() <= 8, label);
+      assert.doesNotMatch(await preview.textContent(), /Stage|%|시가총액/, label);
+      await menuBox.press("Escape");
+      assert.equal(await preview.isHidden(), true, label);
+      await menuBox.fill(query);
+      await preview.waitFor();
+      const last = preview.getByRole("option").last();
+      const symbol = await last.locator("b").textContent();
+      const shownName = await last.locator("span").textContent();
+      await menuBox.press("End");
+      for (let step = await preview.getByRole("option").count(); step > 0; step--) await menuBox.press("ArrowDown");
+      await menuBox.press("Enter");
+      assert.equal(await preview.isHidden(), true, label);
+      assert.equal(new URL(page.url()).searchParams.get("view"), view, label);
+      assert.equal(await market.inputValue(), before, label + " keeps filters");
+      await page.locator(".split .asset-heading", { hasText: label === "연금 ETF" ? shownName : symbol }).first().waitFor();
+      // Without a chosen preview item, Enter runs the ordinary list filter.
+      await menuBox.fill(query);
+      await preview.waitFor();
+      await menuBox.press("Enter");
+      await page.locator(".split tbody tr").first().waitFor();
+      assert.equal(await preview.isHidden(), true, label);
+      await menuBox.fill("");
+      await menuBox.press("Enter");
+    }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.locator(".search-workspace .candidate-list-panel tbody tr").first().waitFor();
