@@ -5,11 +5,11 @@ on:
     paths: [trial/market_cap_full.py, .github/workflows/zz_market_cap_trial.yml]
 permissions:
   contents: read
-concurrency:
-  # Own group: never blocks the scheduled price collection queue.
-  group: market-cap-trial-${{ matrix.part || 'x' }}
 jobs:
   trial:
+    # Own group: never blocks the scheduled price collection queue.
+    concurrency:
+      group: market-cap-trial-${{ matrix.part }}
     if: github.repository == 'wonbosong-arch/global-stage-radar'
     strategy:
       fail-fast: false
