@@ -1,20 +1,22 @@
 name: Market-cap source trial (read-only, temporary)
 on:
-  pull_request:
-    branches: [data-validation-mvp]
-    paths: [trial/market_cap_probe.py, .github/workflows/zz_market_cap_trial.yml]
-  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-3xshbx]
+    paths: [trial/market_cap_full.py, .github/workflows/zz_market_cap_trial.yml]
 permissions:
   contents: read
 concurrency:
-  group: daily-closing-price-snapshot
-  queue: max
-  cancel-in-progress: false
+  # Own group: never blocks the scheduled price collection queue.
+  group: market-cap-trial-${{ matrix.part || 'x' }}
 jobs:
   trial:
     if: github.repository == 'wonbosong-arch/global-stage-radar'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [US1, US2, US3, ASIA]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,4 +30,4 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
-        run: PYTHONPATH=. python trial/market_cap_probe.py
+        run: PYTHONPATH=. python trial/market_cap_full.py ${{ matrix.part }}
