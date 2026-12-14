@@ -689,3 +689,30 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   .chart-actions { gap:4px; }
   .chart-actions button { padding-inline:5px; font-size:.6875rem; }
 }
+
+/* MA ▾: moving-average checklist in each chart's controls; stays open while charts redraw. */
+.ma-menu { position:relative; display:inline-block; }
+.ma-list {
+  display:none;
+  position:absolute;
+  z-index:30;
+  top:calc(100% + 4px);
+  left:0;
+  min-width:9.5rem;
+  padding:.35rem;
+  background:var(--white);
+  border:1px solid #afc8ed;
+  border-radius:var(--control-radius);
+  box-shadow:0 4px 14px rgba(15,23,42,.18);
+}
+.ma-menu.open .ma-list { display:block; }
+.ma-item { display:flex; align-items:center; gap:.5rem; min-height:32px; padding:0 .35rem; font-size:.8125rem; cursor:pointer; color:inherit; }
+.ma-item input { margin:0; }
+.ma-item span:not(.ma-swatch) { flex:1; }
+.ma-swatch { display:inline-block; width:1.5rem; height:1px; }
+@media(max-width:640px) {
+  .chart-controls { gap:3px; }
+  .chart-controls .ma-toggle { padding:.25rem .35rem; }
+  .chart-controls .log-switch { gap:.2rem; padding:.2rem .1rem; }
+  .chart-controls .switch-track { width:1.6rem; }
+}

@@ -496,7 +496,7 @@ async function assertRsOverlay(page, requests, width) {
   assert(weekly.includes(rsText(latestBar)), weekly);
   // Style: 1.5px line, 1px averages, axis labels in the line colour.
   assert.deepEqual(await canvas.evaluate(element => element.rsStroke), { width: 1.5, dash: "", color: "#000000" });
-  assert.deepEqual(await canvas.evaluate(element => element.averageWidths), { "#63b0fa": 1, "#d97706": 1 });
+  assert.deepEqual(await canvas.evaluate(element => element.averageWidths), { "#16a34a": 1, "#d97706": 1 });
   const axis = await labels();
   assert(axis.length >= 3 && axis.every(([text]) => /^\d{2,3}(,\d{3})*$/.test(text)), JSON.stringify(axis));
   assert.equal(new Set(axis.map(([text]) => text)).size, axis.length, "No repeated axis numbers");
@@ -601,6 +601,60 @@ async function assertRsOverlay(page, requests, width) {
   assert.equal(await page.locator(".readout", { hasText: /RS Line/ }).count(), 0);
 }
 
+// MA ▾: per-period multi-select shared by all charts, applied at once with the menu left open, kept across reloads.
+async function assertMaMenu(page) {
+  const chart = page.locator(".split .chart");
+  const canvas = chart.locator("canvas");
+  const menu = chart.locator(".ma-menu");
+  const list = menu.locator(".ma-list");
+  const shown = () => canvas.evaluate(element => Object.keys(element.chartTrace.averages).filter(color => color !== "#d97706").sort());
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("radar-sites-ma-selection") || "null"));
+  const [rsBox, maBox] = await Promise.all([chart.getByRole("switch", { name: "RS", exact: true }), menu.getByRole("button", { name: /MA/ })]
+    .map(item => item.boundingBox()));
+  assert(Math.abs(rsBox.y - maBox.y) < 2 && maBox.x >= rsBox.x + rsBox.width - 1, "MA menu sits right of the RS switch");
+  await page.getByRole("button", { name: "주봉", exact: true, pressed: true }).waitFor();
+  await menu.getByRole("button", { name: /MA/ }).click();
+  assert.deepEqual(await list.locator("label").allTextContents(), ["10주", "20주", "30주", "40주"]);
+  assert.deepEqual(await shown(), ["#16a34a"], "Default is the 30-week line");
+  assert.equal(await list.getByRole("checkbox", { name: "30주" }).isChecked(), true);
+  await list.getByRole("checkbox", { name: "10주" }).check();
+  await list.getByRole("checkbox", { name: "40주" }).check();
+  assert(await list.isVisible(), "The menu stays open for repeated choices");
+  assert.deepEqual(await shown(), ["#16a34a", "#2563eb", "#f97316"]);
+  assert.deepEqual(await canvas.evaluate(element => element.averageWidths["#2563eb"]), 1);
+  assert.match(await chart.locator(".readout").textContent(), /10주선 .*30주선 .*40주선 /);
+  await list.getByRole("checkbox", { name: "30주" }).uncheck();
+  await list.getByRole("checkbox", { name: "10주" }).uncheck();
+  await list.getByRole("checkbox", { name: "40주" }).uncheck();
+  assert.deepEqual(await shown(), [], "All lines can be cleared");
+  await list.getByRole("checkbox", { name: "20주" }).check();
+  // Daily keeps its own selection.
+  await page.getByRole("button", { name: "일봉", exact: true }).click();
+  await menu.getByRole("button", { name: /MA/ }).click();
+  assert.deepEqual(await list.locator("label").allTextContents(), ["10일", "20일", "50일", "100일", "150일", "200일"]);
+  assert.deepEqual(await shown(), ["#16a34a"]);
+  await list.getByRole("checkbox", { name: "200일" }).check();
+  await list.getByRole("checkbox", { name: "10일" }).check();
+  assert.deepEqual(await shown(), ["#16a34a", "#2563eb", "#dc2626"]);
+  // Zoom keeps the choice; so does a reload.
+  const box = await canvas.boundingBox();
+  await canvas.focus();
+  await page.mouse.move(box.x + box.width / 2, box.y + 50);
+  await page.mouse.wheel(0, -250);
+  assert.deepEqual(await shown(), ["#16a34a", "#2563eb", "#dc2626"]);
+  assert.deepEqual(await stored(), { daily: [10, 50, 200], weekly: [20] });
+  await page.reload();
+  await page.getByRole("button", { name: "일봉", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await shown(), ["#16a34a", "#2563eb", "#dc2626"]);
+  await page.getByRole("button", { name: "주봉", exact: true }).click();
+  assert.deepEqual(await shown(), ["#9333ea"]);
+  // Back to the defaults so later checks see the former chart.
+  await page.evaluate(() => localStorage.removeItem("radar-sites-ma-selection"));
+  await page.reload();
+  await page.getByRole("button", { name: "주봉", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await shown(), ["#16a34a"]);
+}
+
 async function captureChart(canvas) {
   return canvas.evaluate(element => element.chartTrace);
 }
@@ -625,6 +679,7 @@ try {
     if (fixture) await page.addInitScript(() => {
       const ctx = CanvasRenderingContext2D.prototype;
       const scale = ctx.scale, fillText = ctx.fillText, fillRect = ctx.fillRect;
+      const tracked = ["#2563eb", "#9333ea", "#16a34a", "#f97316", "#92400e", "#dc2626", "#d97706"];
       const beginPath = ctx.beginPath, moveTo = ctx.moveTo, lineTo = ctx.lineTo, stroke = ctx.stroke;
       ctx.scale = function (...args) {
         this.canvas.chartTrace = { candles: [], volumes: [], averages: {}, dates: [], cursor: null };
@@ -656,10 +711,10 @@ try {
       ctx.stroke = function () {
         const pattern = this.getLineDash().join(",");
         if (pattern === "3,3") this.canvas.chartTrace.cursor = this.pathX[0];
-        if (["#63b0fa", "#d97706"].includes(this.strokeStyle)) {
+        if (tracked.includes(this.strokeStyle)) {
           this.canvas.chartTrace.averages[this.strokeStyle] = this.pathX;
         }
-        if (["#63b0fa", "#d97706"].includes(this.strokeStyle)) (this.canvas.averageWidths ??= {})[this.strokeStyle] = this.lineWidth;
+        if (tracked.includes(this.strokeStyle)) (this.canvas.averageWidths ??= {})[this.strokeStyle] = this.lineWidth;
         if (["#000000", "#fdfdfd"].includes(this.strokeStyle)) this.canvas.rsStroke = { width: this.lineWidth, dash: pattern, color: this.strokeStyle };
         stroke.call(this);
       };
@@ -712,7 +767,7 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Market filters share one desktop row");
     } else {
-      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
+      console.log("H", (await markets.locator(".split .chart canvas").boundingBox()).height); assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
         "The mobile market chart reserves space for the price and volume axes");
     }
     await page.getByRole("button", { name: "3×3", exact: true }).click();
@@ -957,6 +1012,7 @@ try {
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
       await assertChartCap(page, ["시가총액 $2.1B"]);
       await assertRsOverlay(page, rsRequests, width);
+      await assertMaMenu(page);
       await page.getByRole("button", { name: "일봉", exact: true }).click();
       await page.getByRole("switch", { name: "로그", checked: false }).click();
       await page.reload();
@@ -1239,7 +1295,7 @@ try {
       assertSameX(japan.candles.at(-9), tuesday);
       assert(!japan.candles.some(x => Math.abs(x - saturday) < .01));
       for (const chart of [japan, crypto]) {
-        for (const color of ["#63b0fa", "#d97706"]) {
+        for (const color of ["#16a34a", "#d97706"]) {
           assertSameX(chart.averages[color].at(-1), chart.candles.at(-1));
         }
       }

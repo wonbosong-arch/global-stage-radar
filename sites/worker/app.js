@@ -128,6 +128,25 @@ try {
 } catch {
   // Private browsing can disable local storage.
 }
+// Price moving averages (simple, full saved history) the owner can pick per period; the choice is shared by every chart
+// and kept in this browser. Defaults match the former fixed lines: 50 days and 30 weeks.
+const maOptions = {
+  daily: [[10, "#2563eb"], [20, "#9333ea"], [50, "#16a34a"], [100, "#f97316"], [150, "#92400e"], [200, "#dc2626"]],
+  weekly: [[10, "#2563eb"], [20, "#9333ea"], [30, "#16a34a"], [40, "#f97316"]],
+};
+const maDefaults = { daily: [50], weekly: [30] };
+const maSelection = { daily: [...maDefaults.daily], weekly: [...maDefaults.weekly] };
+try {
+  const saved = JSON.parse(localStorage.getItem("radar-sites-ma-selection") || "null");
+  for (const period of Object.keys(maOptions)) {
+    if (Array.isArray(saved?.[period])) {
+      maSelection[period] = maOptions[period].map(([size]) => size).filter(size => saved[period].includes(size));
+    }
+  }
+} catch {
+  // Private browsing or damaged storage keeps the defaults.
+}
+const maRedraws = new Set();
 // Market benchmark of each listing market: S&P 500 (SPY), TOPIX (1306), CSI 300 (510300), Hang Seng (02800).
 const rsBenchmarks = { NAS: "SPY", NYS: "SPY", AMS: "SPY", TSE: "1306", SHS: "510300", SZS: "510300", HKS: "02800" };
 const rsInsufficient = "RS Line 1년 이력 부족";
@@ -1565,8 +1584,60 @@ function controls(state, assetId = null, rsRow = null) {
     rs.append(el("span", null, { class: "switch-track", "aria-hidden": "true" }), el("span", "RS"));
     node.append(rs);
   }
+  node.append(maMenu(state.period));
   return node;
 }
+
+// "MA ▾": checkboxes for the current period; the menu stays open while the charts redraw in place.
+function maMenu(period) {
+  const wrap = div("ma-menu");
+  const toggle = button("MA ▾", () => {
+    const open = wrap.classList.toggle("open");
+    toggle.setAttribute("aria-expanded", String(open));
+  }, { class: "ma-toggle", "aria-haspopup": "true", "aria-expanded": "false" });
+  const list = div("ma-list");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", "이동평균선 MA");
+  for (const [size, color] of maOptions[period]) {
+    const unit = period === "weekly" ? "주" : "일";
+    const box = el("input", null, { type: "checkbox", "data-ma": String(size), "aria-label": size + unit });
+    box.checked = maSelection[period].includes(size);
+    box.addEventListener("change", () => {
+      const chosen = new Set(maSelection[period]);
+      if (box.checked) chosen.add(size);
+      else chosen.delete(size);
+      maSelection[period] = maOptions[period].map(([item]) => item).filter(item => chosen.has(item));
+      try {
+        localStorage.setItem("radar-sites-ma-selection", JSON.stringify(maSelection));
+      } catch {
+        // The current view continues to work when browser storage is unavailable.
+      }
+      for (const other of main.querySelectorAll(`.ma-menu input[data-ma="${size}"]`)) other.checked = box.checked;
+      for (const redraw of [...maRedraws]) redraw();
+    });
+    const swatch = el("span", null, { class: "ma-swatch", "aria-hidden": "true" });
+    swatch.style.background = color;
+    const label = el("label", null, { class: "ma-item" });
+    label.append(box, el("span", size + unit), swatch);
+    list.append(label);
+  }
+  wrap.append(toggle, list);
+  return wrap;
+}
+document.addEventListener("click", event => {
+  for (const wrap of document.querySelectorAll(".ma-menu.open")) {
+    if (wrap.contains(event.target)) continue;
+    wrap.classList.remove("open");
+    wrap.querySelector(".ma-toggle")?.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  for (const wrap of document.querySelectorAll(".ma-menu.open")) {
+    wrap.classList.remove("open");
+    wrap.querySelector(".ma-toggle")?.setAttribute("aria-expanded", "false");
+  }
+});
 
 function currentScale(state, assetId = null) {
   return (assetId ? state.chartScales[assetId] : state.scale) || (state.period === "weekly" ? "log" : "linear");
@@ -1879,7 +1950,16 @@ function chartPalette(canvas) {
 function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   const weekly = period === "weekly";
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
-  const priceAverage = weekly ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), 50);
+  // Simple averages over the whole saved history (not the visible range); the saved 30-week value is kept for 30주.
+  const averageCache = new Map();
+  const averageOf = size => {
+    if (!averageCache.has(size)) {
+      averageCache.set(size, weekly && size === 30 ? rows.map(bar => bar[6]) : movingAverage(rows.map(bar => bar[4]), size));
+    }
+    return averageCache.get(size);
+  };
+  const chosenAverages = () => maOptions[period].filter(([size]) => maSelection[period].includes(size))
+    .map(([size, color]) => ({ size, color, values: averageOf(size) }));
   const indexFor = new Map(rows.map((bar, index) => [bar, index]));
   axis ??= chartAxis([rows], period);
   const day = axis.coordinate;
@@ -1887,6 +1967,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   const rowsByDay = weekly ? null : new Map(rows.map((row, index) => [coordinates[index], row]));
   let drag = null;
   let resize = null;
+  let redraw = null;
   let priceAxisWidth = 52;
   const rsValues = rs?.values ?? null;
   let cursorY = null;
@@ -1909,6 +1990,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
   function renderPlot() {
     if (!canvas.isConnected) {
       resize?.disconnect();
+      maRedraws.delete(redraw);
       axis.listeners.delete(renderPlot);
       axis.insets?.delete(renderPlot);
       return;
@@ -1925,7 +2007,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const cursor = weekly || (axis.cursor >= range[0] && axis.cursor <= range[1]) ? axis.cursor : null;
     const span = range[1] - range[0] || (weekly ? 86400000 : 1);
     const data = rows.filter((row, index) => coordinates[index] >= range[0] && coordinates[index] <= range[1]);
-    const values = data.flatMap(bar => [bar[2], bar[3], priceAverage[indexFor.get(bar)]]).filter(value => numeric(value) && value > 0);
+    const averages = chosenAverages();
+    const values = data.flatMap(bar => [bar[2], bar[3], ...averages.map(item => item.values[indexFor.get(bar)])]).filter(value => numeric(value) && value > 0);
     const xAt = coordinate => priceAxisWidth + 3 + (coordinate - range[0]) / span * (right - priceAxisWidth - 6);
     const x = bar => xAt(day(bar));
     function drawDatesAndCursor() {
@@ -2042,7 +2125,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       }
       context.stroke();
     }
-    drawAverage(priceAverage, "#63b0fa", y);
+    for (const item of averages) drawAverage(item.values, item.color, y);
     drawAverage(volumeAverage, "#d97706", volumeY);
     if (rsFinite.length) drawRs();
     if (breakout > 0) {
@@ -2098,7 +2181,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
       " · 종 " + number(bar[4]) + " (" + pct(change) + ") · 거래량 " + number(bar[5]) +
-      " · " + (weekly ? "30주선" : "50일선") + " " + number(priceAverage[index]) +
+      averages.map(item => " · " + item.size + (weekly ? "주선 " : "일선 ") + number(item.values[index])).join("") +
       " · " + (weekly ? "10주" : "50일") + " 거래량 평균 " + number(volumeAverage[index]) + rsText;
   }
   const ratio = event => {
@@ -2144,7 +2227,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     axis.refresh();
   });
   axis.listeners.add(renderPlot);
-  const redraw = axis.insets ? () => axis.refresh() : renderPlot;
+  redraw = axis.insets ? () => axis.refresh() : renderPlot;
+  maRedraws.add(redraw);
   resize = new ResizeObserver(redraw);
   resize.observe(canvas);
   redraw();
