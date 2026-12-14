@@ -225,7 +225,8 @@ def apply_market_caps(rows, table):
         if row.get("asset_type_norm") != "stock":
             continue
         stored = table.get((row.get("exchange"), row.get("symbol")))
-        if not stored or not stored["market_cap"] or stored["currency"] != row.get("currency"):
+        # US research rows carry no currency column; the stored currency follows the exchange.
+        if not stored or not stored["market_cap"] or row.get("currency") not in (None, "", stored["currency"]):
             continue
         row.update(market_cap_local=float(stored["market_cap"]), market_cap_source=stored["source"],
                    market_cap_collected_at=stored["collected_at"], market_cap_basis=stored["basis"],

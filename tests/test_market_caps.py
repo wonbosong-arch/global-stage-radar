@@ -59,8 +59,12 @@ class TableTests(unittest.TestCase):
         self.assertEqual(table["NAS", "AAA"]["basis"], caps.BASIS)
         rows = [{"exchange": "NAS", "symbol": "AAA", "asset_type_norm": "stock", "currency": "USD", "market_cap_usd": 1e9},
                 {"exchange": "NAS", "symbol": "AAA", "asset_type_norm": "sector_etf", "currency": "USD"},
-                {"exchange": "TSE", "symbol": "7203", "asset_type_norm": "stock", "currency": "JPY"}]
-        self.assertEqual(caps.apply_market_caps(rows, table), 1)
+                {"exchange": "TSE", "symbol": "7203", "asset_type_norm": "stock", "currency": "JPY"},
+                {"exchange": "NAS", "symbol": "AAA", "asset_type_norm": "stock", "currency": None, "scope": "us-research"},
+                {"exchange": "NAS", "symbol": "AAA", "asset_type_norm": "stock", "currency": "KRW"}]
+        self.assertEqual(caps.apply_market_caps(rows, table), 2)  # US rows without a currency column still match
+        self.assertEqual(rows[3]["market_cap_local"], 2e9)
+        self.assertNotIn("market_cap_local", rows[4])  # a conflicting currency is never attached
         self.assertEqual((rows[0]["market_cap_local"], rows[0]["market_cap_source"], rows[0]["market_cap_asof"]), (2e9, "kis", None))
         self.assertEqual(rows[0]["market_cap_usd"], 1e9)  # the screening value is untouched
         self.assertNotIn("market_cap_local", rows[1])
