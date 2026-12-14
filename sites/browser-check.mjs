@@ -1343,6 +1343,49 @@ try {
       await navigate("업종");
       assert.equal(await page.locator("tbody .asset-name", { hasText: "KODEX 200" }).count(), 0);
     }
+    {
+      // Global search autocomplete: preview before Enter, up to 8 results with ticker/name/country only.
+      const box = page.getByRole("searchbox", { name: "전체 자산 검색" });
+      const preview = page.locator("#global-search-results");
+      await box.fill("SPY");
+      await preview.waitFor();
+      const options = preview.getByRole("option");
+      assert.ok(await options.count() >= 1 && await options.count() <= 8);
+      assert.equal(await options.first().locator("b").textContent(), "SPY", "Exact ticker first");
+      assert.equal(await options.first().locator("small").count(), 1);
+      assert.doesNotMatch(await options.first().textContent(), /Stage|%|시가총액/);
+      // Escape closes; deleting the text closes; outside click closes; the typed text survives.
+      await box.press("Escape");
+      assert.equal(await preview.isHidden(), true);
+      assert.equal(await box.inputValue(), "SPY");
+      await box.fill("SP");
+      await preview.waitFor();
+      await box.fill("");
+      assert.equal(await preview.isHidden(), true);
+      await box.fill("SPY");
+      await preview.waitFor();
+      await page.locator("main").click({ position: { x: 5, y: 5 } });
+      assert.equal(await preview.isHidden(), true);
+      // Enter without choosing a preview keeps the full search page.
+      await box.fill("SPY");
+      await preview.waitFor();
+      await box.press("Enter");
+      await page.locator(".search-workspace tbody tr").first().waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("view"), "search");
+      // Keyboard choice opens that asset's chart.
+      await box.fill("SPY");
+      await preview.waitFor();
+      await box.press("ArrowDown");
+      await box.press("Enter");
+      assert.equal(await preview.isHidden(), true);
+      await page.locator(".asset-heading", { hasText: "SPY" }).first().waitFor();
+      assert.ok(new URL(page.url()).searchParams.get("id"));
+      // Mouse choice.
+      await box.fill("QQQ");
+      await preview.waitFor();
+      await preview.getByRole("option").first().click();
+      await page.locator(".asset-heading", { hasText: "QQQ" }).first().waitFor();
+    }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
     await page.getByRole("button", { name: "검색", exact: true }).click();
     await page.locator(".search-workspace .candidate-list-panel tbody tr").first().waitFor();
