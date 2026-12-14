@@ -20,6 +20,7 @@ on:
       - Private Mainland and Hong Kong ETF closing prices
       - Private pension ETF list and closing prices
       - Yahoo secondary market-cap inventory batch
+      - Weekly KIS market caps
       - Candidate stock discovery
     types: [completed]
     branches: [data-validation-mvp]
@@ -109,7 +110,7 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: |
-          PYTHONPATH=. python sites/snapshot.py --china-from-site --japan-from-site --pension-from-site --output "$RUNNER_TEMP/radar-sites-snapshot"
+          PYTHONPATH=. python sites/snapshot.py --china-from-site --japan-from-site --pension-from-site --market-caps-from-site --output "$RUNNER_TEMP/radar-sites-snapshot"
       - name: Publish to the owner-only Site
         if: steps.failed_collection.outputs.blocked != 'true'
         env:

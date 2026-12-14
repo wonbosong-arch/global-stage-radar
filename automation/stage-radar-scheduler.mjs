@@ -5,6 +5,7 @@ function scheduledWorkflow(time) {
   const slot = time.toISOString().slice(11, 16);
   if (slot === "00:15") return "crypto_prices.yml";
   if (slot === "22:00" && day !== 6) return "daily_prices.yml";
+  if (slot === "00:30" && day === 0) return "market_caps.yml";
   if (day === 0 || day === 6) return undefined;
   if (slot === "07:30") return "korea_prices.yml";
   if (slot === "08:30") return "japan_candidate_prices.yml";

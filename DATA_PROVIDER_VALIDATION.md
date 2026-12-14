@@ -86,5 +86,5 @@ for those accepted inputs.
 ## Decision rule
 
 Before enabling a new source, verify data quality for the exact use. Rights notes
-are advisory (owner decision 2026-12-08). The [US market-cap policy](README.md#us-market-cap-sources)
-describes the existing Yahoo supplement.
+are advisory (owner decision 2026-12-08). The [overseas stock market-cap policy](README.md#overseas-stock-market-cap-sources)
+uses KIS as the only automatic source; the Yahoo supplement is manual-only and its saved data is kept.

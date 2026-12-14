@@ -196,8 +196,11 @@ jobs:
     secrets: inherit
 
   weekly-market-caps:
+    # Market caps of stocks the discovery just added (KIS per-stock call; Yahoo is no longer called).
     needs: [refresh, weekly-discovery]
     if: ${{ !cancelled() && needs.refresh.outputs.weekly == 'true' }}
-    uses: ./.github/workflows/yahoo_master_cap_batch.yml
+    uses: ./.github/workflows/market_caps.yml
     with:
-      mode: supplement
+      mode: new
+      parent_holds_queue: true
+    secrets: inherit

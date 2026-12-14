@@ -5,7 +5,7 @@ collector or another vendor adapter. Nasdaq's native Sector and Industry are the
 only classification observations in this path. Use the CSV for sector and industry
 classification only. Its identity fields can validate joins. Candidate discovery,
 listed-instrument identity, prices and threshold decisions use their existing
-approved sources. The [US market-cap policy](../README.md#us-market-cap-sources)
+approved sources. The [overseas market-cap policy](../README.md#overseas-stock-market-cap-sources)
 governs existing market-value observations. This offline output is for research
 review only and confers no activation approval.
 

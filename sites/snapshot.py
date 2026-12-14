@@ -40,6 +40,7 @@ from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
 from sites.dashboard import build_dashboard, stage_series
+from sites.market_caps import apply_market_caps, read_private as read_market_caps, status_entry
 from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
 from us_research_dashboard import approved_classification, comparison_rows
@@ -529,7 +530,8 @@ def universe_rosters(topix, china_stocks):
 
 
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
-          japan_stocks=None, topix=None, japan_legacy=None, pension_private=None, china_stocks=None):
+          japan_stocks=None, topix=None, japan_legacy=None, pension_private=None, china_stocks=None,
+          market_caps=None):
     statuses = read_status(data)
     inputs = dict(classification=classification, china_root=china_root, japan_private=japan_private,
                   japan_stocks=japan_stocks, topix=topix, japan_legacy=japan_legacy,
@@ -551,6 +553,13 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     catalog["coverage"].update(discovery_counts(rows))
     catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
+    if market_caps is not None:
+        table, cap_status = market_caps
+        coverage = apply_market_caps(rows, table)
+        entry = status_entry(cap_status)
+        if entry:
+            statuses["market_caps"] = entry
+        catalog["coverage"]["market_caps_attached"] = coverage
     return catalog, buckets
 
 
@@ -854,6 +863,7 @@ def main():
     source.add_argument("--china-from-site", action="store_true")
     parser.add_argument("--japan-from-site", action="store_true")
     parser.add_argument("--pension-from-site", action="store_true")
+    parser.add_argument("--market-caps-from-site", action="store_true")
     parser.add_argument("--require-china-hk", action="store_true")
     parser.add_argument("--as-of", help="ISO timestamp with UTC offset for same-input comparisons")
     parser.add_argument("--allow-missing-classification", action="store_true")
@@ -906,7 +916,15 @@ def main():
                 pension_private = read_private_pension(SiteInputStore(os.environ, "pension"))
             except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as error:
                 print(f"::warning::Private pension ETF input unavailable ({type(error).__name__})")
+        market_caps = None
+        if args.market_caps_from_site:
+            try:
+                market_caps = read_market_caps(SiteInputStore(os.environ, "tracking"))
+            except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as error:
+                # Stored caps are optional; the snapshot still publishes without them.
+                print(f"::warning::Private market-cap input unavailable ({type(error).__name__})")
         catalog, buckets = build(ROOT / "data", now, revision, classification=classification,
+                                 market_caps=market_caps,
                                  china_root=china_root, japan_private=japan_private, japan_stocks=japan_stocks,
                                  topix=topix, japan_legacy=japan_legacy, pension_private=pension_private,
                                  china_stocks=china_stocks)

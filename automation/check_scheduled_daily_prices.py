@@ -15,6 +15,7 @@ SLOTS = {
     "japan": (8, 30, range(5)),
     "china": (9, 30, range(5)),
     "crypto": (0, 15, range(7)),
+    "market_caps": (0, 30, (6,)),
 }
 AUXILIARY_SNAPSHOTS = {
     "japan": Path("data/japan_candidate_prices.csv"),
