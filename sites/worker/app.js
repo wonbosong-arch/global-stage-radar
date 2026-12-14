@@ -2186,6 +2186,20 @@ function chartAxis(series, period, comparison = false) {
   };
 }
 
+// Ticker/code match first, then prefix, then partial matches of the ticker or asset names (shared by both pickers).
+function matchAssets(rows, query, limit = 8) {
+  if (!query) return [];
+  const tiers = [[], [], []];
+  for (const row of rows) {
+    const symbol = row.symbol.toLocaleLowerCase();
+    const names = [row.name, assetName(row), row.display_name].map(value => value?.toLocaleLowerCase()).filter(Boolean);
+    if (symbol === query) tiers[0].push(row);
+    else if (symbol.startsWith(query) || names.some(value => value.startsWith(query))) tiers[1].push(row);
+    else if (symbol.includes(query) || names.some(value => value.includes(query))) tiers[2].push(row);
+  }
+  return tiers.flat().slice(0, limit);
+}
+
 function comparisonPicker(available, index) {
   const label = index === 0 ? "상단 자산 검색" : "하단 자산 검색";
   const id = "compare-picker-" + index;
@@ -2236,13 +2250,7 @@ function comparisonPicker(available, index) {
 
   input.addEventListener("input", () => {
     const query = input.value.trim().toLocaleLowerCase();
-    const exact = [], related = [];
-    if (query) for (const row of available) {
-      const symbol = row.symbol.toLocaleLowerCase();
-      if (symbol === query) exact.push(row);
-      else if ([symbol, row.name, assetName(row)].some(value => value?.toLocaleLowerCase().includes(query))) related.push(row);
-    }
-    matches = [...exact, ...related].slice(0, 8);
+    matches = matchAssets(available, query);
     list.replaceChildren(...matches.map((row, index) => {
       const option = button(row.symbol, () => choose(row), { id: id + "-option-" + index, role: "option", tabindex: "-1" });
       const name = [...new Set([assetName(row), row.name])].filter(value => value && value !== row.symbol).join(" · ");
@@ -2321,9 +2329,78 @@ nav.addEventListener("click", event => {
   const view = event.target.closest("button")?.dataset.view;
   if (view) openView(view);
 });
-document.getElementById("global-search").addEventListener("submit", event => {
+const globalSearch = document.getElementById("global-search");
+const globalInput = document.getElementById("search");
+const globalList = el("div", null, { id: "global-search-results", class: "global-search-results", role: "listbox", "aria-label": "검색 미리보기", hidden: "" });
+globalInput.setAttribute("aria-controls", globalList.id);
+globalInput.setAttribute("aria-autocomplete", "list");
+globalInput.setAttribute("autocomplete", "off");
+globalSearch.append(globalList);
+let globalMatches = [], globalSelected = -1;
+
+function closeGlobalPreview() {
+  globalList.hidden = true;
+  globalMatches = [];
+  globalSelected = -1;
+  globalInput.removeAttribute("aria-activedescendant");
+}
+
+function highlightGlobal(index) {
+  globalSelected = index;
+  [...globalList.children].forEach((option, position) => option.setAttribute("aria-selected", String(position === index)));
+  if (index >= 0) globalInput.setAttribute("aria-activedescendant", globalList.children[index].id);
+  else globalInput.removeAttribute("aria-activedescendant");
+}
+
+function chooseGlobal(row) {
+  closeGlobalPreview();
+  globalInput.value = "";
+  globalInput.blur();
+  goTo(row);
+}
+
+function showGlobalPreview() {
+  if (!catalog) return;
+  globalMatches = matchAssets(catalog.rows, globalInput.value.trim().toLocaleLowerCase());
+  globalList.replaceChildren(...globalMatches.map((row, index) => {
+    const option = el("div", null, { id: "global-search-option-" + index, role: "option", "aria-selected": "false", class: "global-search-option" });
+    option.append(el("b", row.symbol), el("span", assetName(row)), el("small", marketCaption(row.market)));
+    // Keep focus in the input so typing (including Korean IME composition) is never interrupted.
+    option.addEventListener("mousedown", event => event.preventDefault());
+    option.addEventListener("click", () => chooseGlobal(row));
+    return option;
+  }));
+  globalSelected = -1;
+  globalInput.removeAttribute("aria-activedescendant");
+  globalList.hidden = !globalMatches.length;
+}
+
+globalInput.addEventListener("input", () => {
+  if (globalInput.value.trim()) showGlobalPreview();
+  else closeGlobalPreview();
+});
+globalInput.addEventListener("keydown", event => {
+  if (event.isComposing) return;
+  if (event.key === "Escape" && !globalList.hidden) {
+    event.preventDefault();
+    closeGlobalPreview();
+  } else if (!globalList.hidden && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    const last = globalMatches.length - 1;
+    highlightGlobal(event.key === "ArrowDown" ? Math.min(last, globalSelected + 1) : Math.max(0, globalSelected - 1));
+    globalList.children[globalSelected]?.scrollIntoView({ block: "nearest" });
+  } else if (event.key === "Enter" && !globalList.hidden && globalSelected >= 0) {
+    event.preventDefault();
+    chooseGlobal(globalMatches[globalSelected]);
+  }
+});
+document.addEventListener("pointerdown", event => {
+  if (!globalSearch.contains(event.target)) closeGlobalPreview();
+});
+globalSearch.addEventListener("submit", event => {
   event.preventDefault();
-  openView("search", { query: document.getElementById("search").value, chosen: null, page: 0 });
+  closeGlobalPreview();
+  openView("search", { query: globalInput.value, chosen: null, page: 0 });
 });
 window.addEventListener("popstate", () => {
   rememberTable();
