@@ -706,10 +706,26 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   box-shadow:0 4px 14px rgba(15,23,42,.18);
 }
 .ma-menu.open .ma-list { display:block; }
-.ma-item { display:flex; align-items:center; gap:.5rem; min-height:32px; padding:0 .35rem; font-size:.8125rem; cursor:pointer; color:inherit; }
-.ma-item input { margin:0; }
-.ma-item span:not(.ma-swatch) { flex:1; }
-.ma-swatch { display:inline-block; width:1.5rem; height:1px; }
+/* One row per item: fixed columns (checkbox 14px | period | swatch 24px), centred vertically. The
+   .ma-menu prefix outranks the generic ".controls label" grid rule. */
+.ma-menu .ma-item {
+  display:grid;
+  grid-template-columns:14px minmax(0,1fr) 24px;
+  align-items:center;
+  gap:0 .5rem;
+  height:28px;
+  min-height:0;
+  margin:0;
+  padding:0 .35rem;
+  font-size:.8125rem;
+  line-height:1;
+  white-space:nowrap;
+  cursor:pointer;
+  color:inherit;
+}
+.ma-menu .ma-item input { width:14px; height:14px; min-height:0; margin:0; padding:0; }
+.ma-menu .ma-item span:not(.ma-swatch) { min-width:0; }
+.ma-menu .ma-swatch { display:block; width:24px; height:2px; justify-self:end; }
 @media(max-width:640px) {
   .chart-controls { gap:3px; }
   .chart-controls .ma-toggle { padding:.25rem .35rem; }
