@@ -7,6 +7,7 @@ Unconfirmed values stay explicit (``UNCLASSIFIED``) instead of being guessed.
 from __future__ import annotations
 
 from io import BytesIO
+from pathlib import Path
 import re
 
 import pandas as pd
@@ -113,3 +114,44 @@ def summarize(frame: pd.DataFrame, priced: set[str] | None = None) -> dict:
     if priced is not None:
         result["priced"] = int(frame.symbol.isin(priced).sum())
     return result
+
+
+EXCLUSIONS_PATH = Path(__file__).resolve().parent / "data" / "pension_etf_exclusions.csv"
+EXCLUSION_COLUMNS = ("symbol", "representative_symbol", "group", "basis", "source", "other_menu_use")
+
+
+def load_exclusions(path: Path = EXCLUSIONS_PATH) -> pd.DataFrame:
+    """Approved duplicate exclusions: symbol -> representative. Codes are read as text (leading zeros, letters)."""
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(frame.columns) != list(EXCLUSION_COLUMNS):
+        raise ValueError("Pension ETF exclusion file has unexpected columns")
+    code = r"[0-9A-Z]{6}"
+    if not frame.symbol.str.fullmatch(code).all() or not frame.representative_symbol.str.fullmatch(code).all():
+        raise ValueError("Pension ETF exclusion file has a malformed code")
+    if frame.symbol.duplicated().any() or frame.symbol.eq(frame.representative_symbol).any():
+        raise ValueError("Pension ETF exclusion file has duplicate or self-referencing rows")
+    if frame.representative_symbol.isin(frame.symbol).any():
+        raise ValueError("A representative ETF must not itself be excluded")
+    return frame
+
+
+def applicable_exclusions(listing: pd.DataFrame, exclusions: pd.DataFrame | None = None) -> tuple[set[str], dict[str, str]]:
+    """Split approved exclusions into those applied now and those held back.
+
+    An exclusion is held (the ETF stays in the menu) when the representative is not in the
+    current official list or its retirement-pension limit differs, so a delisting or a limit
+    change never removes an exposure from the menu.
+    """
+    exclusions = load_exclusions() if exclusions is None else exclusions
+    limits = dict(zip(listing.symbol, pd.to_numeric(listing.limit_pct, errors="coerce")))
+    applied, held = set(), {}
+    for row in exclusions.itertuples(index=False):
+        if row.symbol not in limits:
+            continue
+        if row.representative_symbol not in limits:
+            held[row.symbol] = "representative_missing"
+        elif limits[row.symbol] != limits[row.representative_symbol]:
+            held[row.symbol] = "limit_differs"
+        else:
+            applied.add(row.symbol)
+    return applied, held

@@ -30,3 +30,37 @@ with four KIS daily pages per symbol within a per-run page budget; later runs
 add one page per stale ETF. Collection failures are counted by cause in the private
 status file, and never block publication of the other menus.
 The snapshot shows only completed bars and the existing stale-price protection applies.
+
+## Duplicate cleanup (approved 2026-12-14)
+
+`data/pension_etf_exclusions.csv` lists the ETFs removed from the menu as duplicates
+(symbol, representative, group, basis, source, other_menu_use). It holds codes and
+rationale only, read as text so leading zeros and letters survive. Applying it:
+
+- Excluded ETFs are not shown or analysed in the pension menu and leave the regular
+  price collection. Stored prices are never deleted. The official list in the private
+  store stays complete, and favorites or other menus are untouched.
+- An exclusion is held back automatically (the ETF stays) when its representative is
+  not in the current official list or its retirement-pension limit differs. Nothing
+  else changes the targets silently: the status file reports `menu_total`,
+  `excluded_applied` and `excluded_held`.
+- An ETF that other menus use (`other_menu_use`, currently KODEX 헬스케어 266420) is
+  only removed from this menu; other menus keep collecting and analysing it.
+- 160 exclusions: 105 non-bond (same underlying index and structure, passive, same
+  limit/hedge/synthetic) and 55 bond (exposure groups from the bond review of the same day).
+  Result: 1,030 → 870 menu ETFs, bonds 223 → 168.
+
+### Policy for new or changed ETFs
+
+Stock ETFs: duplicate = same underlying index and product structure. Keep active and
+passive separate and keep different underlying indexes. Choose the representative by
+net assets, trading value, price history, cost and tracking error.
+
+Bond ETFs: same real exposure and structure forms a group. Order: passive first, then
+estimated six-month total cost, net assets, average trading value, price history and
+tracking error. Six-month cost (%) = annual cost (%) x 0.5 + 5 won / ETF price x 100;
+the 5 won is an assumed round-trip one-tick cost, not an observed spread. Without a
+passive substitute the lowest-cost active ETF with the same exposure is the
+representative. Differences in country, currency, hedge, credit rating, duration,
+maturity, synthetic structure or pension limit keep products separate.
+New listings are checked against these rules and added to the exclusions file when approved.

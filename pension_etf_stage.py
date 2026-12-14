@@ -8,6 +8,7 @@ import pandas as pd
 from analysis_controls import analysis_metrics
 from market_data import PRICE_COLUMNS, completed_bar_cutoff_date, normalize_ohlcv
 from operating_stage_snapshot import operating_stage
+from pension_etf import applicable_exclusions
 
 PENSION_ASSET_TYPE = "pension_etf"
 
@@ -39,12 +40,13 @@ def pension_universe(listing):
     return frame.drop_duplicates("symbol").reset_index(drop=True)
 
 
-def pension_stage_rows(private, tracked_prices, now, *, include_study=False):
+def pension_stage_rows(private, tracked_prices, now, *, include_study=False, exclusions=None):
     """Run the production Stage functions. No benchmark is assigned to any ETF."""
     if private is None:
         return pd.DataFrame(), {}
     listing, collected = private
-    universe = pension_universe(listing)
+    excluded, _ = applicable_exclusions(listing, exclusions)
+    universe = pension_universe(listing[~listing.symbol.isin(excluded)])
     cutoff = completed_bar_cutoff_date("KRX", now)
     tracked = tracked_prices[tracked_prices.symbol.isin(universe.symbol)]
     collected = collected[collected.symbol.isin(universe.symbol) & ~collected.symbol.isin(tracked.symbol)]

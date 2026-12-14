@@ -20,7 +20,7 @@ import requests
 
 from candidate_refresh_state import classify_failure
 from market_data import PRICE_COLUMNS, completed_bar_cutoff_date, normalize_ohlcv, scheduled_session_date
-from pension_etf import COLUMNS, SOURCE_URL, parse_pension_etf_workbook, summarize
+from pension_etf import COLUMNS, SOURCE_URL, applicable_exclusions, parse_pension_etf_workbook, summarize
 from sites.china_store import SiteInputStore
 
 ROOT = Path(__file__).resolve().parent
@@ -127,7 +127,7 @@ def tracked_symbols(data_dir=ROOT / "data") -> set[str]:
 
 
 def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_budget=2400,
-            deadline_seconds=1800, sleep=time.sleep):
+            deadline_seconds=1800, sleep=time.sleep, exclusions=None):
     today = now.astimezone(ZoneInfo("Asia/Seoul")).date()
     listing, list_etag = read_list(store)
     list_error = ""
@@ -136,11 +136,13 @@ def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_b
     if listing is None:
         raise RuntimeError("Pension ETF list unavailable: " + list_error)
     symbols = list(listing.symbol)
+    # Approved duplicates leave the regular collection; stored prices are kept untouched.
+    excluded, held = applicable_exclusions(listing, exclusions)
     target = pd.Timestamp(scheduled_session_date("KRX", now))
     stored, etags = read_prices(store)
     histories = {symbol: frame.copy() for symbol, frame in stored.groupby("symbol")}
     reused = [symbol for symbol in symbols if symbol in tracked]
-    todo = [symbol for symbol in symbols if symbol not in tracked]
+    todo = [symbol for symbol in symbols if symbol not in tracked and symbol not in excluded]
     stale = [symbol for symbol in todo if symbol in histories and pd.to_datetime(histories[symbol].date).max() < target]
     new = [symbol for symbol in todo if symbol not in histories]
     start = time.monotonic()
@@ -183,7 +185,8 @@ def collect(store, now, *, client_factory, tracked, fetch=fetch_workbook, page_b
     status = {
         "generated_at": now.isoformat(), "session": str(target.date()), "list_error": list_error,
         **summarize(listing, priced), "reused_tracked": len(reused), "collected_this_run": collected,
-        "pages_used": pages, "current_through_session": len(current), "failed": dict(sorted(failed.items())),
+        "menu_total": len(symbols) - len(excluded), "excluded_applied": len(excluded),
+        "excluded_held": dict(sorted(held.items())), "pages_used": pages, "current_through_session": len(current), "failed": dict(sorted(failed.items())),
         "failed_count": len(failed),
         "failure_messages": dict(sorted(messages.items(), key=lambda item: -item[1])[:6]), "remaining": len([s for s in [*stale, *new] if s not in histories
                                                        or pd.to_datetime(histories[s].date).max() < target]),
