@@ -1,5 +1,8 @@
 name: Market-cap source trial (read-only, temporary)
 on:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths: [trial/market_cap_probe.py, .github/workflows/zz_market_cap_trial.yml]
   workflow_dispatch:
 permissions:
   contents: read
