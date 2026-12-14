@@ -54,7 +54,13 @@ if PART.startswith("US"):
 else:
     items = asia_symbols(); mk = "ASIA"
 print("PLAN", PART, len(items), flush=True)
-c = KISOverseasPrices(); t_start = time.monotonic(); fails = 0
+c = KISOverseasPrices()
+for attempt in range(6):  # KIS limits token issuance; parallel parts wait and retry
+    try:
+        c._get_token(); break
+    except Exception as e:
+        print("TOKEN_RETRY", attempt, type(e).__name__, flush=True); time.sleep(70)
+t_start = time.monotonic(); fails = 0
 for i, (exch, sym) in enumerate(items):
     t0 = time.monotonic()
     try:
@@ -66,6 +72,7 @@ for i, (exch, sym) in enumerate(items):
               o.get("curr"), o.get("tomv"), o.get("shar"), o.get("last"), time.monotonic() - t0), flush=True)
     except Exception as e:
         fails += 1
+        time.sleep(2)
         print("R|%s|%s|%s|EXC|%s|||||%.2f" % (mk, exch, sym, type(e).__name__, time.monotonic() - t0), flush=True)
         if fails > 200: print("ABORT too many exceptions"); break
 print("DONE", PART, len(items), "fails", fails, "seconds %.0f" % (time.monotonic() - t_start), flush=True)
