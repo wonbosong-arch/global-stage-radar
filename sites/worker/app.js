@@ -1963,17 +1963,10 @@ function breakoutPrice(value, currency) {
   return currency ? label + " " + currency : label;
 }
 
-// Chart text and RS Line colours follow the surface behind the chart: black on light, white on dark.
-function chartPalette(canvas) {
-  let node = canvas.closest(".chart") || canvas;
-  let colour = [0, 0, 0, 0];
-  for (; node && colour[3] === 0; node = node.parentElement) {
-    const parts = getComputedStyle(node).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
-    colour = [...parts.slice(0, 3), parts[3] ?? 1];
-  }
-  const [red, green, blue] = colour.every(Number.isFinite) && colour[3] > 0 ? colour : [255, 255, 255];
-  const dark = (.2126 * red + .7152 * green + .0722 * blue) / 255 < .45;
-  return dark ? { rs: "#fdfdfd", text: "#cdd6e3" } : { rs: "#000000", text: "#34455f" };
+// Charts are always drawn in the light design (white surface), whatever the device or browser dark setting.
+const LIGHT_CHART_PALETTE = Object.freeze({ rs: "#000000", text: "#34455f" });
+function chartPalette() {
+  return LIGHT_CHART_PALETTE;
 }
 
 function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
@@ -2026,7 +2019,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
     }
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (width < 80 || height < 80) return;
-    const palette = chartPalette(canvas);
+    const palette = chartPalette();
     const ratio = devicePixelRatio || 1;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
