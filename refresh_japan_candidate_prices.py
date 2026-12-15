@@ -96,7 +96,7 @@ def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISO
 
 def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                            client_factory=KISOverseasPrices, master_loader=fetch_master_symbols,
-                           topix=False, legacy=None, deadline=None, admitted_only=False, audit=None):
+                           topix=False, legacy=None, deadline=None, admitted_only=False, audit=None, refusals=None):
     key = TOPIX_PRICES if topix else JAPAN_STOCK_INPUT
     payload, previous = store.get(key, missing_ok=True)
     if topix:
@@ -152,8 +152,9 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                 results[symbol] = "retained_no_price_overlap"
                 continue
             if not compared.close_saved.eq(compared.close_new).all():
+                why = []
                 restated = restated_history(client, old, fresh, symbol, now.date(), target,
-                                            japan_price_pages(latest[symbol], target) if symbol in latest else BACKFILL_PAGES)
+                                            japan_price_pages(latest[symbol], target) if symbol in latest else BACKFILL_PAGES, why)
                 if restated is not None:
                     # KIS restated adjusted history (dividend or split). Two adjustment bases are
                     # never spliced: the complete fresh window replaces the saved history.
@@ -161,6 +162,8 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                     results[symbol] = "restated_adjusted_history"
                     continue
                 results[symbol] = "retained_adjustment_conflict"
+                if refusals is not None:
+                    refusals[why[0] if why else "unknown"] += 1
                 if audit is not None:
                     ratios = compared.close_new / compared.close_saved
                     # An approximately constant ratio is a triage clue, not evidence of
@@ -198,25 +201,31 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
     return results
 
 
-def restated_history(client, old, fresh, symbol, as_of_date, target, pages):
+def restated_history(client, old, fresh, symbol, as_of_date, target, pages, why=None):
     """The full fresh adjusted window when it can safely replace `old`, else None.
 
     It must be a valid, history-ready series that starts no later than the saved one
-    (up to five sessions); otherwise the saved history stays protected.
+    (up to five sessions); otherwise the saved history stays protected. `why` (a list)
+    receives the reason for a refusal, for count-only audit lines.
     """
+    why = [] if why is None else why
     window = fresh if pages >= BACKFILL_PAGES else client.daily_bars(
         symbol, exchange="TSE", end_date=target.replace("-", ""), max_pages=BACKFILL_PAGES)
     if window is None or window.empty:
+        why.append("empty_window")
         return None
     window = window.assign(date=pd.to_datetime(window.date).dt.strftime("%Y-%m-%d"))
     try:
         combined = append_japan_prices(old.iloc[:0], window, symbol, as_of_date, target)
         evidence = history_evidence(japan_etf_history(combined, symbol, as_of_date, target), symbol, target)
     except (ValueError, KeyError, AttributeError, TypeError):
+        why.append("invalid_window")
         return None
     if evidence["status"] != "history_ready" or combined.empty:
+        why.append("window_" + str(evidence["status"]))
         return None
     if len(old) and (combined.date.iloc[0] > old.date.iloc[min(5, len(old) - 1)]):
+        why.append("window_shorter_than_saved")
         return None
     return combined
 
@@ -302,7 +311,7 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         members = [row for row in members if row["symbol"] not in legacy_active]
     eligible = {row["symbol"] for row in members if row["kis_master"]}
     reused = eligible.intersection(legacy.symbol) if batch else set()
-    audit = Counter()
+    audit, refusals = Counter(), Counter()
     client = None
 
     def get_client():
@@ -312,7 +321,7 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         return client
 
     options = dict(topix=True, legacy=legacy, master_loader=lambda: eligible,
-                   admitted_only=not batch, client_factory=get_client, audit=audit)
+                   admitted_only=not batch, client_factory=get_client, audit=audit, refusals=refusals)
     outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused),
                                      deadline=deadline, **options)
     deferred = [symbol for symbol, status in outcome.items() if status == "time_budget_deferred"]
@@ -334,6 +343,7 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         "reused_legacy": len(reused), "continuation_selected": resumed,
         "histories_written": histories_written, "outcomes": counts,
         "adjustment_conflict_patterns": audit,
+        "restatement_refused": refusals,
     }))
     if not batch:
         if histories_written:

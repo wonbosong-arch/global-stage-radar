@@ -351,10 +351,14 @@ def encode(document):
                                separators=(",", ":")).encode(), mtime=0)
 
 
-def decode(payload):
+# Other private records share the store and its read path; each key has its own schema.
+KEY_SCHEMAS = {"mtt_screen.json.gz": "gsr-mtt/1"}
+
+
+def decode(payload, schema=SCHEMA):
     document = json.loads(decompress(payload))
-    if document.get("schema") != SCHEMA:
-        raise ValueError("Unknown RS Rating schema")
+    if document.get("schema") != schema:
+        raise ValueError("Unknown RS Rating schema" if schema == SCHEMA else "Unknown record schema")
     return document
 
 
@@ -771,7 +775,7 @@ class SiteStore:
             raise LookupError("The Site Worker does not accept the RS Rating path yet")
         if response.status_code != 200 or not response.headers.get("ETag"):
             raise RuntimeError(f"RS Rating read failed (HTTP {response.status_code})")
-        return decode(response.content), response.headers["ETag"]
+        return decode(response.content, KEY_SCHEMAS.get(key, SCHEMA)), response.headers["ETag"]
 
     def save(self, key, payload, previous):
         condition = {"If-Match": previous} if previous else {"If-None-Match": "*"}

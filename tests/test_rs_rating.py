@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 import exchange_calendars as xcals
 
@@ -617,6 +618,26 @@ class RosterPeriodTest(unittest.TestCase):
         self.assertEqual(absent, ["NAS:S03", "NAS:S04"])
         self.assertEqual(docs["actual"]["sessions"]["2026-03-30"]["eligible"], 118)  # confirmed day kept
         self.assertEqual(len(docs["actual"]["roster"]["NAS:S03"]["periods"]), 2)  # exclusion period preserved
+
+
+class SiteStoreReadTest(unittest.TestCase):
+    def store(self, document):
+        from gzip import compress
+        reply = Mock(status_code=200, headers={"ETag": '"v1"'}, content=compress(json.dumps(document).encode()))
+        store = rs.SiteStore.__new__(rs.SiteStore)
+        store.origin, store.headers = "https://site.invalid", {}
+        store.requests = Mock(get=Mock(return_value=reply))
+        return store
+
+    def test_other_private_records_in_the_store_are_read_with_their_own_schema(self):
+        # The MTT screen record shares the store; reading it must not fail on the RS Rating schema.
+        mtt = self.store({"schema": "gsr-mtt/1", "summary": {}})
+        document, etag = mtt.load("mtt_screen.json.gz")
+        self.assertEqual((document["schema"], etag), ("gsr-mtt/1", '"v1"'))
+        with self.assertRaises(ValueError):
+            mtt.load("rs_rating_us_actual.json.gz")  # an RS Rating file keeps its own schema check
+        document, _ = self.store({"schema": rs.SCHEMA, "sessions": {}}).load("rs_rating_us_actual.json.gz")
+        self.assertEqual(document["schema"], rs.SCHEMA)
 
 
 class RunTest(unittest.TestCase):

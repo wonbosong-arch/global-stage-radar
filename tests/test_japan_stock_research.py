@@ -5,6 +5,8 @@ from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
+from collections import Counter
+
 import pandas as pd
 
 from japan_sector_research import read_private_japan_prices
@@ -166,11 +168,14 @@ class JapanStockResearchTests(TestCase):
         shorter = make_prices("9766", "2026-02-02", next_target)
         shorter[["open", "high", "low", "close"]] *= .5
         client.daily_bars.return_value = shorter
+        audit = Counter()
         assert refresh_private_stocks(store, next_now, next_target, next_target, ("9766",),
-                                      client_factory=lambda: client, master_loader=master) == {
+                                      client_factory=lambda: client, master_loader=master, refusals=audit) == {
             "9766": "retained_adjustment_conflict",
         }
         store.put.assert_not_called()
+        # Count-only audit line names why the restatement was refused.
+        assert audit == {"window_insufficient_one_year_history": 1}, audit
 
     def test_stock_stage_requires_both_benchmarks_and_one_year_and_keeps_candidate_rows(self):
         stocks = pd.concat([make_prices("9766", START, TARGET), make_prices("7832", "2026-02-02", TARGET)])
