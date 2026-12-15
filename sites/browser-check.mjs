@@ -613,19 +613,15 @@ async function assertRsOverlay(page, requests, width) {
   assert.equal(await canvas.getAttribute("data-rs-base-value"), "100");
   await canvas.dblclick();
   if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-daily.png" });
-  // Dark surface: the line and axis turn white and the axis text lightens.
-  const surface = (background, color) => page.locator(".chart").evaluateAll((nodes, [back, fore]) => nodes.forEach(node => {
-    node.style.background = back;
-    node.style.color = fore;
-  }), [background, color]);
-  await surface("#10151c", "#e6ebf2");
+  // Dark settings do not change charts: even a dark surface behind the chart keeps the light colours.
+  await page.locator(".chart").first().evaluate(node => { node.style.color = "#e6ebf2"; });
   await page.mouse.move(zoomBox.x + 60, zoomBox.y + zoomBox.height / 2);
-  assert.equal((await canvas.evaluate(element => element.rsStroke)).color, "#fdfdfd");
-  assert((await labels()).length > 0);
-  if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-dark.png" });
-  await surface("#fff", "#182640");
-  await page.mouse.move(zoomBox.x + 62, zoomBox.y + zoomBox.height / 2);
   assert.equal((await canvas.evaluate(element => element.rsStroke)).color, "#000000");
+  assert((await labels()).length > 0);
+  assert.equal(await page.locator(".chart").first().evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
+  assert.equal(await canvas.evaluate(element => getComputedStyle(element).backgroundColor), "rgb(255, 255, 255)");
+  if (shots) await card.screenshot({ path: shots + "/rsline-list-" + width + "-dark.png" });
+  await page.locator(".chart").first().evaluate(node => { node.style.color = ""; });
   await page.getByRole("button", { name: "주봉", exact: true }).click();
   // Another stock: cached benchmark; fewer than 250 sessions of history cannot be indexed.
   const asked = benchmarkAsks();

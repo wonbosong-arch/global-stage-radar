@@ -337,6 +337,11 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   padding:.55rem;
 }
 .chart {
+  /* Light mode is fixed for the whole chart area, including mobile forced dark. */
+  color-scheme:light only;
+  forced-color-adjust:none;
+  background:#fff;
+  color:var(--ink);
   display:flex;
   flex-direction:column;
   gap:.3rem;
@@ -386,6 +391,9 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
 }
 .chart-actions .drilldown:hover { background:#dceaff; }
 .chart canvas {
+  color-scheme:light only;
+  forced-color-adjust:none;
+  background:#fff;
   display:block;
   flex:1;
   width:100%;
