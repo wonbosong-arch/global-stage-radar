@@ -52,8 +52,8 @@ CSV templates are in `data/`. Price history should include each stock and the be
   [study-candidate outcome tracking](docs/study-tracking.md).
 - A daily IBD-style RS Rating (1–99, in-house formula, not the official IBD
   Rating) is recorded per market for all eligible stocks; see
-  [RS Rating](docs/rs-rating.md). Stock charts can overlay the RS Line (stock
-  close ÷ market benchmark close) with an `RS` switch, described there too.
+  [RS Rating](docs/rs-rating.md). Stock and sector ETF charts can overlay the RS Line (close
+  ÷ market benchmark close) with an `RS` switch, described there too.
 - The Radar Sites screener (`스크리너`) also judges stocks against the
   [Minervini Trend Template](docs/mtt.md) (formal and relaxed, eight
   conditions, confirmed RS Rating ≥ 70) independently of Stage; pending inputs

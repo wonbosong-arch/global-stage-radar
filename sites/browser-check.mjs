@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 // RS Line fixture: daily bars n = 0..399 end on 2026-01-23. The stock closes 101 + n and SPY closes (101 + n) * (1 + .002 n),
 // so the ratio of bar n is 1 / (1 + .002 n). SPY has no close on 2025-01-23 (the base target day, so the base moves to
 // 2025-01-22 = bar 33) and on 2026-01-14 and 2026-01-16 (benchmark gaps). ST002 has only 250 bars (under one year).
+const rsBenchmarkSymbols = new Set(["SPY", "ACWI", "MCHI", "510300"]);
 const benchmarkGaps = new Set(["2025-01-23", "2026-01-14", "2026-01-16"]);
 const rsBaseBar = 33, latestBar = 399, latestDay = Date.UTC(2026, 0, 23);
 const barOf = day => latestBar - Math.round((latestDay - Date.parse(day)) / 86400000);
@@ -243,6 +244,13 @@ function syntheticSnapshot() {
       market_benchmark: "02828", market_rs_26w_pct: 1, hk_wide_rs_26w_pct: 7 }),
     row("03102", "research_sector_etf", { ...hkMarket, sector: "역외 중국 인터넷", hk_wide_rs_26w_pct: 5 }),
     row("URA", "sector_etf", { market: "Global", exchange: "AMS", sector: "Uranium", market_benchmark: "ACWI" }),
+    // Sector ETF RS Line cases (one year of history each): Global -> ACWI, US-listed China -> MCHI, mainland China -> 510300,
+    // no saved benchmark (India), and a benchmark in another currency (never compared).
+    ...[["RSXG", { market: "Global", exchange: "NYS" }], ["RSXC", { market: "China", exchange: "NYS" }],
+      ["RSXM", { market: "China", exchange: "SHS", currency: "CNY", market_benchmark: "MCHI" }],
+      ["RSXI", { market: "India", exchange: "NYS" }], ["RSXY", { market: "China", exchange: "SHS", currency: "USD" }],
+    ].map(([symbol, fields], index) => row(symbol, "sector_etf", { ...fields, sector: "RS 시험 " + symbol,
+      stage_label: "Stage 4", stage2_candidate: false, ret26_pct: -200 - index })),
     ...Array.from({ length: 100 }, (_, index) => row("SECT" + index, "sector_etf", {
       market: "테스트 업종 시장", sector: "테스트 업종 " + index, ret26_pct: -index,
       stage_label: "Stage 4", stage2_candidate: false,
@@ -303,7 +311,7 @@ function syntheticSnapshot() {
   const bars = (symbol, count, step, offset) => Array.from({ length: count }, (_, index) => {
     const date = new Date(Date.UTC(2026, 0, 23) - ((count - index - 1) * step + offset) * 86400000).toISOString().slice(0, 10);
     const priceFactor = symbol === "GLD" ? .000001 : symbol === "BTC" ? (step === 1 ? 1e7 : 100) : 1;
-    const drift = symbol === "SPY" ? 1 + index * .002 : 1;
+    const drift = rsBenchmarkSymbols.has(symbol) ? 1 + index * .002 : 1;
     return [date, (100 + index) * priceFactor * drift, (102 + index) * priceFactor * drift, (99 + index) * priceFactor * drift,
       (101 + index) * priceFactor * drift, 1000 + index, (90 + index) * priceFactor * drift];
   });
@@ -313,7 +321,7 @@ function syntheticSnapshot() {
     const name = "bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz";
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
-    let daily = bars(symbol, symbol === "SPY" || (symbol.startsWith("ST") && symbol !== "ST002" && !symbol.startsWith("STA")) ? 400 : 250, 1, offset);
+    let daily = bars(symbol, rsBenchmarkSymbols.has(symbol) || symbol.startsWith("RSX") || (symbol.startsWith("ST") && symbol !== "ST002" && !symbol.startsWith("STA")) ? 400 : 250, 1, offset);
     if (symbol === "SPY") daily = daily.filter(([date]) => !benchmarkGaps.has(date));
     if (symbol === "EWJ") daily = daily.filter(([date]) =>
       ![0, 6].includes(new Date(date).getUTCDay()) && date !== "2026-01-12");
@@ -467,6 +475,56 @@ async function assertBreakoutReturnsFit(pane) {
   } finally {
     await pane.evaluate(wrap => { wrap.style.removeProperty("scrollbar-gutter"); });
   }
+}
+
+// Sector ETF RS Line: the benchmark follows the market the ETF invests in, in the ETF's own currency; funds without a
+// valid benchmark show a note, never a substitute. The switch is shared with stocks and off by default.
+async function assertSectorRsLine(page, marketFilter, search, table) {
+  const readout = page.locator(".split .readout");
+  const canvas = page.locator(".split .chart canvas");
+  const open = async symbol => {
+    await marketFilter.selectOption("");
+    await search.fill(symbol);
+    await search.press("Enter");
+    await table.locator(".asset-name").first().click();
+    await page.locator(".split .chart-footer").waitFor();
+  };
+  const expected = (benchmark, baseBar) => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 })
+    .format(100 * (1 + .002 * baseBar) / (1 + .002 * latestBar)) + " (" + benchmark + " 대비 · "
+    + new Date(latestDay - (latestBar - baseBar) * 86400000).toISOString().slice(0, 10) + "=100)";
+  await open("RSXG");
+  const rsSwitch = page.getByRole("switch", { name: "RS", exact: true });
+  assert.equal(await rsSwitch.getAttribute("aria-checked"), "false", "Off by default");
+  assert.equal(await readout.filter({ hasText: /RS Line/ }).count(), 0);
+  await rsSwitch.click();
+  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
+  await page.getByRole("button", { name: "일봉", exact: true }).click();
+  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
+  assert.equal(await canvas.getAttribute("data-rs-base-value"), "100", "Base day is exactly 100");
+  await page.getByRole("switch", { name: "로그", checked: false }).click();
+  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
+  await page.getByRole("switch", { name: "로그", checked: true }).click();
+  await page.getByRole("button", { name: "주봉", exact: true }).click();
+  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
+  await open("RSXC");
+  await readout.filter({ hasText: expected("MCHI", 34) }).waitFor();
+  await open("RSXM");
+  await readout.filter({ hasText: expected("510300", 34) }).waitFor();
+  await open("RSXI");
+  await readout.filter({ hasText: "RS Line 비교 지수 INDA 가격 없음" }).waitFor();
+  await open("RSXY");
+  await readout.filter({ hasText: "RS Line 비교 지수 510300 가격 없음" }).waitFor();
+  await rsSwitch.click();
+  await page.getByRole("switch", { name: "RS", checked: false }).waitFor();
+  await marketFilter.selectOption("");
+  await search.fill("RSXG");
+  await search.press("Enter");
+  await page.getByRole("button", { name: "3×3", exact: true }).click();
+  await page.locator(".grid-card canvas").first().waitFor();
+  assert.equal(await page.locator(".grid-card").getByRole("switch", { name: "RS", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "목록", exact: true }).click();
+  await search.fill("");
+  await search.press("Enter");
 }
 
 // RS Line overlay (indexed to 100 one year back): off by default, benchmark read only while on, 1.5px line on its own
@@ -956,6 +1014,12 @@ try {
         await search.fill(query);
         await search.press("Enter");
         assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["미국 · 반도체(MVIS)"]);
+      }
+      if (fixture) await assertSectorRsLine(page, marketFilter, search, table);
+      await marketFilter.selectOption("United States");
+      for (const query of ["미국 · 반도체", "SMH"]) {
+        await search.fill(query);
+        await search.press("Enter");
       }
       await table.getByRole("button", { name: "미국 · 반도체(MVIS)", exact: true }).click();
       assert.equal(await chart.textContent(), "SMH");
