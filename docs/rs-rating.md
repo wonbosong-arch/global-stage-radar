@@ -160,11 +160,11 @@ records at the current universe), when files should be split by year.
 
 ## Price chart overlay (RS Line)
 
-The Site price chart of an individual stock (list, 3×3, search, favorites,
-Stage 2 and study candidates) can show the stock's **RS Line**, not the RS
-Rating: the stock's adjusted close divided by its market benchmark's adjusted
-close on the same session, in local currency (no FX). It is not offered for ETFs,
-crypto assets, pension ETFs or the comparison view. The daily RS Rating records
+The Site price chart of an individual stock or a sector ETF (list, 3×3, search,
+favorites, Stage 2 and study candidates) can show its **RS Line**, not the RS
+Rating: the adjusted close divided by its market benchmark's adjusted close on
+the same session, in local currency (no FX). It is not offered for market ETFs,
+commodity ETFs, crypto assets, pension ETFs or the comparison view. The daily RS Rating records
 described above are unchanged and keep accumulating; they are not drawn.
 
 | Market | Index | Benchmark symbol |
@@ -174,7 +174,25 @@ described above are unchanged and keep accumulating; they are not drawn.
 | Mainland China (SHS, SZS) | CSI 300 | 510300 |
 | Hong Kong (HKS) | Hang Seng | 02800 |
 
-Sector benchmarks are not used.
+Stocks never use sector benchmarks. **Sector ETFs** are compared with the market
+they invest in, not where they are listed, with the same calculation and design:
+
+| Sector ETF group | Index | Benchmark symbol |
+| --- | --- | --- |
+| Global (US-listed, market `Global`) | MSCI ACWI | ACWI |
+| United States | S&P 500 | SPY |
+| South Korea (KRX) | KOSPI 200 | 069500 |
+| Japan (TSE) | TOPIX | 1306 |
+| Mainland China listings (SHS, SZS) | CSI 300 | 510300 |
+| US-listed China (market `China`, NAS/NYS/AMS) | MSCI China | MCHI |
+| Hong Kong listings (HKS), including H-share funds | Hang Seng | 02800 |
+| India (US-listed) | MSCI India | INDA |
+
+The Stage benchmark (`market_benchmark`, e.g. MCHI for mainland China sector ETFs)
+is not changed; the RS Line uses its own mapping above. The benchmark must trade in
+the ETF's currency (a mismatch, an unmapped market, a missing benchmark price or a
+fund without saved prices shows a note or no switch; no substitute is chosen).
+Implementation: `rsBenchmarkSymbol` in `sites/worker/app.js`.
 
 - **Values**: indexed to 100 one year back:
   `RS Line(t) = (stock close(t) / benchmark close(t)) / (stock close(base) / benchmark close(base)) × 100`.

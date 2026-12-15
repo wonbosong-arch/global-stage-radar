@@ -149,6 +149,11 @@ try {
 const maRedraws = new Set();
 // Market benchmark of each listing market: S&P 500 (SPY), TOPIX (1306), CSI 300 (510300), Hang Seng (02800).
 const rsBenchmarks = { NAS: "SPY", NYS: "SPY", AMS: "SPY", TSE: "1306", SHS: "510300", SZS: "510300", HKS: "02800" };
+// Sector ETFs are compared with the market they actually invest in, not the listing country: US-listed funds by
+// investment market (Global -> ACWI, United States -> SPY, China -> MCHI, India -> INDA), other listings by
+// exchange (mainland China, Hong Kong, Japan, Korea). The benchmark must trade in the ETF's own currency.
+const rsSectorUsMarkets = { Global: "ACWI", "United States": "SPY", China: "MCHI", India: "INDA" };
+const rsSectorExchanges = { TSE: "1306", KRX: "069500", SHS: "510300", SZS: "510300", HKS: "02800" };
 const rsInsufficient = "RS Line 1년 이력 부족";
 const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
@@ -1659,18 +1664,27 @@ function getHistory(row) {
   return cache.get(row.id);
 }
 
-// Only individual stocks of the four markets get the RS Line (never ETFs or crypto assets).
-function rsEligible(row) {
-  const [scope, listing = ""] = String(row.id).split("/");
-  return category(row) === "stocks" && row.price_available === true && scope !== "pension"
-    && Object.hasOwn(rsBenchmarks, listing.split(":")[0]);
+// Benchmark symbol of a listing's RS Line, or null when it has none (no substitute is chosen).
+function rsBenchmarkSymbol(row) {
+  const exchange = String(row.id).split("/")[1]?.split(":")[0];
+  if (category(row) === "stocks") return Object.hasOwn(rsBenchmarks, exchange) ? rsBenchmarks[exchange] : null;
+  if (category(row) !== "sectors") return null;
+  if (usExchanges.has(exchange)) return Object.hasOwn(rsSectorUsMarkets, row.market) ? rsSectorUsMarkets[row.market] : null;
+  return Object.hasOwn(rsSectorExchanges, exchange) ? rsSectorExchanges[exchange] : null;
 }
 
-// Catalog row of the market benchmark that already has saved prices (operating rows first).
+// Individual stocks and sector ETFs of the supported markets get the RS Line (never market ETFs, crypto or pension ETFs).
+function rsEligible(row) {
+  const scope = String(row.id).split("/")[0];
+  return row.price_available === true && scope !== "pension" && rsBenchmarkSymbol(row) !== null
+    && rsBenchmarkSymbol(row) !== row.symbol;
+}
+
+// Catalog row of the benchmark that already has saved prices in the listing's currency (operating rows first).
 function rsBenchmarkRow(row) {
-  const symbol = rsBenchmarks[String(row.id).split("/")[1].split(":")[0]];
+  const symbol = rsBenchmarkSymbol(row);
   const matches = catalog.rows.filter(item => item.symbol === symbol && item.price_available === true
-    && category(item) !== "stocks");
+    && category(item) !== "stocks" && (!row.currency || !item.currency || item.currency === row.currency));
   return { symbol, row: matches.find(item => item.scope === "operating") ?? matches[0] ?? null };
 }
 
