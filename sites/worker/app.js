@@ -1192,6 +1192,24 @@ function linkedStockMarket(row) {
   return { exact, market: markets.size === 1 ? exact.market : "" };
 }
 
+// A stock's industry is its mapped benchmark, not any theme ETF that happens to hold it.
+function linkedSectorChart(stock) {
+  const localMainland = ["SHS", "SZS"].includes(stock.exchange);
+  for (const [symbol, provisional] of [[stock.sector_benchmark, false],
+    [stock.proposed_sector_benchmark, true], [stock.suggested_sector_benchmark, true]]) {
+    if (!symbol) continue;
+    const matching = catalog.rows.filter(row => category(row) === "sectors" && row.symbol === symbol
+      && row.price_available && (localMainland
+        ? ["China", "중국 본토"].includes(row.market) && ["SHS", "SZS"].includes(row.exchange)
+        : sameStockMarket(row, stock)));
+    const available = mainlandSectorSeries(matching, matching);
+    const sector = available.find(row => !row.data_stale && sameStockMarket(row, stock))
+      ?? available.find(row => !row.data_stale) ?? available[0];
+    if (sector) return { sector, provisional };
+  }
+  return null;
+}
+
 function constituentNote(symbol) {
   const entry = catalog.etf_constituents?.[symbol];
   if (!entry) return null;
@@ -1813,6 +1831,19 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
         chosen: null, page: 0, listPage: 0, scroll: [0, 0] });
     }, { class: "drilldown" }));
+  }
+  if (category(row) === "stocks") {
+    const link = linkedSectorChart(row);
+    if (link) {
+      const { sector, provisional } = link;
+      head.append(button(provisional ? "업종 차트 (후보)" : "업종 차트", () => {
+        const market = hongKongMarkets.has(sector.market) && inMarket(sector, hkLarge, "sectors")
+          ? hkLarge : sector.market;
+        openView("sectors", { market, sector: "", stage: "", query: "", route: null, favorite: false,
+          fresh: false, chosen: sector.id, display: "list", page: 0, listPage: 0, scroll: [0, 0],
+          countryRoute: false });
+      }, { class: "drilldown", title: sectorCaption(sector, "sectors") || assetName(sector) }));
+    }
   }
   node.append(head);
   if (!shared) {
