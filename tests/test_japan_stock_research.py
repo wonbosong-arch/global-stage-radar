@@ -154,7 +154,7 @@ class JapanStockResearchTests(TestCase):
         assert written.close.iloc[0] == saved.close.iloc[0] * .5
         assert written.close.is_monotonic_increasing == restated.close.is_monotonic_increasing
 
-    def test_restatement_that_would_shorten_the_saved_history_is_held(self):
+    def test_restatement_with_a_shorter_window_replaces_the_saved_history_like_china(self):
         store, client = Mock(), Mock()
         master = Mock(return_value={"9766"})
         client.daily_bars.return_value = make_prices("9766", START, TARGET)
@@ -165,17 +165,39 @@ class JapanStockResearchTests(TestCase):
         store.get.return_value = first, '"etag"'
         store.put.reset_mock()
         next_target, next_now = "2026-11-30", NOW.replace(day=30)
-        shorter = make_prices("9766", "2026-02-02", next_target)
+        shorter = make_prices("9766", "2025-10-01", next_target)
         shorter[["open", "high", "low", "close"]] *= .5
         client.daily_bars.return_value = shorter
+        audit = Counter()
+        assert refresh_private_stocks(store, next_now, next_target, next_target, ("9766",),
+                                      client_factory=lambda: client, master_loader=master, refusals=audit) == {
+            "9766": "restated_adjusted_history",
+        }
+        assert audit == {}
+        written = read_private_japan_prices(store.put.call_args.args[1], next_now.date(), next_target,
+                                            symbols=JAPAN_STOCKS)
+        assert written.date.iloc[0] == "2025-10-01" and len(written) == len(shorter)
+
+    def test_restatement_with_less_than_one_year_is_refused_and_counted(self):
+        store, client = Mock(), Mock()
+        master = Mock(return_value={"9766"})
+        client.daily_bars.return_value = make_prices("9766", START, TARGET)
+        store.get.return_value = None, None
+        refresh_private_stocks(store, NOW, TARGET, TARGET, ("9766",), client_factory=lambda: client,
+                               master_loader=master)
+        store.get.return_value = store.put.call_args.args[1], '"etag"'
+        store.put.reset_mock()
+        next_target, next_now = "2026-11-30", NOW.replace(day=30)
+        short = make_prices("9766", "2026-02-02", next_target)
+        short[["open", "high", "low", "close"]] *= .5
+        client.daily_bars.return_value = short
         audit = Counter()
         assert refresh_private_stocks(store, next_now, next_target, next_target, ("9766",),
                                       client_factory=lambda: client, master_loader=master, refusals=audit) == {
             "9766": "retained_adjustment_conflict",
         }
         store.put.assert_not_called()
-        # Count-only audit line names why the restatement was refused.
-        assert audit == {"window_insufficient_one_year_history": 1}, audit
+        assert audit == {"window_insufficient_one_year_history": 1}
 
     def test_stock_stage_requires_both_benchmarks_and_one_year_and_keeps_candidate_rows(self):
         stocks = pd.concat([make_prices("9766", START, TARGET), make_prices("7832", "2026-02-02", TARGET)])
