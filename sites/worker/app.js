@@ -1836,13 +1836,15 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     const link = linkedSectorChart(row);
     if (link) {
       const { sector, provisional } = link;
-      head.append(button(provisional ? "업종 차트 (후보)" : "업종 차트", () => {
+      const caption = sectorCaption(sector, "sectors") || assetName(sector);
+      const tooltip = provisional ? caption + " · 업종 연결 미확정" : caption;
+      head.append(button("업종 보기", () => {
         const market = hongKongMarkets.has(sector.market) && inMarket(sector, hkLarge, "sectors")
           ? hkLarge : sector.market;
         openView("sectors", { market, sector: "", stage: "", query: "", route: null, favorite: false,
           fresh: false, chosen: sector.id, display: "list", page: 0, listPage: 0, scroll: [0, 0],
           countryRoute: false });
-      }, { class: "drilldown", title: sectorCaption(sector, "sectors") || assetName(sector) }));
+      }, { class: "drilldown", title: tooltip }));
     }
   }
   node.append(head);
