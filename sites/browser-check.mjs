@@ -1036,6 +1036,13 @@ try {
       await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
       await assertChartCap(page, ["시가총액 3.5조 엔"], "달러 환산 약 $23.0B");
+      // Linked local industry wins over unrelated global theme membership, and back restores the stock.
+      await page.getByRole("button", { name: "업종 차트", exact: true }).click();
+      assert.equal(await marketFilter.inputValue(), "Japan");
+      await chart.filter({ hasText: /^2640$/ }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("view"), "sectors");
+      await page.goBack();
+      await page.getByRole("img", { name: "9766 가격과 거래량" }).waitFor();
       await table.getByRole("button", { name: "4816", exact: true }).click();
       await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
       assert.equal(await table.locator('[aria-selected="true"] td.col-stage_label').textContent(), "보류");
@@ -1048,6 +1055,11 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "03033");
       assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["00700"]);
       await assertChartCap(page, ["시가총액 420억 HKD"]);
+      await page.getByRole("button", { name: "업종 차트", exact: true }).click();
+      await chart.filter({ hasText: /^03033$/ }).waitFor();
+      assert.equal(await marketFilter.inputValue(), "홍콩 상장 대형주");
+      await page.goBack();
+      await assertChartCap(page, ["시가총액 420억 HKD"]);
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       // A global theme ETF lists its linked holdings across every market.
       await marketFilter.selectOption("Global");
@@ -1057,6 +1069,12 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "URA");
       assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["9766", "ST010"]);
       await page.locator(".route-note").filter({ hasText: "구성 종목 4개 중 2개 연결 · 편입 비중 61.5%" }).waitFor();
+      await table.getByRole("button", { name: "ST010", exact: true }).click();
+      await page.getByRole("button", { name: "업종 차트 (후보)", exact: true }).click();
+      await chart.filter({ hasText: /^XLK$/ }).waitFor();
+      assert.equal(await marketFilter.inputValue(), "United States");
+      await page.goBack();
+      await chart.filter({ hasText: /^ST010$/ }).waitFor();
       await page.getByRole("button", { name: "← 업종 목록" }).click();
       await marketFilter.selectOption("Japan");
       await chart.filter({ hasText: /^2640$/ }).waitFor();
