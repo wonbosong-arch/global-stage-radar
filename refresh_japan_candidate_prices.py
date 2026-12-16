@@ -204,8 +204,9 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
 def restated_history(client, old, fresh, symbol, as_of_date, target, pages, why=None):
     """The full fresh adjusted window when it can safely replace `old`, else None.
 
-    It must be a valid, history-ready series that starts no later than the saved one
-    (up to five sessions); otherwise the saved history stays protected. `why` (a list)
+    It must be a valid, history-ready (at least one year) series. Like the China stock
+    close, the complete fresh window then replaces the saved history even when it is
+    shorter: bars on the old adjustment base are never spliced or kept. `why` (a list)
     receives the reason for a refusal, for count-only audit lines.
     """
     why = [] if why is None else why
@@ -223,9 +224,6 @@ def restated_history(client, old, fresh, symbol, as_of_date, target, pages, why=
         return None
     if evidence["status"] != "history_ready" or combined.empty:
         why.append("window_" + str(evidence["status"]))
-        return None
-    if len(old) and (combined.date.iloc[0] > old.date.iloc[min(5, len(old) - 1)]):
-        why.append("window_shorter_than_saved")
         return None
     return combined
 
