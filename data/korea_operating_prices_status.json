@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-16T07:31:17.961297+00:00",
-  "updated_at_kst": "2026-12-16T16:31:17.961297+09:00",
+  "updated_at_utc": "2026-12-17T07:31:08.969540+00:00",
+  "updated_at_kst": "2026-12-17T16:31:08.969540+09:00",
   "requested_symbols": 10,
   "requested_symbol_list": [
     "069500",
@@ -15,21 +15,7 @@
     "305720"
   ],
   "symbols_with_data": 10,
-  "fresh_data_symbols": [],
-  "missing_symbols": [],
-  "latest_date_by_symbol": {
-    "069500": "2026-12-15",
-    "091160": "2026-12-15",
-    "091170": "2026-12-15",
-    "091180": "2026-12-15",
-    "102970": "2026-12-15",
-    "117680": "2026-12-15",
-    "117700": "2026-12-15",
-    "140700": "2026-12-15",
-    "244580": "2026-12-15",
-    "305720": "2026-12-15"
-  },
-  "symbols_preserved_from_previous_snapshot": [
+  "fresh_data_symbols": [
     "069500",
     "091160",
     "091170",
@@ -41,61 +27,36 @@
     "244580",
     "305720"
   ],
-  "error_count": 10,
-  "errors": [
-    {
-      "symbol": "069500",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: network error."
-    },
-    {
-      "symbol": "091160",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "091180",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "091170",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "102970",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "117680",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "117700",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "140700",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "305720",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "244580",
-      "exchange": "KRX",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    }
-  ],
+  "missing_symbols": [],
+  "latest_date_by_symbol": {
+    "069500": "2026-12-17",
+    "091160": "2026-12-17",
+    "091170": "2026-12-17",
+    "091180": "2026-12-17",
+    "102970": "2026-12-17",
+    "117680": "2026-12-17",
+    "117700": "2026-12-17",
+    "140700": "2026-12-17",
+    "244580": "2026-12-17",
+    "305720": "2026-12-17"
+  },
+  "symbols_preserved_from_previous_snapshot": [],
+  "error_count": 0,
+  "errors": [],
   "data_note": "Latest available daily bars from KIS; market holidays may leave the last bar date unchanged.",
-  "as_of_date_kst": "2026-12-16",
-  "scheduled_slot": "2026-12-16T07:30:00+00:00",
-  "scheduled_completed_symbols": []
+  "as_of_date_kst": "2026-12-17",
+  "scheduled_slot": "2026-12-17T07:30:00+00:00",
+  "scheduled_completed_symbols": [
+    "069500",
+    "091160",
+    "091170",
+    "091180",
+    "102970",
+    "117680",
+    "117700",
+    "140700",
+    "244580",
+    "305720"
+  ],
+  "last_completed_scheduled_slot": "2026-12-17T07:30:00+00:00"
 }
