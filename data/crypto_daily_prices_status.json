@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-16T00:16:38.081018+00:00",
+  "updated_at_utc": "2026-12-17T00:16:29.141602+00:00",
   "source": "Coinbase Exchange public candles",
   "symbols_requested": [
     "BTC",
@@ -10,14 +10,14 @@
     "ETH"
   ],
   "latest_date_by_symbol": {
-    "BTC": "2026-12-15",
-    "ETH": "2026-12-15"
+    "BTC": "2026-12-16",
+    "ETH": "2026-12-16"
   },
   "error_count": 0,
   "errors": [],
   "completed_daily_candles_only": true,
   "history_days_requested": 1200,
-  "expected_session": "2026-12-15",
+  "expected_session": "2026-12-16",
   "missing_session_symbols": [],
-  "last_completed_scheduled_slot": "2026-12-16T00:15:00+00:00"
+  "last_completed_scheduled_slot": "2026-12-17T00:15:00+00:00"
 }
