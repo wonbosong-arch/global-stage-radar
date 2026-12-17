@@ -622,6 +622,55 @@ async function watchlist(request, env, user) {
   return json({ saved: request.method === "PUT" });
 }
 
+// Confirmed watchlist pivot and structural stop per account (docs/watchlist-levels.md). The same Sites-provided
+// identity as favorites keys every read and write, so one account never sees another account's values.
+const pivotKinds = ["base", "handle", "user"];
+const stopKinds = ["base_low", "pullback_low", "handle_low", "user"];
+const levelColumns = "asset_id, pivot, stop, pivot_date, stop_date, pivot_kind, stop_kind, ref_date, ref_close, confirmed_at";
+
+function levelPrice(value, optional = false) {
+  if (optional && value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value >= 1e12) {
+    throw new HttpError(400, "가격을 확인하세요.");
+  }
+  return value;
+}
+
+function levelDate(value, optional = true) {
+  if (optional && value === null) return null;
+  if (typeof value !== "string" || !datePattern.test(value)) throw new HttpError(400, "날짜를 확인하세요.");
+  return value;
+}
+
+async function favoriteLevels(request, env, user) {
+  if (request.method === "GET") {
+    const result = await env.DB.prepare("SELECT " + levelColumns + " FROM favorite_levels WHERE user_id = ? ORDER BY asset_id")
+      .bind(user).all();
+    return json(result.results);
+  }
+  if (request.method !== "PUT" && request.method !== "DELETE") throw new HttpError(405, "허용되지 않은 작업입니다.");
+  const body = await parseJson(request, 2048);
+  if (!assetPattern.test(body?.id)) throw new HttpError(400, "자산 식별자를 확인하세요.");
+  if (request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM favorite_levels WHERE user_id = ? AND asset_id = ?").bind(user, body.id).run();
+    return json({ saved: false });
+  }
+  const pivot = levelPrice(body.pivot);
+  const stop = levelPrice(body.stop ?? null, true);
+  if (stop !== null && stop >= pivot) throw new HttpError(400, "구조적 손절가는 피벗보다 낮아야 합니다.");
+  if (!pivotKinds.includes(body.pivot_kind) || (stop !== null && !stopKinds.includes(body.stop_kind ?? "user"))) {
+    throw new HttpError(400, "후보 유형을 확인하세요.");
+  }
+  const values = [user, body.id, pivot, stop, levelDate(body.pivot_date ?? null), levelDate(body.stop_date ?? null),
+    body.pivot_kind, stop === null ? null : body.stop_kind ?? "user", levelDate(body.ref_date, false), levelPrice(body.ref_close)];
+  await env.DB.prepare("INSERT INTO favorite_levels(user_id, asset_id, pivot, stop, pivot_date, stop_date, pivot_kind, stop_kind, "
+    + "ref_date, ref_close) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, asset_id) DO UPDATE SET pivot = excluded.pivot, "
+    + "stop = excluded.stop, pivot_date = excluded.pivot_date, stop_date = excluded.stop_date, pivot_kind = excluded.pivot_kind, "
+    + "stop_kind = excluded.stop_kind, ref_date = excluded.ref_date, ref_close = excluded.ref_close, confirmed_at = CURRENT_TIMESTAMP")
+    .bind(...values).run();
+  return json({ saved: true });
+}
+
 async function runtime(env) {
   const start = performance.now();
   const [external, db, r2] = await Promise.all([
@@ -673,6 +722,7 @@ async function handler(request, env) {
   }
   if (!role) throw new HttpError(401, signInRequired);
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
+  if (url.pathname === "/api/favorites/levels") return favoriteLevels(request, env, user);
   if (url.pathname === "/api/site-tools" || url.pathname === "/api/runtime") {
     if (!owner) throw new HttpError(403, ownerOnly);
     if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, role);

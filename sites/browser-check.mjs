@@ -20,6 +20,26 @@ const rsIndexAt = bar => 100 * (1 + .002 * rsBaseBar) / (1 + .002 * bar);
 const rsText = bar => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsIndexAt(bar))
   + " (SPY 대비 · 2025-01-22=100)";
 const { chromium } = createRequire(import.meta.url)("playwright");
+// Watchlist level fixtures (docs/watchlist-levels.md): completed daily sessions ending 2026-01-23 from close waypoints,
+// highs and lows 0.4% around the close. ST090 ends at 121.73 (the HNGE reference close); its automatic candidate is a
+// handle the test then edits to the HNGE values. ST091 is a base without a handle (risk above 8%), ST092 is above its
+// pivot, ST093 has no base (미형성) and ST094 has 20 sessions (ATR missing).
+function levelSeries(points) {
+  const closes = [];
+  for (let leg = 1; leg < points.length; leg++) {
+    const [fromAt, from] = points[leg - 1], [toAt, to] = points[leg];
+    for (let at = fromAt + (leg === 1 ? 0 : 1); at <= toAt; at++) closes.push(from + (to - from) * (at - fromAt) / (toAt - fromAt));
+  }
+  return closes.map((close, index) => [new Date(Date.UTC(2026, 0, 23) - (closes.length - 1 - index) * 86400000).toISOString().slice(0, 10),
+    close, close * 1.004, close * .996, close, 1000, close]);
+}
+const levelBars = {
+  ST090: levelSeries([[0, 80], [60, 130], [90, 100], [120, 126], [128, 117], [140, 121.73]]),
+  ST091: levelSeries([[0, 60], [60, 100], [90, 75], [120, 92], [128, 86], [140, 94]]),
+  ST092: levelSeries([[0, 60], [60, 100], [90, 75], [120, 92], [128, 86], [140, 99], [145, 104]]),
+  ST093: levelSeries([[0, 100], [200, 50]]),
+  ST094: levelSeries([[0, 50], [19, 55]]),
+};
 const bundle = process.argv[2] ? resolve(process.argv[2]) : null;
 const packagePath = process.argv[3];
 const { default: worker } = await import(pathToFileURL(resolve("sites/dist/server/index.js")));
@@ -322,6 +342,7 @@ function syntheticSnapshot() {
     if (!data.has(name)) data.set(name, {});
     const offset = symbol === "QQQ" ? 2 : 0;
     let daily = bars(symbol, rsBenchmarkSymbols.has(symbol) || symbol.startsWith("RSX") || (symbol.startsWith("ST") && symbol !== "ST002" && !symbol.startsWith("STA")) ? 400 : 250, 1, offset);
+    if (levelBars[symbol]) daily = levelBars[symbol];
     if (symbol === "SPY") daily = daily.filter(([date]) => !benchmarkGaps.has(date));
     if (symbol === "EWJ") daily = daily.filter(([date]) =>
       ![0, 6].includes(new Date(date).getUTCDay()) && date !== "2026-01-12");
@@ -366,6 +387,7 @@ function storedObject({ body, digest, etag }) {
     body: new Blob([body]).stream(), json: () => JSON.parse(new TextDecoder().decode(body)) };
 }
 db.exec(await readFile("sites/drizzle/0000_favorites.sql", "utf8"));
+db.exec(await readFile("sites/drizzle/0001_favorite_levels.sql", "utf8"));
 const env = {
   RADAR_OWNER_EMAIL: "owner@example.invalid",
   DB: {
@@ -745,6 +767,165 @@ function assertSameX(...positions) {
   assert(positions.every(x => Math.abs(x - positions[0]) < .01), positions.join(", "));
 }
 
+// Favorites-only ATR, pivot and structural stop: values, sorting, detail, confirmation, recheck and isolation.
+async function assertWatchLevels(page, width, navigate) {
+  const ids = ["ST090", "ST091", "ST092", "ST093", "ST094"].map(symbol => "us-research/NAS:" + symbol);
+  const api = (path, method, body) => page.evaluate(async ([path, method, body]) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  }, [path, method, body]);
+  for (const id of ids) assert.equal((await api("/api/favorites", "PUT", { id })).status, 200);
+  // ST094 has 20 sessions: confirm an exact 8% risk there (pivot 125, stop 115) to check the boundary.
+  const st094 = levelBars.ST094.at(-1);
+  assert.equal((await api("/api/favorites/levels", "PUT", { id: ids[4], pivot: 125, stop: 115, pivot_kind: "user", stop_kind: "user",
+    pivot_date: null, stop_date: null, ref_date: st094[0], ref_close: st094[4] })).status, 200);
+  // Invalid input is refused: stop at or above the pivot, bad kinds and malformed IDs.
+  for (const body of [{ id: ids[0], pivot: 100, stop: 100, pivot_kind: "user", ref_date: "2026-01-23", ref_close: 1 },
+    { id: ids[0], pivot: 100, stop: 90, pivot_kind: "other", ref_date: "2026-01-23", ref_close: 1 },
+    { id: "bad", pivot: 100, pivot_kind: "user", ref_date: "2026-01-23", ref_close: 1 }]) {
+    assert.equal((await api("/api/favorites/levels", "PUT", body)).status, 400);
+  }
+  await page.reload();
+  await navigate("관심 목록");
+  const table = page.locator(".favorites-workspace .candidate-list-panel .table-wrap");
+  const rowOf = symbol => table.locator("tbody tr:not(.level-detail-row)").filter({ has: page.getByRole("button", { name: symbol, exact: true }) });
+  const cells = async symbol => {
+    const row = rowOf(symbol);
+    return Object.fromEntries(await Promise.all(["atr20_pct", "pivot_gap", "pivot_risk"].map(async key =>
+      [key, await row.locator("td.col-" + key).evaluate(cell => {
+        const copy = cell.cloneNode(true);
+        for (const hidden of copy.querySelectorAll(".visually-hidden")) hidden.remove();
+        return copy.textContent.trim();
+      })])));
+  };
+  await table.locator("td.col-pivot_gap").filter({ hasText: "미형성" }).first().waitFor();
+  const before = await cells("ST090");
+  assert.match(before.atr20_pct, /^\d+\.\d%$/);
+  assert.equal(before.pivot_gap, "+3.9%");
+  assert.deepEqual(await cells("ST091"), { ...await cells("ST091"), pivot_gap: "+6.8%", pivot_risk: "−14.7%" });
+  assert.equal(await rowOf("ST091").locator(".risk-high").count(), 1);
+  assert.match((await cells("ST092")).pivot_gap, /^돌파 후 \+\d+\.\d%$/);
+  assert.deepEqual(await cells("ST093"), { atr20_pct: (await cells("ST093")).atr20_pct, pivot_gap: "미형성", pivot_risk: "—" });
+  // 20 sessions: ATR is missing (not 0%); the confirmed exact 8% risk is shown without emphasis.
+  assert.deepEqual(await cells("ST094"), { atr20_pct: "—", pivot_gap: (await cells("ST094")).pivot_gap, pivot_risk: "−8.0%" });
+  assert.equal(await rowOf("ST094").locator(".risk-high").count(), 0);
+  // Cells hold one line; numbers are right-aligned.
+  for (const key of ["atr20_pct", "pivot_gap", "pivot_risk"]) {
+    assert.equal(await table.locator("td.col-" + key).first().evaluate(cell => getComputedStyle(cell).textAlign), "right");
+  }
+  assert(await table.locator("tbody tr:not(.level-detail-row) td.col-pivot_gap").evaluateAll(items =>
+    items.every(item => item.getBoundingClientRect().height < 40)));
+  // 피벗까지 sorts below/at nearest first, then above, then 미형성; ATR and risk put missing values last.
+  const names = () => table.locator("tbody tr:not(.level-detail-row) .asset-name").allTextContents();
+  await table.getByRole("button", { name: "피벗까지", exact: true }).click();
+  assert.deepEqual(await names(), ["ST090", "ST091", "ST094", "ST092", "ST093"]);
+  await table.getByRole("button", { name: "피벗까지", exact: true }).click();
+  assert.deepEqual(await names(), ["ST094", "ST091", "ST090", "ST092", "ST093"]);
+  await table.getByRole("button", { name: "ATR (20) %", exact: true }).click();
+  assert.equal((await names()).at(-1), "ST094");
+  await table.getByRole("button", { name: "피벗 진입 위험", exact: true }).click();
+  // Descending: −7.9% (ST090 automatic handle), −8.0%, then the −14.7% bases; 미형성 last.
+  assert.deepEqual((await names()).slice(0, 2), ["ST090", "ST094"]);
+  assert.equal((await names()).at(-1), "ST093");
+  // The name keeps opening the chart; a separate toggle opens the detail by keyboard.
+  await rowOf("ST090").getByRole("button", { name: "ST090", exact: true }).click();
+  assert.equal(await rowOf("ST090").getAttribute("aria-selected"), "true");
+  assert.equal(await table.locator(".level-detail-row").count(), 0);
+  const toggle = rowOf("ST090").getByRole("button", { name: "ST090 피벗·손절 상세" });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const panel = table.locator(".level-panel");
+  await panel.waitFor();
+  assert.equal(await rowOf("ST090").getByRole("button", { name: "ST090 피벗·손절 상세" }).getAttribute("aria-expanded"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.levelToggle), "us-research/NAS:ST090");
+  const detail = await panel.textContent();
+  for (const text of ["자동 후보 · 확인일", "핸들/짧은 수축", "핸들 저점", "기준 봉 ", "121.73 · 2026-01-23 종가", "선정 이유", "참고용"]) {
+    assert(detail.includes(text), text + " in " + detail);
+  }
+  // The toggle and detail stay inside the visible list width (no clipping) on desktop and mobile.
+  const fits = await panel.evaluate(node => {
+    const wrap = node.closest(".table-wrap").getBoundingClientRect(), box = node.getBoundingClientRect();
+    return box.left >= wrap.left - 1 && box.right <= wrap.right + 1;
+  });
+  assert(fits, "detail panel fits the list");
+  const toggleBox = await rowOf("ST090").locator(".level-toggle").boundingBox();
+  const wrapBox = await table.boundingBox();
+  assert(toggleBox.x >= wrapBox.x && toggleBox.x + toggleBox.width <= wrapBox.x + wrapBox.width);
+  if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/watch-levels-detail-" + width + ".png" });
+  // Daily chart: automatic candidates are dashed lines.
+  await page.locator(".favorites-workspace .chart").getByRole("button", { name: "일봉", exact: true }).click();
+  const canvas = page.locator(".favorites-workspace .chart canvas");
+  await page.locator(".favorites-workspace .chart-footer").filter({ hasText: "(자동 후보)" }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".favorites-workspace .chart canvas")?.levelStrokes?.length >= 2);
+  assert.deepEqual(await canvas.evaluate(node => node.levelStrokes.slice(-2)), [
+    { color: "#0f766e", dash: "6,4" }, { color: "#c2410c", dash: "6,4" }]);
+  // Confirm the HNGE values (edited from the automatic candidate).
+  await panel.getByLabel("피벗").fill("126.40");
+  await panel.getByLabel("구조적 손절").fill("114.02");
+  await panel.getByRole("button", { name: "확정" }).click();
+  await table.locator(".level-panel").filter({ hasText: "사용자 확정" }).waitFor();
+  const confirmed = async () => {
+    assert.deepEqual({ ...(await cells("ST090")), atr20_pct: "" }, { atr20_pct: "", pivot_gap: "+3.8%", pivot_risk: "−9.8%" });
+    assert.equal(await rowOf("ST090").locator(".risk-high").count(), 1);
+    assert.equal(await rowOf("ST090").locator(".risk-high .visually-hidden").textContent(), " (8% 초과)");
+  };
+  await confirmed();
+  let text = await table.locator(".level-panel").textContent();
+  for (const value of ["126.4 · 사용자 입력 · 기준 봉 없음", "114.02 · 사용자 입력", "−6.3%", "116.29 ·", "새 자동 후보"]) {
+    assert(text.includes(value), value + " in " + text);
+  }
+  await page.locator(".favorites-workspace .chart-footer").filter({ hasText: "(확정)" }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".favorites-workspace .chart canvas")?.levelStrokes?.at(-1)?.dash === "");
+  if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/watch-levels-confirmed-" + width + ".png" });
+  // Reload (re-read), unstar and star again, a later daily bar and a study exclusion keep the confirmed values.
+  await rowOf("ST090").locator(".favorite-star").click();
+  await rowOf("ST090").waitFor({ state: "detached" });
+  assert.equal((await api("/api/favorites", "PUT", { id: ids[0] })).status, 200);
+  await page.route("**/api/history?*", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (route.request().url().includes(encodeURIComponent(ids[0]))) body.daily.push(["2026-01-24", 121, 124, 120, 123, 1000, 0]);
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/catalog", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const row of body.rows) {
+      if (row.id === ids[0]) Object.assign(row, { last_daily_date: "2026-01-24", study_status: "already_broken", study_breakout_price: null });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await navigate("관심 목록");
+  await table.locator("td.col-pivot_gap").filter({ hasText: "미형성" }).first().waitFor();
+  assert.deepEqual({ ...(await cells("ST090")), atr20_pct: "" }, { atr20_pct: "", pivot_gap: "+2.8%", pivot_risk: "−9.8%" });
+  await page.unrouteAll({ behavior: "wait" });
+  // Restated history (for example a split) asks for a recheck and never overwrites the saved values.
+  db.prepare("UPDATE favorite_levels SET ref_close = ref_close * 2 WHERE asset_id = ?").run(ids[0]);
+  await page.reload();
+  await navigate("관심 목록");
+  await table.locator("td.col-pivot_gap").filter({ hasText: "재확인 필요" }).waitFor();
+  assert.equal((await cells("ST090")).pivot_risk, "−9.8%");
+  assert.equal(db.prepare("SELECT pivot, stop FROM favorite_levels WHERE asset_id = ?").get(ids[0]).pivot, 126.4);
+  // Another account never sees the owner's values.
+  const viewer = await worker.fetch(new Request(origin + "/api/favorites/levels",
+    { headers: { "oai-authenticated-user-email": "viewer@example.invalid" } }), env);
+  assert.deepEqual(await viewer.json(), []);
+  // Back to the automatic candidate.
+  await rowOf("ST090").getByRole("button", { name: "ST090 피벗·손절 상세" }).click();
+  await table.getByRole("button", { name: "자동 후보로 되돌리기" }).click();
+  await table.locator(".level-panel").filter({ hasText: "자동 후보 · 확인일" }).waitFor();
+  assert.equal((await cells("ST090")).pivot_gap, "+3.9%");
+  // The screener and the full stock list show none of the new columns or lines.
+  await navigate("종목");
+  assert.equal(await page.locator("th.col-pivot_gap, th.col-atr20_pct, th.col-level_detail").count(), 0);
+  assert.equal(await page.locator(".chart-footer").filter({ hasText: "피벗" }).count(), 0);
+  await navigate("스크리너");
+  assert.equal(await page.locator("th.col-pivot_gap, th.col-atr20_pct, th.col-level_detail").count(), 0);
+  for (const id of ids) await api("/api/favorites", "DELETE", { id });
+  for (const id of ids) await api("/api/favorites/levels", "DELETE", { id });
+}
+
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -797,6 +978,9 @@ try {
           this.canvas.chartTrace.averages[this.strokeStyle] = this.pathX;
         }
         if (tracked.includes(this.strokeStyle)) (this.canvas.averageWidths ??= {})[this.strokeStyle] = this.lineWidth;
+        if (["#0f766e", "#c2410c"].includes(this.strokeStyle)) {
+          (this.canvas.levelStrokes ??= []).push({ color: this.strokeStyle, dash: pattern });
+        }
         if (["#000000", "#fdfdfd"].includes(this.strokeStyle)) this.canvas.rsStroke = { width: this.lineWidth, dash: pattern, color: this.strokeStyle };
         stroke.call(this);
       };
@@ -1614,7 +1798,8 @@ try {
     await navigate("관심 목록");
     await page.locator("tbody tr").first().waitFor();
     await assertViewModeIcons(page.locator(".favorites-workspace .candidate-filter-panel"));
-    assert.deepEqual(await page.locator(".favorites-workspace .candidate-list-panel thead th").allTextContents(), ["☆", "이름", "Stage", "26주 수익률"]);
+    assert.deepEqual(await page.locator(".favorites-workspace .candidate-list-panel thead th").allTextContents(),
+      ["☆", "상세", "이름", "Stage", "26주 수익률", "ATR (20) %", "피벗까지", "피벗 진입 위험"]);
     if (width === 1440) {
       const [listBox, chartBox] = await Promise.all([".candidate-list-panel", ".chart"].map(selector =>
         page.locator(".favorites-workspace " + selector).first().boundingBox()));
@@ -1628,6 +1813,7 @@ try {
     await page.locator("tbody tr").first().waitFor();
     await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
+    if (fixture) await assertWatchLevels(page, width, navigate);
     await navigate("데이터 상태");
     await page.locator(".status-workspace .status-jobs").first().waitFor();
     assert.deepEqual(await page.locator(".status-workspace .dash-kpi-head strong").allTextContents(), ["3", "1", "2"]);

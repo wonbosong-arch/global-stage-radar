@@ -7,6 +7,8 @@ const root = new URL("./", import.meta.url);
 const files = ["index.html", "app.js", "app.css"];
 const names = ["page", "script", "styles", "fonts"];
 const assets = await Promise.all(files.map(file => readFile(new URL("worker/" + file, root), "utf8")));
+// The watchlist level calculations (also run by sites/levels-check.mjs) precede the page script.
+assets[1] = await readFile(new URL("worker/levels.js", root), "utf8") + "\n" + assets[1];
 // The Sites source repository mirrors this directory and carries the shared artwork alongside it.
 const standaloneBranding = new URL("briefing_assets/", root);
 const branding = existsSync(standaloneBranding) ? standaloneBranding : new URL("../briefing_assets/", root);
@@ -44,8 +46,10 @@ const workerPath = new URL("server/index.js", target);
 await Promise.all([
   writeFile(workerPath, worker),
   writeFile(new URL(".openai/hosting.json", target), JSON.stringify(manifest)),
-  copyFile(new URL("drizzle/0000_favorites.sql", root), new URL("drizzle/0000_favorites.sql", target)),
+  ...["0000_favorites.sql", "0001_favorite_levels.sql"].map(file =>
+    copyFile(new URL("drizzle/" + file, root), new URL("drizzle/" + file, target))),
   copyFile(new URL("drizzle/meta/_journal.json", root), new URL("drizzle/meta/_journal.json", target)),
 ]);
 execFileSync(process.execPath, ["--check", fileURLToPath(workerPath)], { stdio: "inherit" });
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/app.js", root))], { stdio: "inherit" });
+execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/levels.js", root))], { stdio: "inherit" });

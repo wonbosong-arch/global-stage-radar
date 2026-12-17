@@ -410,3 +410,90 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 .search-preview-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-preview-option small { font-size: 11px; color: var(--secondary); white-space: nowrap; }
 .search-preview-option:is(:hover,[aria-selected=true]) { background: #e9f1fa; }
+/* Watchlist levels (favorites only): detail toggle beside the star, three right-aligned value columns, and a
+   detail row that stays inside the visible list width on every screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Wider list so the three level columns sit beside the chart on desktop; narrower screens scroll the list. */
+.favorites-workspace .split-favorites { --list-width: clamp(520px,46vw,700px); }
+.favorites-workspace .candidate-list-panel table { width: max(100cqw, 650px); }
+.favorites-workspace .candidate-list-panel th.col-name { width: auto; }
+.favorites-workspace .candidate-list-panel .col-name { left: calc(var(--favorite-width) + 30px); }
+.candidate-list-panel :is(th,td).col-level_detail {
+  position: sticky;
+  left: var(--favorite-width);
+  z-index: 1;
+  width: 30px;
+  padding: 0;
+  text-align: center;
+}
+.candidate-list-panel th.col-level_detail { z-index: 2; }
+.level-toggle { width: 100%; min-height: 32px; color: #2d6fb2; font-size: 14px; }
+.favorites-workspace .candidate-list-panel th.col-atr20_pct { width: 88px; }
+.favorites-workspace .candidate-list-panel th.col-pivot_gap { width: 112px; }
+.favorites-workspace .candidate-list-panel th.col-pivot_risk { width: 104px; }
+:is(th,td):is(.col-atr20_pct,.col-pivot_gap,.col-pivot_risk) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.risk-high {
+  position: relative; /* keeps its hidden note inside the scrolling list */
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #fde8e4;
+  color: #a1261a;
+  font-weight: 700;
+}
+tbody tr.level-detail-row { cursor: default; }
+.candidate-list-panel tbody tr.level-detail-row td {
+  height: auto;
+  padding: 0;
+  overflow: visible;
+  white-space: normal;
+  background: #f7f9fc;
+}
+.level-panel {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 100cqw;
+  padding: 10px 12px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.level-panel dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0,1fr);
+  gap: 3px 12px;
+  margin: 0;
+}
+.level-panel dt { color: #4f6072; }
+.level-panel dd { margin: 0; overflow-wrap: anywhere; }
+.level-panel .level-new { color: #8a4b00; font-weight: 600; }
+.level-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 8px; margin-top: 8px; }
+.level-form label { display: grid; gap: 2px; color: #4f6072; }
+.level-form input { width: 8.5em; min-height: 30px; }
+.candidate-list-panel .level-form button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--white);
+  font-size: 12px;
+  text-align: center;
+}
+.candidate-list-panel .level-form button[type=submit] { border-color: #2d6fb2; background: #2d6fb2; color: #fff; font-weight: 600; }
+.candidate-list-panel .level-form button[type=submit]:disabled { opacity: .5; }
+.level-message { margin: 4px 0 0; color: #a1261a; }
+.level-message:empty { display: none; }
+@media (max-width: 640px) {
+  .level-panel dl { grid-template-columns: minmax(0,1fr); }
+  .level-panel dt { margin-top: 4px; font-weight: 600; }
+}
