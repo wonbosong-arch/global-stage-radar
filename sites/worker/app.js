@@ -93,6 +93,10 @@ const mttPending = { stale_price: "최신 종가 없음", price_error: "가격 �
 const currentTable = () => main.querySelector(".split .table-wrap");
 const cache = new Map();
 let catalog, favorites = new Set(), favoritesError = "", generation = 0;
+// Watchlist levels (favorites menu only, docs/watchlist-levels.md): automatic candidates computed in this browser
+// from completed daily bars, the account's confirmed values from D1, and which detail rows are open.
+const autoLevels = new Map(), levelMemo = new Map(), levelOpen = new Set();
+let savedLevels = new Map(), levelsError = "";
 const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [key, {
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   limit: "", order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
@@ -385,7 +389,170 @@ const tableFields = {
   sectorRS: ["업종 대비 26주", row => row.sector_rs_26w_pct ?? row.rs_sector_pct],
   slope4_pct: ["30주선 기울기", row => row.slope4_pct],
   ma30_distance_pct: ["30주선 거리", row => row.ma30_distance_pct],
+  level_detail: ["상세", () => null],
+  atr20_pct: ["ATR (20) %", row => levelView(row)?.atr?.pct ?? null],
+  pivot_gap: ["피벗까지", row => {
+    const view = levelView(row);
+    return view && !view.recheck ? watchLevels.gapOrder(view.values) : null;
+  }],
+  pivot_risk: ["피벗 진입 위험", row => levelView(row)?.values.risk ?? null],
 };
+
+const pivotKindNames = { base: "베이스 상단", handle: "핸들/짧은 수축", user: "사용자 입력" };
+const stopKindNames = { base_low: "베이스 저점", pullback_low: "마지막 눌림 저점", handle_low: "핸들 저점", user: "사용자 입력" };
+
+function sameLevel(left, right) {
+  return numeric(left) && numeric(right) && Math.abs(left - right) <= Math.abs(right) * 1e-6;
+}
+
+// Price relations use the latest completed daily close (never an intraday price). A confirmed value is shown as saved;
+// a changed close on its saved reference day (split or restated prices) asks for a recheck instead of comparing.
+function levelView(row) {
+  if (levelMemo.has(row.id)) return levelMemo.get(row.id);
+  const auto = autoLevels.get(row.id);
+  if (!auto || auto.pending) return null;
+  const saved = savedLevels.get(row.id) ?? null;
+  const recheck = saved ? watchLevels.needsRecheck(auto.bars, saved) : false;
+  const pivot = saved ? saved.pivot : auto.candidate.pivot?.price ?? null;
+  const stop = saved ? saved.stop : auto.candidate.stop?.price ?? null;
+  const values = watchLevels.metrics(recheck ? null : auto.close, pivot, stop);
+  if (recheck && numeric(pivot) && numeric(stop) && stop < pivot) values.risk = (stop / pivot - 1) * 100;
+  const changed = saved && auto.candidate.status === "auto"
+    && (!sameLevel(saved.pivot, auto.candidate.pivot.price) || (saved.stop ?? null) === null !== !auto.candidate.stop
+      || (auto.candidate.stop && !sameLevel(saved.stop, auto.candidate.stop.price)));
+  const view = { ...auto, saved, recheck, pivot, stop, values, newCandidate: Boolean(changed) };
+  levelMemo.set(row.id, view);
+  return view;
+}
+
+// Reads each favorite's saved daily bars once per snapshot (shared with the chart cache) and re-renders the menu.
+function ensureLevels(rows) {
+  const pending = rows.filter(row => row.price_available && !autoLevels.has(row.id));
+  if (!pending.length) return;
+  for (const row of pending) autoLevels.set(row.id, { pending: true });
+  Promise.allSettled(pending.map(row => getHistory(row).then(series => {
+    const last = date(row.last_daily_date);
+    const bars = (series.daily ?? []).filter(bar => last === "—" || String(bar[0]).slice(0, 10) <= last);
+    const study = row.study_status === "candidate" ? { price: row.study_breakout_price, week: row.study_peak_date } : null;
+    const close = bars.at(-1)?.[4];
+    autoLevels.set(row.id, { bars, close: numeric(close) ? close : null, date: bars.length ? date(bars.at(-1)[0]) : null,
+      atr: watchLevels.atr(bars, 20), candidate: watchLevels.candidate(bars, study) });
+  }, () => {
+    autoLevels.set(row.id, { bars: [], close: null, date: null, atr: null,
+      candidate: { status: "missing", reason: "차트 이력을 불러오지 못했습니다" } });
+  }))).then(() => {
+    levelMemo.clear();
+    if (active !== "favorites") return;
+    const focused = document.activeElement?.dataset?.levelToggle;
+    rememberTable();
+    render();
+    if (focused) currentTable()?.querySelector('[data-level-toggle="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
+  });
+}
+
+async function loadSavedLevels() {
+  try {
+    const rows = await get("/api/favorites/levels");
+    savedLevels = new Map(rows.map(item => [item.asset_id, item]));
+    levelsError = "";
+  } catch (error) {
+    levelsError = error.message;
+  }
+  levelMemo.clear();
+}
+
+// Level prices show at most two decimals (six below 1) in the quote currency; calculations keep full precision.
+function levelPriceText(row, value) {
+  if (!numeric(value)) return "미형성";
+  const label = new Intl.NumberFormat("ko", { maximumFractionDigits: Math.abs(value) < 1 ? 6 : 2 }).format(value);
+  return row.currency ? label + " " + row.currency : label;
+}
+
+function levelDetail(row, panelId) {
+  const view = levelView(row);
+  const panel = el("div", null, { class: "level-panel", id: panelId, role: "region", "aria-label": assetName(row) + " 피벗·손절 상세" });
+  if (!view) {
+    panel.append(el("p", row.price_available ? "일봉을 불러오는 중입니다." : "저장된 일봉이 없습니다."));
+    return panel;
+  }
+  const auto = view.candidate;
+  const saved = view.saved;
+  const facts = el("dl");
+  const fact = (term, value, props) => facts.append(el("dt", term), el("dd", value, props));
+  fact("상태", saved ? (view.recheck ? "재확인 필요 · 가격 기준이 달라져 확정값과 현재 가격을 비교할 수 없습니다"
+    : "사용자 확정 · " + date(saved.confirmed_at)) : auto.status === "auto" ? "자동 후보 · 확인일 " + date(auto.valid_from) : "자동 후보 미형성");
+  const pivotKind = saved ? saved.pivot_kind : auto.pivot?.kind;
+  const pivotDate = saved ? saved.pivot_date : auto.pivot?.date;
+  fact("피벗", numeric(view.pivot) ? [levelPriceText(row, view.pivot), pivotKindNames[pivotKind],
+    pivotDate ? "기준 봉 " + pivotDate : "기준 봉 없음"].filter(Boolean).join(" · ") : "미형성");
+  const stopKind = saved ? saved.stop_kind : auto.stop?.kind;
+  const stopDate = saved ? saved.stop_date : auto.stop?.date;
+  fact("구조적 손절", numeric(view.stop) ? [levelPriceText(row, view.stop), stopKindNames[stopKind],
+    stopDate ? "기준 봉 " + stopDate : "기준 봉 없음"].filter(Boolean).join(" · ") : "미형성");
+  fact("기준가", numeric(view.close) ? levelPriceText(row, view.close) + " · " + view.date + " 종가" : "—");
+  fact("현재가 기준 손절 거리", watchLevels.signed(view.values.stopDistance));
+  fact("피벗 −8% 참고선", numeric(view.values.reference)
+    ? levelPriceText(row, view.values.reference) + " · 피벗 × 0.92, 참고용 (매수가·주문가 아님)" : "—");
+  fact("ATR (20) %", numeric(view.atr?.pct) ? view.atr.pct.toFixed(1) + "% · " + view.atr.date : "이력 부족");
+  fact(saved ? "자동 후보 근거" : "선정 이유", auto.reason || "—");
+  if (saved && view.newCandidate) {
+    fact("새 자동 후보", auto.status === "auto" ? "피벗 " + levelPriceText(row, auto.pivot.price) + " · 손절 "
+      + levelPriceText(row, auto.stop?.price) + " (확정값은 그대로 유지)" : "미형성 (확정값은 그대로 유지)", { class: "level-new" });
+  }
+  panel.append(facts);
+  const form = el("form", null, { class: "level-form" });
+  const rounded = value => numeric(value) ? String(Number(value.toPrecision(10))) : "";
+  const input = (label, value) => {
+    const field = el("input", null, { type: "number", step: "any", min: "0", inputmode: "decimal", value: rounded(value) });
+    const wrapper = el("label", label);
+    wrapper.append(field);
+    form.append(wrapper);
+    return field;
+  };
+  const pivotInput = input("피벗", view.pivot);
+  const stopInput = input("구조적 손절", view.stop);
+  const message = el("p", levelsError ? "저장된 확정값을 읽지 못했습니다: " + levelsError : "", { class: "level-message", role: "status" });
+  const save = el("button", "확정", { type: "submit" });
+  save.disabled = !numeric(view.close);
+  form.append(save);
+  const refocus = selector => currentTable()?.querySelector("#" + CSS.escape(panelId) + " " + selector)?.focus({ preventScroll: true });
+  const commit = async (method, body) => {
+    save.disabled = true;
+    try {
+      await get("/api/favorites/levels", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      await loadSavedLevels();
+      rememberTable();
+      render();
+      refocus(method === "PUT" ? ".level-form button[type=submit]" : ".level-form input");
+    } catch (error) {
+      message.textContent = error.message;
+      save.disabled = false;
+    }
+  };
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const pivot = Number(pivotInput.value);
+    const stop = stopInput.value.trim() === "" ? null : Number(stopInput.value);
+    if (!numeric(pivot) || pivot <= 0) return void (message.textContent = "피벗 가격을 입력하세요.");
+    if (stop !== null && (!numeric(stop) || stop <= 0 || stop >= pivot)) {
+      return void (message.textContent = "구조적 손절가는 0보다 크고 피벗보다 낮아야 합니다.");
+    }
+    const autoPivot = auto.status === "auto" && sameLevel(pivot, Number(rounded(auto.pivot.price))) ? auto.pivot : null;
+    const autoStop = auto.stop && stop !== null && sameLevel(stop, Number(rounded(auto.stop.price))) ? auto.stop : null;
+    const keepPivot = !autoPivot && saved && sameLevel(pivot, Number(rounded(saved.pivot)));
+    const keepStop = !autoStop && saved && stop !== null && sameLevel(stop, Number(rounded(saved.stop)));
+    commit("PUT", { id: row.id, ref_date: view.date, ref_close: view.close,
+      pivot: autoPivot ? autoPivot.price : keepPivot ? saved.pivot : pivot,
+      pivot_kind: autoPivot ? autoPivot.kind : keepPivot ? saved.pivot_kind : "user",
+      pivot_date: autoPivot ? autoPivot.date : keepPivot ? saved.pivot_date : null,
+      stop: stop === null ? null : autoStop ? autoStop.price : keepStop ? saved.stop : stop,
+      stop_kind: stop === null ? null : autoStop ? autoStop.kind : keepStop ? saved.stop_kind : "user",
+      stop_date: stop === null ? null : autoStop ? autoStop.date : keepStop ? saved.stop_date : null });
+  });
+  if (saved) form.append(button("자동 후보로 되돌리기", () => commit("DELETE", { id: row.id }), { type: "button" }));
+  panel.append(form, message);
+  return panel;
+}
 
 function tableColumns(view, rows) {
   const layout = {
@@ -393,7 +560,7 @@ function tableColumns(view, rows) {
     sectors: ["sector", "entry", "stage_label", "ret26_pct", "ret1y_pct"],
     stocks: ["ticker", "stage_label", "ret26_pct", "market_cap_usd", "ret1y_pct", "entry"],
     pension: ["name", "stage_label", "ret26_pct"],
-    favorites: ["name", "stage_label", "ret26_pct"],
+    favorites: ["level_detail", "name", "stage_label", "ret26_pct", "atr20_pct", "pivot_gap", "pivot_risk"],
     search: ["name", "stage_label", "ret26_pct"],
     // The MTT column follows Stage only while the MTT filter is on.
     stage2: (["watch", "study"].includes(views.stage2.candidateMode)
@@ -440,11 +607,13 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
     const [label] = tableFields[key];
     const th = cell("th", key);
     th.scope = "col";
-    if (state) {
+    if (key === "level_detail") {
+      th.append(el("span", label, { class: "visually-hidden" }));
+    } else if (state) {
       if (state.order === key) th.setAttribute("aria-sort", state.ascending ? "ascending" : "descending");
       th.append(button(label, () => {
         rememberTable();
-        state.ascending = state.order === key ? !state.ascending : ["name", "ticker", "sector", "stage_label"].includes(key);
+        state.ascending = state.order === key ? !state.ascending : ["name", "ticker", "sector", "stage_label", "pivot_gap"].includes(key);
         state.order = key;
         state.scroll[1] = 0;
         render();
@@ -465,6 +634,28 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
       const td = cell("td", key);
       if (key === "favorite") {
         td.append(favoriteButton(row));
+      } else if (key === "level_detail") {
+        const open = levelOpen.has(row.id);
+        td.append(button(open ? "▾" : "▸", () => {
+          rememberTable();
+          if (open) levelOpen.delete(row.id);
+          else levelOpen.add(row.id);
+          render();
+          currentTable()?.querySelector('[data-level-toggle="' + CSS.escape(row.id) + '"]')?.focus({ preventScroll: true });
+        }, { class: "level-toggle", "aria-expanded": String(open), "aria-controls": "level-" + index,
+          "aria-label": assetName(row) + " 피벗·손절 상세", "data-level-toggle": row.id }));
+      } else if (key === "atr20_pct") {
+        td.textContent = numeric(value) ? value.toFixed(1) + "%" : "—";
+      } else if (key === "pivot_gap") {
+        const view = levelView(row);
+        td.textContent = !view ? "—" : view.recheck ? "재확인 필요" : watchLevels.gapText(view.values);
+      } else if (key === "pivot_risk") {
+        const text = watchLevels.signed(value);
+        if (watchLevels.riskHigh(value)) {
+          const mark = el("span", text, { class: "risk-high", title: "피벗 진입 위험 8% 초과" });
+          mark.append(el("span", " (8% 초과)", { class: "visually-hidden" }));
+          td.append(mark);
+        } else td.textContent = text;
       } else if (["name", "ticker", "sector"].includes(key)) {
         const name = button(value, () => click(row, { focus: true }), { class: "asset-name" });
         if (watchName) name.title = row.symbol;
@@ -505,6 +696,13 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
       if (!event.target.closest("button")) click(row);
     });
     body.append(tr);
+    if (columns.includes("level_detail") && levelOpen.has(row.id)) {
+      const detail = el("tr", null, { class: "level-detail-row" });
+      const td = el("td", null, { colspan: String(columns.length) });
+      td.append(levelDetail(row, "level-" + index));
+      detail.append(td);
+      body.append(detail);
+    }
   });
   container.addEventListener("scroll", clearCellTooltip, { passive: true });
   table.append(thead, body);
@@ -520,6 +718,8 @@ function sorted(rows, column = "ret26_pct", ascending = column === "symbol") {
   return [...rows].sort((a, b) => {
     const left = valueFor(a), right = valueFor(b);
     if (left == null || right == null) return Number(left == null) - Number(right == null) || a.symbol.localeCompare(b.symbol);
+    // 피벗까지: below or at the pivot always before above it; the direction applies within each group.
+    if (Array.isArray(left)) return left[0] - right[0] || (left[1] - right[1]) * (ascending ? 1 : -1) || a.symbol.localeCompare(b.symbol);
     const order = typeof left === "string" ? left.localeCompare(right, "ko", { numeric: true }) : Number(left) - Number(right);
     return order * (ascending ? 1 : -1) || a.symbol.localeCompare(b.symbol);
   });
@@ -1321,6 +1521,7 @@ function listPage() {
     && (!query || [row.symbol, row.name, assetName(row), tableAssetName(row), row.sector, row.sub_industry, row.industry, row.native_industry,
       sectorCaption(row), isSector ? sectorCaption(row, "search") : null]
       .some(value => typeof value === "string" && value.toLocaleLowerCase().includes(query))));
+  if (isFavorites) ensureLevels(rows);
   const matches = sorted(isSector ? mainlandSectorSeries(filtered, query || state.favorite ? filtered : marketRows) : filtered,
     state.order, state.ascending);
   const node = div("section analysis-page");
@@ -1508,13 +1709,15 @@ function listPage() {
     const list = isMarket ? marketLists(matches, chosen.id, state) : makeTable(visible, chosen.id, selectAsset, state);
     if (compactWorkspace) {
       const table = list.querySelector("table");
-      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isStock || isPension || isFavorites || isSearch ? 4 : 5)));
+      table.style.setProperty("--extra-columns", Math.max(0, table.tHead.rows[0].cells.length - (isFavorites ? 5 : isStock || isPension || isSearch ? 4 : 5)));
       pagerTarget.prepend(list);
     }
     split.append(compactWorkspace ? pagerTarget : list, chartCard(chosen, state));
     node.append(split);
     if (active === "stocks" || active === "stage2") node.append(el("p",
       number(matches.length) + "개 · 저장 가격 " + date(catalog.latest_daily), { class: "data-range" }));
+    if (isFavorites) node.append(el("p", "ATR·피벗까지·위험은 종목별 최신 완료 일봉 종가 기준 (장중 가격 미사용) · 저장 가격 "
+      + date(catalog.latest_daily), { class: "data-range" }));
   }
   return node;
 }
@@ -1872,6 +2075,18 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     ? row.breakout_price : null;
   const breakoutLabel = breakout === null ? "" : "예상 돌파 가격 " + breakoutPrice(breakout, row.currency);
   if (breakoutLabel) details.push(breakoutLabel);
+  // Favorites daily charts mark the pivot and structural stop: dashed for automatic candidates, solid once confirmed.
+  const levels = active === "favorites" && !shared ? levelView(row) : null;
+  const levelLines = [];
+  if (levels && !levels.recheck && state.period === "daily") {
+    const dash = levels.saved ? [] : [6, 4];
+    const kind = levels.saved ? "확정" : "자동 후보";
+    if (numeric(levels.pivot)) levelLines.push({ price: levels.pivot, color: "#0f766e", dash, label: "피벗" });
+    if (numeric(levels.stop)) levelLines.push({ price: levels.stop, color: "#c2410c", dash, label: "손절" });
+    if (levelLines.length) {
+      details.push(levelLines.map(line => line.label + " " + levelPriceText(row, line.price)).join(" · ") + " (" + kind + ")");
+    }
+  }
   if (showStudy && row.study_peak_date) footer.title = "이전 고점 주 " + date(row.study_peak_date);
   if (active === "markets" && isHongKongIndex(row) && (numeric(row.ret26_pct) || numeric(row.ret1y_pct))) {
     details.push("수익률 HKD 기준");
@@ -1895,7 +2110,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     return node;
   }
   const canvas = el("canvas", null, { role: "img",
-    "aria-label": [row.symbol + " 가격과 거래량", breakoutLabel].filter(Boolean).join(" · "), tabindex: "0" });
+    "aria-label": [row.symbol + " 가격과 거래량", breakoutLabel,
+      ...levelLines.map(line => line.label + " " + levelPriceText(row, line.price))].filter(Boolean).join(" · "), tabindex: "0" });
   const readout = el("p", "차트를 불러오는 중입니다.", { class: "readout" });
   node.append(canvas, readout, footer);
   const requestGeneration = generation;
@@ -1919,7 +2135,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     const line = !rsData || rsData.note ? rsData : rsLine(bars, state.period, rsData.own, rsData.bench);
     const rs = !rsData ? null : line.note ? { values: null, note: line.note }
       : { values: line.values, base: line.base, symbol: rsData.symbol };
-    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs);
+    plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs, levelLines);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
   });
@@ -2002,7 +2218,7 @@ function chartPalette() {
   return LIGHT_CHART_PALETTE;
 }
 
-function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
+function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, levelLines = []) {
   const weekly = period === "weekly";
   const volumeAverage = movingAverage(rows.map(bar => bar[5]), weekly ? 10 : 50);
   // Simple averages over the whole saved history (not the visible range); the saved 30-week value is kept for 30주.
@@ -2103,6 +2319,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       return;
     }
     if (breakout > 0) values.push(breakout);
+    for (const line of levelLines) values.push(line.price);
     const transform = scale === "log" ? Math.log : value => value;
     const min = transform(Math.min(...values)), max = transform(Math.max(...values));
     const y = value => bottom - (transform(value) - min) / (max - min || 1) * (bottom - top);
@@ -2191,6 +2408,20 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null) {
       context.lineTo(right, y(breakout));
       context.stroke();
       context.setLineDash([]);
+    }
+    for (const line of levelLines) {
+      context.strokeStyle = line.color;
+      context.lineWidth = 1.5;
+      context.setLineDash(line.dash);
+      context.beginPath();
+      context.moveTo(left, y(line.price));
+      context.lineTo(right, y(line.price));
+      context.stroke();
+      context.setLineDash([]);
+      context.lineWidth = 1;
+      context.fillStyle = line.color;
+      context.font = "11px system-ui";
+      context.fillText(line.label, left + 4, y(line.price) - 4);
     }
     context.fillStyle = palette.text;
     const compactVolume = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -2663,7 +2894,7 @@ function initialSnapshotForm() {
 }
 
 async function load() {
-  const [snapshot, saved] = await Promise.allSettled([get("/api/catalog"), get("/api/favorites")]);
+  const [snapshot, saved] = await Promise.allSettled([get("/api/catalog"), get("/api/favorites"), loadSavedLevels()]);
   if (snapshot.status === "rejected") {
     const retry = button("다시 확인", load);
     const diagnostic = el("p", null, { class: "muted" });
@@ -2676,7 +2907,11 @@ async function load() {
     }).catch(() => { diagnostic.textContent = "Sites 실행 상태를 확인할 수 없습니다."; });
     return;
   }
-  if (snapshot.value.snapshot_id !== catalog?.snapshot_id) cache.clear();
+  if (snapshot.value.snapshot_id !== catalog?.snapshot_id) {
+    cache.clear();
+    autoLevels.clear();
+    levelMemo.clear();
+  }
   catalog = snapshot.value;
   document.getElementById("as-of").textContent = "가격 기준 " + date(catalog.latest_daily);
   if (saved.status === "fulfilled") favorites = new Set(saved.value);

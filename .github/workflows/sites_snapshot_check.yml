@@ -24,6 +24,7 @@ jobs:
       - name: Test publication and retention with synthetic data
         run: |
           node sites/build.mjs
+          node sites/levels-check.mjs
           node sites/check.mjs
       - name: Install Chromium for Sites interaction regression
         run: |

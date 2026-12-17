@@ -2,6 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "entries": [
-    {"idx": 0, "version": "6", "when": 1795910400000, "tag": "0000_favorites", "breakpoints": true}
+    {"idx": 0, "version": "6", "when": 1795910400000, "tag": "0000_favorites", "breakpoints": true},
+    {"idx": 1, "version": "6", "when": 1797465600000, "tag": "0001_favorite_levels", "breakpoints": true}
   ]
 }

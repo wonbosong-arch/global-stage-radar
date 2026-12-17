@@ -137,7 +137,7 @@ before and after a rejected write. A push to the migration branch triggers it.
 
 The Sites Worker serves a catalog and per-asset chart shards from private R2.
 The writer checks sizes and SHA-256 digests before atomically publishing a
-generation. D1 stores favorites per account. Reads follow the [access roles](#access-and-roles). The unattended writer requires the Sites service token
+generation. D1 stores favorites and confirmed [watchlist levels](../docs/watchlist-levels.md) per account. Reads follow the [access roles](#access-and-roles). The unattended writer requires the Sites service token
 and the separate ingestion secret. Before the first publication the signed-in
 owner can import a prepared snapshot from the private Site. The Worker checks
 the same manifest and each file's digest, then atomically commits the snapshot.
@@ -245,6 +245,7 @@ snapshot directory with `--china-root` when available.
 PYTHONPATH=. python sites/snapshot.py --output /path/to/private/bundle --backup /path/to/private/backup
 PYTHONPATH=. python sites/parity.py /path/to/private/bundle
 node sites/build.mjs
+node sites/levels-check.mjs
 node sites/check.mjs /path/to/private/bundle
 python sites/pack_snapshot.py /path/to/private/bundle /path/to/private/market.radar
 # With Playwright and a local Chromium available, this runs only on loopback.
