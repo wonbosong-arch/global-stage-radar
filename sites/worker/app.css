@@ -409,9 +409,13 @@ button.favorite-star[aria-pressed=true] { color:#8b620f; background:transparent;
   font-size:.8125rem;
   font-variant-numeric:tabular-nums;
 }
-.chart-footer { border-top:1px solid var(--border); padding-top:.2rem; }
-.chart-footer.with-cap { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; column-gap:.75rem; }
-.chart-footer-text { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+/* Readout and footer keep one fixed line each so the candle area never moves; long text scrolls inside the line. */
+.chart .readout,.chart-footer { flex:none; box-sizing:border-box; line-height:1.35; white-space:nowrap; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.chart .readout::-webkit-scrollbar,.chart-footer::-webkit-scrollbar { display:none; }
+.chart .readout { height:1.35em; }
+.chart-footer { height:calc(1.35em + .2rem + 1px); border-top:1px solid var(--border); padding-top:.2rem; }
+.chart-footer.with-cap { display:flex; flex-wrap:nowrap; justify-content:space-between; align-items:baseline; column-gap:.75rem; }
+.chart-footer-text { flex:0 0 auto; }
 .chart-cap { flex:0 0 auto; margin-left:auto; white-space:nowrap; text-align:right; }
 .split > :is(.chart,.table-wrap) { height:var(--pane-height); }
 .data-range { margin-top:.45rem; background:#edf1f7; padding:.4rem .65rem; border-radius:5px; }

@@ -17,8 +17,7 @@ const benchmarkGaps = new Set(["2025-01-23", "2026-01-14", "2026-01-16"]);
 const rsBaseBar = 33, latestBar = 399, latestDay = Date.UTC(2026, 0, 23);
 const barOf = day => latestBar - Math.round((latestDay - Date.parse(day)) / 86400000);
 const rsIndexAt = bar => 100 * (1 + .002 * rsBaseBar) / (1 + .002 * bar);
-const rsText = bar => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsIndexAt(bar))
-  + " (SPY 대비 · 2025-01-22=100)";
+const rsText = bar => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsIndexAt(bar));
 const { chromium } = createRequire(import.meta.url)("playwright");
 // Watchlist level fixtures (docs/watchlist-levels.md): completed daily sessions ending 2026-01-23 from close waypoints,
 // highs and lows 0.4% around the close. ST090 ends at 121.73 (the HNGE reference close); its automatic candidate is a
@@ -55,11 +54,24 @@ async function assertChartCap(page, expected, tooltip = "") {
   const boxes = await page.locator(".chart-footer.with-cap").evaluateAll(items => items.map(item => {
     const [text, cap] = [item.querySelector(".chart-footer-text"), item.querySelector(".chart-cap")];
     const [frame, left, right] = [item, text, cap].map(node => node.getBoundingClientRect());
-    return { clipped: right.right > frame.right + 1 || right.left < frame.left - 1,
+    // A footer longer than its line scrolls inside itself, so the cap may sit past the visible edge only then.
+    const scrolls = item.scrollWidth > item.clientWidth + 1;
+    return { clipped: !scrolls && (right.right > frame.right + 1 || right.left < frame.left - 1),
       overlap: left.width > 0 && left.height > 0 && left.right > right.left + 1
         && left.bottom > right.top + 1 && left.top < right.bottom - 1 };
   }));
   for (const box of boxes) assert(!box.clipped && !box.overlap, JSON.stringify(box));
+  // Footer and readout keep one fixed line: every chart has the same candle-area top, height and bottom height.
+  const geometry = await page.locator(".chart").evaluateAll(cards => cards.map(card => {
+    const [canvas, footer, readout] = ["canvas", ".chart-footer", ".readout"].map(query => card.querySelector(query));
+    if (!canvas || !footer || !readout) return null;
+    const [box, top] = [canvas.getBoundingClientRect(), card.getBoundingClientRect()];
+    return { y: Math.round(box.top - top.top), height: Math.round(box.height), footer: Math.round(footer.getBoundingClientRect().height),
+      readout: Math.round(readout.getBoundingClientRect().height),
+      lines: getComputedStyle(footer).whiteSpace === "nowrap" && getComputedStyle(readout).whiteSpace === "nowrap" };
+  }).filter(Boolean));
+  for (const item of geometry) assert(item.lines && JSON.stringify(item) === JSON.stringify({ ...geometry[0] }), JSON.stringify(geometry));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "No page-wide horizontal scroll");
 }
 
 async function assertViewModeIcons(toolbar) {
@@ -512,8 +524,7 @@ async function assertSectorRsLine(page, marketFilter, search, table) {
     await page.locator(".split .chart-footer").waitFor();
   };
   const expected = (benchmark, baseBar) => "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 })
-    .format(100 * (1 + .002 * baseBar) / (1 + .002 * latestBar)) + " (" + benchmark + " 대비 · "
-    + new Date(latestDay - (latestBar - baseBar) * 86400000).toISOString().slice(0, 10) + "=100)";
+    .format(100 * (1 + .002 * baseBar) / (1 + .002 * latestBar));
   await open("RSXG");
   const rsSwitch = page.getByRole("switch", { name: "RS", exact: true });
   assert.equal(await rsSwitch.getAttribute("aria-checked"), "false", "Off by default");
@@ -523,9 +534,9 @@ async function assertSectorRsLine(page, marketFilter, search, table) {
   await page.getByRole("button", { name: "일봉", exact: true }).click();
   await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
   assert.equal(await canvas.getAttribute("data-rs-base-value"), "100", "Base day is exactly 100");
-  await page.getByRole("switch", { name: "로그", checked: false }).click();
-  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
   await page.getByRole("switch", { name: "로그", checked: true }).click();
+  await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
+  await page.getByRole("switch", { name: "로그", checked: false }).click();
   await page.getByRole("button", { name: "주봉", exact: true }).click();
   await readout.filter({ hasText: expected("ACWI", 34) }).waitFor();
   await open("RSXC");
@@ -558,7 +569,7 @@ async function assertRsOverlay(page, requests, width) {
   const canvas = page.locator(".split .chart canvas");
   const labels = () => canvas.evaluate(element => (element.rsLabels ?? []).slice());
   const readout = page.locator(".split .readout");
-  const hasLine = /RS Line [\d.,]+ \(SPY 대비 · 2025-01-22=100\)/;
+  const hasLine = /RS Line [\d.,]+$/;
   await page.getByRole("switch", { name: "로그" }).waitFor();
   assert.equal(await rsSwitch.getAttribute("aria-checked"), "false");
   assert.equal(await page.locator(".split .readout", { hasText: /RS Line/ }).count(), 0);
@@ -568,11 +579,20 @@ async function assertRsOverlay(page, requests, width) {
   const card = page.locator(".split .chart");
   const chartHeight = (await card.boundingBox()).height;
   const before = benchmarkAsks();
+  const candleBefore = await canvas.evaluate(element => {
+    const { top, height } = element.getBoundingClientRect();
+    return { top: Math.round(top + scrollY), height: Math.round(height) };
+  });
   await rsSwitch.click();
   await page.getByRole("switch", { name: "RS", checked: true }).waitFor();
   await readout.filter({ hasText: hasLine }).waitFor();
   assert(benchmarkAsks() - before <= 1, "The benchmark history is read at most once");
   assert.equal((await card.boundingBox()).height, chartHeight, "Chart height is unchanged");
+  const candleBox = async () => canvas.evaluate(element => {
+    const { top, height } = element.getBoundingClientRect();
+    return { top: Math.round(top + scrollY), height: Math.round(height) };
+  });
+  assert.deepEqual(await candleBox(), candleBefore, "The candle area does not move when the RS value appears");
   // The base session is exactly 100 and does not depend on the weekly or daily view.
   assert.equal(await canvas.getAttribute("data-rs-base"), "2025-01-22", "A closed base day moves to the previous common session");
   const weekly = await readout.textContent();
@@ -606,14 +626,14 @@ async function assertRsOverlay(page, requests, width) {
     return seen;
   };
   const rsOf = (seen, day) => seen.get(day)?.match(/ · (RS Line .*)$/)?.[1];
-  const empty = "RS Line 산출 없음 (SPY 대비 · 2025-01-22=100)";
+  const empty = "RS Line 산출 없음";
   const weeklyScan = await scan();
   assert.equal(rsOf(weeklyScan, "2026-01-23"), rsText(latestBar));
   assert.equal(rsOf(weeklyScan, "2026-01-09"), rsText(barOf("2026-01-09")), "A week uses its last trading day");
   assert.equal(rsOf(weeklyScan, "2026-01-16"), empty, "A benchmark gap on the last day leaves the week empty");
   const olderWeek = new Date(latestDay - 79 * 7 * 86400000).toISOString().slice(0, 10);  // weekly bar 100, before the daily history
   assert.equal(rsOf(weeklyScan, olderWeek), "RS Line " + new Intl.NumberFormat("ko", { maximumFractionDigits: 2 })
-    .format(100 * (1 + .002 * rsBaseBar) / (1 + .002 * 100)) + " (SPY 대비 · 2025-01-22=100)", "Older weeks use weekly closes and the same base");
+    .format(100 * (1 + .002 * rsBaseBar) / (1 + .002 * 100)), "Older weeks use weekly closes and the same base");
   // Daily chart: the same session has the same value; benchmark gaps are not connected; zooming keeps the base.
   await page.getByRole("button", { name: "일봉", exact: true }).click();
   await readout.filter({ hasText: hasLine }).waitFor();
@@ -1310,10 +1330,14 @@ try {
       await assertRsOverlay(page, rsRequests, width);
       await assertMaMenu(page);
       await page.getByRole("button", { name: "일봉", exact: true }).click();
-      await page.getByRole("switch", { name: "로그", checked: false }).click();
+      // Daily opens on log by default; an explicit linear choice survives period switches and reloads.
+      await page.getByRole("switch", { name: "로그", checked: true }).click();
+      await page.getByRole("button", { name: "주봉", exact: true }).click();
+      await page.getByRole("button", { name: "일봉", exact: true }).click();
+      await page.getByRole("switch", { name: "로그", checked: false }).waitFor();
       await page.reload();
       await page.getByRole("button", { name: "일봉", exact: true, pressed: true }).waitFor();
-      await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
+      await page.getByRole("switch", { name: "로그", checked: false }).waitFor();
       const search = page.getByRole("searchbox", { name: "이 목록에서 검색" });
       await search.fill("ST104");
       await search.press("Enter");
@@ -1572,7 +1596,7 @@ try {
     await bottomChart.getByRole("img", { name: "BTC 가격과 거래량" }).waitFor();
     await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
     await page.getByRole("button", { name: "일봉", exact: true }).click();
-    await page.getByRole("switch", { name: "로그", checked: false }).waitFor();
+    await page.getByRole("switch", { name: "로그", checked: true }).waitFor();
     if (fixture) {
       const top = topChart.locator("canvas");
       const bottom = bottomChart.locator("canvas");
