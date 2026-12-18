@@ -1785,8 +1785,6 @@ function controls(state, assetId = null, rsRow = null) {
     periods.append(button(label, event => {
       if (state.period === period) return;
       state.period = period;
-      state.scale = "";
-      state.chartScales = {};
       update(event.currentTarget);
     }, { title: description, "aria-label": description, "aria-pressed": String(state.period === period) }));
   }
@@ -1869,7 +1867,7 @@ document.addEventListener("keydown", event => {
 });
 
 function currentScale(state, assetId = null) {
-  return (assetId ? state.chartScales[assetId] : state.scale) || (state.period === "weekly" ? "log" : "linear");
+  return (assetId ? state.chartScales[assetId] : state.scale) || "log";
 }
 
 function getHistory(row) {
@@ -2461,8 +2459,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const index = indexFor.get(bar);
     const rsPoint = rsValues?.[index] ?? null;
     const rsText = !rs ? "" : !rsValues ? " · " + rs.note
-      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint))
-        + " (" + rs.symbol + " 대비 · " + rs.base + "=100)";
+      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint));
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +
