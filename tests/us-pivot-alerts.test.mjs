@@ -248,8 +248,9 @@ test("a failed Telegram send releases the claim so the next trade in the band re
   const sent = [];
   const watcher = new Watcher(session, site.call, async text => (accept ? (sent.push(text), true) : null));
   await watcher.refresh();
-  const at = open + 3_600_000, realNow = Date.now;
+  const at = open + 3_600_000, realNow = Date.now, realLog = console.log, logged = [];
   Date.now = () => at;
+  console.log = text => logged.push(text);   // keep the expected ::warning:: out of the CI annotations
   try {
     watcher.receive(frame([tick(at - 300, 99.5)]));
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -258,8 +259,11 @@ test("a failed Telegram send releases the claim so the next trade in the band re
     watcher.receive(frame([tick(at - 200, 99.6, { tvol: 1100 })]));
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(sent.length, 1);
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /^::warning::Telegram did not accept an alert/);
   } finally {
     Date.now = realNow;
+    console.log = realLog;
   }
 });
 
