@@ -671,6 +671,93 @@ async function favoriteLevels(request, env, user) {
   return json({ saved: true });
 }
 
+// US pivot-proximity alerts (docs/us-pivot-alerts.md): the unattended watcher reads the owner's starred US assets
+// with a confirmed pivot and their saved daily bars, claims each alert once per key, and keeps the regular-session
+// turnover by elapsed minute. Writer credentials only; nothing here is visible to the page, MCP or viewers.
+const alertKeyPattern = /^(?:pivot:\d{4}-\d{2}-\d{2}:[A-Za-z0-9._/:-]{1,90}|notice:[a-z0-9:_-]{1,60})$/;
+const alertOwner = "owner";
+const alertBars = 500;
+const alertLease = 120;
+
+async function pivotAlerts(request, env, url) {
+  if (!await isWriter(request, env)) throw new HttpError(403, "비공개 저장 권한이 필요합니다.");
+  const route = url.pathname.slice("/api/ingest/pivot-alerts/".length);
+  if (request.method === "GET" && route === "watch") {
+    const levels = await env.DB.prepare("SELECT l.asset_id, l.pivot, l.pivot_kind, l.ref_date, l.ref_close, l.confirmed_at "
+      + "FROM favorite_levels l JOIN favorites f ON f.user_id = l.user_id AND f.asset_id = l.asset_id WHERE l.user_id = ? "
+      + "ORDER BY l.asset_id").bind(alertOwner).all();
+    const catalog = await data(env);
+    const rows = new Map(catalog.rows.map(row => [row.id, row]));
+    const assets = [];
+    for (const level of levels.results) {
+      const row = rows.get(level.asset_id);
+      if (!row || row.currency !== "USD" || !["NAS", "NYS", "AMS"].includes(row.exchange)) continue;
+      let bars = [];
+      if (row.price_available) {
+        try {
+          bars = ((await history(env, catalog.snapshot_id, row.id)).daily ?? []).slice(-alertBars);
+        } catch {
+          bars = [];
+        }
+      }
+      assets.push({ ...level, id: row.id, symbol: row.symbol, exchange: row.exchange, name: row.display_name ?? row.name ?? null,
+        last_daily_date: row.last_daily_date ?? null, bars });
+    }
+    return json({ snapshot_id: catalog.snapshot_id, as_of: catalog.as_of ?? null, assets });
+  }
+  if (request.method === "POST" && ["claim", "release", "sent"].includes(route)) {
+    const { key } = await parseJson(request, 1024);
+    if (typeof key !== "string" || !alertKeyPattern.test(key)) throw new HttpError(400, "알림 키를 확인하세요.");
+    const now = Math.floor(Date.now() / 1000);
+    if (route === "claim") {
+      // A claim that was never marked sent can be taken over after the lease (a watcher stopped mid-send).
+      const result = await env.DB.prepare("INSERT INTO alert_log(user_id, alert_key, claimed_at) VALUES (?, ?, ?) "
+        + "ON CONFLICT(user_id, alert_key) DO UPDATE SET claimed_at = excluded.claimed_at "
+        + "WHERE alert_log.sent_at IS NULL AND alert_log.claimed_at < ?").bind(alertOwner, key, now, now - alertLease).run();
+      return json({ claimed: (result.meta?.changes ?? 0) > 0 });
+    }
+    if (route === "release") {
+      await env.DB.prepare("DELETE FROM alert_log WHERE user_id = ? AND alert_key = ? AND sent_at IS NULL").bind(alertOwner, key).run();
+      return json({ released: true });
+    }
+    await env.DB.prepare("UPDATE alert_log SET sent_at = ? WHERE user_id = ? AND alert_key = ?").bind(now, alertOwner, key).run();
+    return json({ sent: true });
+  }
+  if (request.method === "GET" && route === "turnover") {
+    const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+    const from = url.searchParams.get("from") ?? "";
+    if (ids.length > 100 || ids.some(id => !assetPattern.test(id)) || !datePattern.test(from)) {
+      throw new HttpError(400, "조회 조건을 확인하세요.");
+    }
+    const days = [];
+    for (const id of ids) {
+      const result = await env.DB.prepare("SELECT asset_id, us_date, source, complete, minutes, base FROM pivot_turnover "
+        + "WHERE asset_id = ? AND us_date >= ? ORDER BY us_date").bind(id, from).all();
+      for (const row of result.results) {
+        days.push({ ...row, complete: Boolean(row.complete), minutes: JSON.parse(row.minutes), base: row.base ? JSON.parse(row.base) : null });
+      }
+    }
+    return json(days);
+  }
+  if (request.method === "PUT" && route === "turnover") {
+    const body = await parseJson(request, 256 * 1024);
+    const day = body?.us_date, minutes = body?.minutes;
+    if (!assetPattern.test(body?.asset_id) || !datePattern.test(day ?? "") || !["provider", "sum", "estimate"].includes(body.source)
+        || !Array.isArray(minutes) || minutes.length < 1 || minutes.length > 400
+        || minutes.some(value => value !== null && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) {
+      throw new HttpError(400, "거래대금 기록을 확인하세요.");
+    }
+    const base = body.base ?? null;
+    if (base !== null && (typeof base !== "object" || JSON.stringify(base).length > 200)) throw new HttpError(400, "거래대금 기록을 확인하세요.");
+    await env.DB.prepare("INSERT INTO pivot_turnover(asset_id, us_date, source, complete, minutes, base) VALUES (?, ?, ?, ?, ?, ?) "
+      + "ON CONFLICT(asset_id, us_date) DO UPDATE SET source = excluded.source, complete = excluded.complete, "
+      + "minutes = excluded.minutes, base = excluded.base, updated_at = CURRENT_TIMESTAMP")
+      .bind(body.asset_id, day, body.source, body.complete === true ? 1 : 0, JSON.stringify(minutes), base === null ? null : JSON.stringify(base)).run();
+    return json({ saved: true });
+  }
+  throw new HttpError(404, "페이지를 찾을 수 없습니다.");
+}
+
 async function runtime(env) {
   const start = performance.now();
   const [external, db, r2] = await Promise.all([
@@ -711,6 +798,7 @@ async function handler(request, env) {
       || url.pathname.startsWith("/api/ingest/china-source/") || url.pathname.startsWith("/api/ingest/tracking-source/")) {
     return ingestSource(request, env, url);
   }
+  if (url.pathname.startsWith("/api/ingest/pivot-alerts/")) return pivotAlerts(request, env, url);
   const { configured, role, user } = await principal(request, env);
   const owner = role === "owner";
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);

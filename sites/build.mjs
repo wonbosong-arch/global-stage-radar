@@ -46,7 +46,7 @@ const workerPath = new URL("server/index.js", target);
 await Promise.all([
   writeFile(workerPath, worker),
   writeFile(new URL(".openai/hosting.json", target), JSON.stringify(manifest)),
-  ...["0000_favorites.sql", "0001_favorite_levels.sql"].map(file =>
+  ...["0000_favorites.sql", "0001_favorite_levels.sql", "0002_pivot_alerts.sql"].map(file =>
     copyFile(new URL("drizzle/" + file, root), new URL("drizzle/" + file, target))),
   copyFile(new URL("drizzle/meta/_journal.json", root), new URL("drizzle/meta/_journal.json", target)),
 ]);

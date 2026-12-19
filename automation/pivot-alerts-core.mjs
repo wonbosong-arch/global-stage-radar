@@ -1,0 +1,289 @@
+// Pure rules of the US pivot-proximity alert (docs/us-pivot-alerts.md). The watcher
+// (us-pivot-alerts.mjs) supplies the KIS ticks, the session and the saved data.
+import { createRequire } from "node:module";
+
+const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
+
+export const NEAR = 0.99;                 // alert band: pivot × 0.99 ≤ price < pivot
+export const MAX_TICK_AGE_MS = 30_000;    // older trades are delayed or stale quotes
+export const MAX_CLOCK_SKEW_MS = 5_000;
+export const SUBSCRIPTION_LIMIT = 41;     // KIS real-time registrations per app key
+export const BAR_LIMIT = 500;
+export const AVERAGE_DAYS = 50;
+export const US_EXCHANGES = new Set(["NAS", "NYS", "AMS"]);
+export const TICK_COLUMNS = ["RSYM", "SYMB", "ZDIV", "TYMD", "XYMD", "XHMS", "KYMD", "KHMS", "OPEN", "HIGH", "LOW",
+  "LAST", "SIGN", "DIFF", "RATE", "PBID", "PASK", "VBID", "VASK", "EVOL", "TVOL", "TAMT", "BIVL", "ASVL", "STRN", "MTYP"];
+const finite = value => typeof value === "number" && Number.isFinite(value);
+
+// KIS real-time key: D = free US feed with no delay (R would be the day-session venue).
+export function trKey(exchange, symbol) {
+  return "D" + exchange + symbol;
+}
+
+// "0|HDFSCNT0|002|f1^f2^...^f26^f1^..." carries one or more trades.
+export function parseFrame(raw) {
+  if (typeof raw !== "string" || (raw[0] !== "0" && raw[0] !== "1")) return [];
+  const parts = raw.split("|");
+  if (parts.length < 4 || parts[1] !== "HDFSCNT0") return [];
+  const fields = parts.slice(3).join("|").split("^");
+  const count = Number(parts[2]);
+  const ticks = [];
+  for (let index = 0; index < count && (index + 1) * TICK_COLUMNS.length <= fields.length; index++) {
+    const record = Object.fromEntries(TICK_COLUMNS.map((name, column) => [name, fields[index * TICK_COLUMNS.length + column]]));
+    ticks.push({
+      key: record.RSYM, symbol: record.SYMB, xymd: record.XYMD, kymd: record.KYMD, khms: record.KHMS,
+      last: Number(record.LAST), evol: Number(record.EVOL), tvol: Number(record.TVOL), tamt: Number(record.TAMT),
+      mtyp: String(record.MTYP ?? "").trim(),
+    });
+  }
+  return ticks;
+}
+
+// Trade time from the Korean date and time fields (KST = UTC+9, no daylight saving).
+export function tickTime(tick) {
+  const date = /^(\d{4})(\d{2})(\d{2})$/.exec(tick.kymd ?? ""), time = /^(\d{2})(\d{2})(\d{2})$/.exec(tick.khms ?? "");
+  if (!date || !time) return null;
+  return Date.UTC(+date[1], +date[2] - 1, +date[3], +time[1] - 9, +time[2], +time[3]);
+}
+
+export function compactDate(isoDate) {
+  return isoDate.replaceAll("-", "");
+}
+
+// A trade that can trigger an alert: regular session of today's New York date, inside the session window,
+// a positive price and volume, and received within 30 seconds of the trade.
+export function validTick(tick, session, now) {
+  const at = tickTime(tick);
+  return tick.mtyp === "1" && tick.xymd === compactDate(session.date) && finite(tick.last) && tick.last > 0
+    && finite(tick.evol) && tick.evol > 0 && at !== null && at >= Date.parse(session.open) && at < Date.parse(session.close)
+    && now - at <= MAX_TICK_AGE_MS && at - now <= MAX_CLOCK_SKEW_MS;
+}
+
+export function inBand(price, pivot) {
+  return finite(price) && finite(pivot) && pivot > 0 && price >= pivot * NEAR && price < pivot;
+}
+
+// A live price near an integer split ratio of the previous close means the saved series and the pivot are
+// on another price basis (a split or consolidation that the saved history does not reflect yet).
+export function splitSuspect(price, previousClose) {
+  if (!finite(price) || !finite(previousClose) || previousClose <= 0) return false;
+  const ratio = price / previousClose;
+  for (let n = 2; n <= 20; n++) {
+    if (Math.abs(ratio * n - 1) <= 0.05 || Math.abs(ratio / n - 1) <= 0.05) return true;
+  }
+  return false;
+}
+
+// Completed sessions before today only, never past the asset's latest saved close.
+export function completedBars(bars, session, lastDailyDate) {
+  return (bars ?? []).filter(bar => {
+    const day = String(bar[0]).slice(0, 10);
+    return day < session.date && (!lastDailyDate || day <= lastDailyDate);
+  });
+}
+
+// ATR (20) % of the previous completed regular session, from the same Wilder ATR as the watchlist table.
+// Fixed for the whole day: it never reads intraday prices. Unconfirmed when the latest saved bar is not the
+// previous session or the history is too short.
+export function previousAtr(bars, session) {
+  const previous = session.previous?.[0]?.date;
+  if (!bars.length || String(bars.at(-1)[0]).slice(0, 10) !== previous) return null;
+  const value = levels.atr(bars, 20);
+  return value && finite(value.pct) ? { pct: value.pct, date: value.date, close: value.close } : null;
+}
+
+// The confirmed pivot is on the current price basis when its saved reference close still matches.
+export function sameBasis(bars, saved) {
+  return !levels.needsRecheck(bars, saved);
+}
+
+// Decides which confirmed US favorites are watched: US venue, confirmed pivot on the current price basis.
+// Over the subscription limit, the assets nearest to their pivot (by the previous close) are kept.
+export function selectWatch(assets, session, limit = SUBSCRIPTION_LIMIT) {
+  const eligible = [], excluded = [];
+  for (const asset of assets) {
+    if (!US_EXCHANGES.has(asset.exchange) || !finite(asset.pivot) || asset.pivot <= 0) {
+      excluded.push({ asset, reason: "not_us" });
+      continue;
+    }
+    const bars = completedBars(asset.bars, session, asset.last_daily_date);
+    if (!sameBasis(bars, asset)) {
+      excluded.push({ asset, reason: "basis" });
+      continue;
+    }
+    const close = bars.at(-1)?.[4];
+    eligible.push({ ...asset, bars, previousClose: finite(close) ? close : null, atr: previousAtr(bars, session),
+      distance: finite(close) ? Math.abs(asset.pivot / close - 1) : Infinity });
+  }
+  eligible.sort((left, right) => left.distance - right.distance || left.id.localeCompare(right.id));
+  return { watch: eligible.slice(0, limit), omitted: eligible.slice(limit), excluded };
+}
+
+// Regular-session cumulative USD turnover of one listing. Provider cumulative values come first; they are
+// used once the start of the regular session is identified (reset at the open, or continuing from the last
+// pre-market value) and agree with the summed trades. Otherwise the gap-checked sum of price × volume is
+// used, then cumulative regular volume × the current price as an estimate.
+export class TurnoverTracker {
+  constructor({ connectedBeforeOpen, saved } = {}) {
+    this.connectedBeforeOpen = Boolean(connectedBeforeOpen);
+    this.base = saved?.base ?? null;            // { tamt, tvol, provider_ok }
+    this.premarket = null;
+    this.seenRegular = Boolean(this.base);
+    this.sum = 0;
+    this.sumValid = false;
+    this.lastTvol = null;
+    this.last = null;
+    this.tamt = null;
+    this.tvol = null;
+    this.providerBad = this.base ? this.base.provider_ok === false : false;
+  }
+
+  update(tick) {
+    if (!finite(tick.tvol)) return;
+    if (tick.mtyp !== "1") {
+      if (!this.seenRegular && tick.mtyp === "2") this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
+      return;
+    }
+    if (!finite(tick.last) || !finite(tick.evol)) return;
+    if (!this.seenRegular) {
+      this.seenRegular = true;
+      if (this.connectedBeforeOpen) {
+        this.sumValid = true;
+        if (tick.tvol === tick.evol) this.base = { tamt: 0, tvol: 0, provider_ok: null };
+        else if (this.premarket && tick.tvol === this.premarket.tvol + tick.evol) {
+          this.base = { tamt: this.premarket.tamt, tvol: this.premarket.tvol, provider_ok: null };
+        }
+      }
+    } else if (this.sumValid && this.lastTvol !== null && tick.tvol !== this.lastTvol + tick.evol) {
+      this.sumValid = false;                    // a missed trade: the sum is no longer complete
+    }
+    if (this.sumValid) this.sum += tick.last * tick.evol;
+    this.lastTvol = tick.tvol;
+    this.last = tick.last;
+    this.tamt = tick.tamt;
+    this.tvol = tick.tvol;
+    const provider = this.providerValue();
+    if (provider !== null && this.sumValid && this.sum > 0) {
+      const agrees = Math.abs(provider / this.sum - 1) <= 0.02;
+      if (!agrees) this.providerBad = true;
+      if (this.base && this.base.provider_ok !== false) this.base.provider_ok = agrees && !this.providerBad;
+    }
+  }
+
+  providerValue() {
+    if (!this.base || !finite(this.tamt) || this.tamt <= 0) return null;
+    const value = this.tamt - this.base.tamt;
+    return value >= 0 ? value : null;
+  }
+
+  current() {
+    if (!this.seenRegular) return this.connectedBeforeOpen ? { usd: 0, source: "sum" } : null;
+    const provider = this.providerValue();
+    if (provider !== null && !this.providerBad && (this.base.provider_ok === true || (this.sumValid && this.sum > 0))) {
+      return { usd: provider, source: "provider" };
+    }
+    if (this.sumValid && this.sum > 0) return { usd: this.sum, source: "sum" };
+    if (this.base && finite(this.tvol) && finite(this.last) && this.tvol - this.base.tvol > 0) {
+      return { usd: (this.tvol - this.base.tvol) * this.last, source: "estimate" };
+    }
+    return null;
+  }
+}
+
+const sourceRank = { provider: 0, sum: 1, estimate: 2 };
+export function worseSource(left, right) {
+  if (!left) return right ?? null;
+  if (!right) return left;
+  return sourceRank[left] >= sourceRank[right] ? left : right;
+}
+
+// Cumulative values by elapsed regular-session minute (index 0 = first minute after the open).
+export function sessionMinutes(session) {
+  return Math.round((Date.parse(session.close) - Date.parse(session.open)) / 60_000);
+}
+
+export function minuteIndex(session, at) {
+  const index = Math.floor((at - Date.parse(session.open)) / 60_000);
+  return index >= 0 && index < sessionMinutes(session) ? index : null;
+}
+
+// Comparisons of today's cumulative turnover. Same elapsed time: the 50 latest completed full-length sessions
+// must all have a stored value at this minute. Daily average: the 50 latest completed sessions with complete
+// stored days, otherwise close × volume of the saved daily bars (an estimate). Missing data omits a comparison.
+export function turnoverComparisons({ current, index, session, history, bars }) {
+  const result = { cumulative: current ?? null, sameTime: null, daily: null };
+  if (!current || !finite(current.usd) || current.usd <= 0) return result;
+  const stored = new Map((history ?? []).map(day => [day.us_date, day]));
+  const estimate = current.source === "estimate";
+  const full = (session.previous ?? []).filter(day => !day.early).slice(0, AVERAGE_DAYS);
+  if (index !== null && full.length === AVERAGE_DAYS) {
+    const values = full.map(day => stored.get(day.date)).map(day => ({ day, value: day?.minutes?.[index] }));
+    if (values.every(item => finite(item.value) && item.value > 0)) {
+      const average = values.reduce((total, item) => total + item.value, 0) / AVERAGE_DAYS;
+      result.sameTime = { ratio: current.usd / average,
+        estimated: estimate || values.some(item => item.day.source === "estimate") };
+    }
+  }
+  const recent = (session.previous ?? []).slice(0, AVERAGE_DAYS);
+  if (recent.length === AVERAGE_DAYS) {
+    const days = recent.map(day => stored.get(day.date));
+    if (days.every(day => day?.complete && finite(day.minutes?.at(-1)) && day.minutes.at(-1) > 0)) {
+      const average = days.reduce((total, day) => total + day.minutes.at(-1), 0) / AVERAGE_DAYS;
+      result.daily = { pct: current.usd / average * 100, estimated: estimate || days.some(day => day.source === "estimate") };
+    } else {
+      const byDate = new Map((bars ?? []).map(bar => [String(bar[0]).slice(0, 10), bar]));
+      const values = recent.map(day => byDate.get(day.date)).map(bar => bar && finite(bar[4]) && finite(bar[5]) ? bar[4] * bar[5] : null);
+      if (values.every(value => finite(value) && value > 0)) {
+        const average = values.reduce((total, value) => total + value, 0) / AVERAGE_DAYS;
+        result.daily = { pct: current.usd / average * 100, estimated: true };
+      }
+    }
+  }
+  return result;
+}
+
+export function formatUsdKorean(value) {
+  if (!finite(value) || value < 0) return null;
+  if (value < 1e4) return "$" + Math.round(value).toLocaleString("en-US");
+  if (value < 1e8) return "$" + Math.round(value / 1e4).toLocaleString("en-US") + "만";
+  const eok = value / 1e8;
+  return "$" + (eok >= 100 ? Math.round(eok).toLocaleString("en-US") : eok.toFixed(1).replace(/\.0$/, "")) + "억";
+}
+
+export function formatPrice(value) {
+  return "$" + value.toLocaleString("en-US", { minimumFractionDigits: value < 1 ? 4 : 2, maximumFractionDigits: value < 1 ? 4 : 2 });
+}
+
+export function kstTime(at) {
+  const date = new Date(at + 9 * 3600_000);
+  return String(date.getUTCHours()).padStart(2, "0") + ":" + String(date.getUTCMinutes()).padStart(2, "0") + " KST";
+}
+
+const escapeHtml = text => String(text).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+// [피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | 누적 $3,400만 · 같은 시점 평균 1.42배 · 하루 평균의 38% | 00:30 KST | GSR 차트
+export function formatAlert({ symbol, price, pivot, atr, turnover, at, chartUrl }) {
+  const parts = ["[피벗 임박] " + escapeHtml(symbol),
+    formatPrice(price) + " / 피벗 " + formatPrice(pivot) + " (" + ((pivot - price) / pivot * 100).toFixed(2) + "% 남음)",
+    "전일 ATR (20) % " + (atr && finite(atr.pct) ? atr.pct.toFixed(1) + "%" : "미확인")];
+  const flow = [];
+  const cumulative = turnover?.cumulative;
+  if (cumulative && finite(cumulative.usd) && cumulative.usd > 0) {
+    flow.push("누적 " + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : ""));
+    if (turnover.sameTime) flow.push("같은 시점 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
+    if (turnover.daily) flow.push("하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
+  }
+  if (flow.length) parts.push(flow.join(" · "));
+  parts.push(kstTime(at));
+  if (chartUrl) parts.push('<a href="' + escapeHtml(chartUrl) + '">GSR 차트</a>');
+  return parts.join(" | ");
+}
+
+export function chartLink(siteUrl, assetId) {
+  if (!siteUrl) return null;
+  return siteUrl.replace(/\/$/, "") + "/?view=favorites&id=" + encodeURIComponent(assetId);
+}
+
+export function alertKey(assetId, sessionDate) {
+  return "pivot:" + sessionDate + ":" + assetId;
+}
