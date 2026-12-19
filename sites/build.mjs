@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = new URL("./", import.meta.url);
 const files = ["index.html", "app.js", "app.css"];
-const names = ["page", "script", "styles", "fonts", "privateScript", "privateStyles"];
+const names = ["page", "script", "styles", "fonts"];
 const assets = await Promise.all(files.map(file => readFile(new URL("worker/" + file, root), "utf8")));
 // The watchlist level calculations (also run by sites/levels-check.mjs) precede the page script.
 assets[1] = await readFile(new URL("worker/levels.js", root), "utf8") + "\n" + assets[1];
@@ -35,15 +35,10 @@ assets[2] += "\n" + fontFaces.join("\n") + "\n" + await readFile(new URL("worker
   + "\n" + await readFile(new URL("worker/dashboard.css", root), "utf8");
 assets.push(Object.fromEntries(await Promise.all(fontIndex.map(async ({ file }) =>
   [file, (await readFile(new URL(file, fontDirectory))).toString("base64")]))));
-// Owner-only portfolio menu: served only to the verified owner (worker/api.mjs), never part of the shared script.
-const portfolioCoreSource = await readFile(new URL("worker/portfolio-core.js", root), "utf8");
-assets.push(portfolioCoreSource + "\n" + await readFile(new URL("worker/portfolio.js", root), "utf8"));
-assets.push(await readFile(new URL("worker/portfolio.css", root), "utf8"));
 const manifest = JSON.parse(await readFile(new URL(".openai/hosting.json", root), "utf8"));
 const api = (await readFile(new URL("worker/api.mjs", root), "utf8"))
-  .replace('import { page, script, styles, fonts, privateScript, privateStyles } from "./assets.mjs";', "");
-const worker = assets.map((value, index) => "const " + names[index] + " = " + JSON.stringify(value) + ";").join("\n") + "\n"
-  + portfolioCoreSource.replace('if (typeof module !== "undefined") module.exports = portfolioCore;', "") + "\n" + api;
+  .replace('import { page, script, styles, fonts } from "./assets.mjs";', "");
+const worker = assets.map((value, index) => "const " + names[index] + " = " + JSON.stringify(value) + ";").join("\n") + "\n" + api;
 const target = new URL("dist/", root);
 await rm(target, { recursive: true, force: true });
 await Promise.all([".openai", "server", "drizzle/meta"].map(path => mkdir(new URL(path, target), { recursive: true })));
@@ -51,13 +46,10 @@ const workerPath = new URL("server/index.js", target);
 await Promise.all([
   writeFile(workerPath, worker),
   writeFile(new URL(".openai/hosting.json", target), JSON.stringify(manifest)),
-  ...["0000_favorites.sql", "0001_favorite_levels.sql", "0002_pivot_alerts.sql", "0003_owner_portfolio.sql"].map(file =>
+  ...["0000_favorites.sql", "0001_favorite_levels.sql", "0002_pivot_alerts.sql"].map(file =>
     copyFile(new URL("drizzle/" + file, root), new URL("drizzle/" + file, target))),
   copyFile(new URL("drizzle/meta/_journal.json", root), new URL("drizzle/meta/_journal.json", target)),
 ]);
 execFileSync(process.execPath, ["--check", fileURLToPath(workerPath)], { stdio: "inherit" });
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/app.js", root))], { stdio: "inherit" });
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/levels.js", root))], { stdio: "inherit" });
-execFileSync(process.execPath, ["--check", fileURLToPath(new URL("worker/portfolio.js", root))], { stdio: "inherit" });
-// The shared page script must never carry the owner-only menu.
-if (/portfolio|포트폴리오|주문 관리/.test(assets[1] + assets[0] + assets[2])) throw new Error("owner-only menu text in the shared page");

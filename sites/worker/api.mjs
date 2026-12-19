@@ -1,4 +1,4 @@
-import { page, script, styles, fonts, privateScript, privateStyles } from "./assets.mjs";
+import { page, script, styles, fonts } from "./assets.mjs";
 
 const verifiedEmail = "oai-authenticated-user-email";
 // One plain address only: a joined or padded value means a second, untrusted copy of the header.
@@ -72,7 +72,7 @@ function json(value, status = 200) {
 }
 
 function staticResponse(body, type, pageRequest = false) {
-  const headers = { ...noCache, "Content-Type": type, Vary: verifiedEmail };
+  const headers = { ...noCache, "Content-Type": type };
   if (pageRequest) {
     headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
   }
@@ -778,111 +778,6 @@ function addressOf(value) {
   return address.length <= 254 && emailPattern.test(address) ? address : null;
 }
 
-// Owner-only portfolio and order plans (docs/owner-portfolio.md). Only the verified owner receives the menu script,
-// the page tags that load it and the data routes; every other account gets the same 404 as an unknown path.
-// The data stays locked until the live identity check below has passed once on the operating Site.
-const probePattern = /^gsr-identity-probe-[a-f\d]{16}@example\.invalid$/;
-const portfolioMaxBytes = 1024 * 1024;
-const ownerTags = '<link rel="stylesheet" href="/portfolio.css">\n  <script src="/portfolio.js" defer></script>\n  <script src="/app.js" defer></script>';
-
-function ownerPage() {
-  return page.replace('<script src="/app.js" defer></script>', ownerTags);
-}
-
-async function identityCheck(env) {
-  return env.DB.prepare("SELECT result, checked_at FROM owner_identity_check WHERE id = 1").first();
-}
-
-// The owner page sends a made-up probe address in the identity header. If Sites replaces client identity headers,
-// the Worker still sees the owner (pass). If the probe address arrives, a client could claim any account (fail, and
-// the feature stays locked). A fail is never replaced by a pass.
-async function identityProbe(request, env, role, email) {
-  if (request.method !== "POST") throw new HttpError(405, "허용되지 않은 작업입니다.");
-  const body = await parseJson(request, 1024);
-  const probe = typeof body?.probe === "string" ? body.probe : "";
-  if (!probePattern.test(probe)) throw new HttpError(404, "페이지를 찾을 수 없습니다.");
-  if (email === probe) {
-    await env.DB.prepare("INSERT INTO owner_identity_check(id, result) VALUES (1, 'fail') "
-      + "ON CONFLICT(id) DO UPDATE SET result = 'fail', checked_at = CURRENT_TIMESTAMP").run();
-    return json({ result: "fail" });
-  }
-  if (role !== "owner") throw new HttpError(404, "페이지를 찾을 수 없습니다.");
-  await env.DB.prepare("INSERT OR IGNORE INTO owner_identity_check(id, result) VALUES (1, 'pass')").run();
-  return json({ result: (await identityCheck(env))?.result ?? null });
-}
-
-async function portfolioRow(env) {
-  return env.DB.prepare("SELECT version, body, updated_at FROM owner_portfolio WHERE user_id = ?").bind("owner").first();
-}
-
-function savedState(row) {
-  return row ? portfolioCore.cleanState(JSON.parse(row.body)) : portfolioCore.emptyState();
-}
-
-async function writePortfolio(env, state, version) {
-  const body = JSON.stringify(portfolioCore.cleanState(state));
-  if (new TextEncoder().encode(body).byteLength > portfolioMaxBytes) throw new HttpError(413, "포트폴리오 저장 크기 제한을 넘었습니다.");
-  const result = version === 0
-    ? await env.DB.prepare("INSERT OR IGNORE INTO owner_portfolio(user_id, version, body) VALUES (?, 1, ?)").bind("owner", body).run()
-    : await env.DB.prepare("UPDATE owner_portfolio SET version = version + 1, body = ?, updated_at = CURRENT_TIMESTAMP "
-      + "WHERE user_id = ? AND version = ?").bind(body, "owner", version).run();
-  if (!result?.meta?.changes && !result?.changes) throw new HttpError(409, "다른 화면에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장하세요.");
-  const row = await portfolioRow(env);
-  return { version: row.version, updated_at: row.updated_at, state: savedState(row) };
-}
-
-async function portfolio(request, env, url) {
-  const check = await identityCheck(env);
-  if (check?.result !== "pass") {
-    return json({ locked: true, check: check?.result ?? null, message: check?.result === "fail"
-      ? "본인 확인 점검에서 계정 헤더 위조가 가능한 것으로 확인되어 잠겨 있습니다."
-      : "본인 확인 점검 전이라 잠겨 있습니다." }, 423);
-  }
-  const route = url.pathname.slice("/api/portfolio".length);
-  if (route === "" && request.method === "GET") {
-    const row = await portfolioRow(env);
-    return json({ version: row?.version ?? 0, updated_at: row?.updated_at ?? null, state: savedState(row) });
-  }
-  if (route === "" && request.method === "PUT") {
-    const body = await parseJson(request, portfolioMaxBytes + 4096);
-    if (!Number.isInteger(body?.version) || body.version < 0) throw new HttpError(400, "저장 버전을 확인하세요.");
-    try {
-      return json(await writePortfolio(env, body.state, body.version));
-    } catch (error) {
-      if (error.invalid) throw new HttpError(400, error.message);
-      throw error;
-    }
-  }
-  if (route === "/import" && request.method === "POST") {
-    const body = await parseJson(request, 600000);
-    if (typeof body?.csv !== "string" || !Number.isInteger(body.version)) throw new HttpError(400, "가져올 CSV를 확인하세요.");
-    const row = await portfolioRow(env);
-    if ((row?.version ?? 0) !== body.version) throw new HttpError(409, "다른 화면에서 먼저 저장했습니다. 새로 불러온 뒤 다시 시도하세요.");
-    const state = savedState(row);
-    let counter = 0;
-    const stamp = Date.now().toString(36);
-    const preview = portfolioCore.previewImport(state, body.kind, body.csv, () => "csv-" + stamp + "-" + (++counter));
-    if (preview.error) throw new HttpError(400, preview.error);
-    const rows = preview.rows.map(({ line, status, errors, raw }) => ({ line, status, errors, raw }));
-    if (body.commit !== true) return json({ kind: preview.kind, counts: preview.counts, rows });
-    try {
-      const saved = await writePortfolio(env, portfolioCore.applyImport(state, preview), body.version);
-      return json({ ...saved, kind: preview.kind, counts: preview.counts, rows, committed: true });
-    } catch (error) {
-      if (error.invalid) throw new HttpError(400, error.message);
-      throw error;
-    }
-  }
-  if (route === "/export" && request.method === "GET") {
-    const kind = url.searchParams.get("kind") ?? "";
-    const csv = portfolioCore.toCsv(savedState(await portfolioRow(env)), kind);
-    if (csv === null) throw new HttpError(400, "내보내기 종류를 확인하세요.");
-    return new Response("\uFEFF" + csv, { headers: { ...noCache, "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="gsr-' + kind + '.csv"' } });
-  }
-  throw new HttpError(405, "허용되지 않은 작업입니다.");
-}
-
 // Sites admits invited accounts. The verified email distinguishes the owner and
 // preserves existing favorites keys. Missing or malformed identity is signed out.
 async function principal(request, env) {
@@ -890,8 +785,8 @@ async function principal(request, env) {
   if (!ownerEmail) return { configured: false, role: null };
   const email = addressOf(request.headers.get(verifiedEmail));
   if (!email) return { configured: true, role: null };
-  if (email === ownerEmail) return { configured: true, role: "owner", user: "owner", email };
-  return { configured: true, role: "viewer", user: "viewer:" + await hash(email), email };
+  if (email === ownerEmail) return { configured: true, role: "owner", user: "owner" };
+  return { configured: true, role: "viewer", user: "viewer:" + await hash(email) };
 }
 
 const signInRequired = "ChatGPT 계정 로그인이 필요합니다.";
@@ -904,7 +799,7 @@ async function handler(request, env) {
     return ingestSource(request, env, url);
   }
   if (url.pathname.startsWith("/api/ingest/pivot-alerts/")) return pivotAlerts(request, env, url);
-  const { configured, role, user, email } = await principal(request, env);
+  const { configured, role, user } = await principal(request, env);
   const owner = role === "owner";
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);
   if (!configured) throw new HttpError(503, "접근 설정이 완료되지 않았습니다. 소유자 계정 설정이 필요합니다.");
@@ -914,11 +809,6 @@ async function handler(request, env) {
     return mcp(request, env, role);
   }
   if (!role) throw new HttpError(401, signInRequired);
-  if (url.pathname === "/api/portfolio-identity-check") return identityProbe(request, env, role, email);
-  const privateRoute = url.pathname === "/portfolio.js" || url.pathname === "/portfolio.css"
-    || url.pathname === "/api/portfolio" || url.pathname.startsWith("/api/portfolio/");
-  if (privateRoute && !owner) throw new HttpError(404, "페이지를 찾을 수 없습니다.");
-  if (url.pathname === "/api/portfolio" || url.pathname.startsWith("/api/portfolio/")) return portfolio(request, env, url);
   if (url.pathname === "/api/favorites") return watchlist(request, env, user);
   if (url.pathname === "/api/favorites/levels") return favoriteLevels(request, env, user);
   if (url.pathname === "/api/site-tools" || url.pathname === "/api/runtime") {
@@ -926,9 +816,7 @@ async function handler(request, env) {
     if (url.pathname === "/api/site-tools" && request.method === "POST") return mcp(request, env, role);
   }
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
-  if (url.pathname === "/") return staticResponse(owner ? ownerPage() : page, "text/html; charset=utf-8", true);
-  if (url.pathname === "/portfolio.js") return staticResponse(privateScript, "text/javascript; charset=utf-8");
-  if (url.pathname === "/portfolio.css") return staticResponse(privateStyles, "text/css; charset=utf-8");
+  if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");
   if (url.pathname === "/app.css") return staticResponse(styles, "text/css; charset=utf-8");
   if (url.pathname.startsWith("/fonts/")) {
