@@ -2,9 +2,6 @@
 
 const main = document.getElementById("main");
 const nav = document.getElementById("navigation");
-// Extra views registered by a script the Worker serves only to some accounts (absent for everyone else). Such a
-// script adds its own menu buttons before this one runs; this file holds no text of those views.
-const extraViews = globalThis.radarOwnerViews || null;
 const title = Object.fromEntries([...nav.querySelectorAll("button")].map(button => [button.dataset.view, button.textContent]));
 const scopes = { operating: "운영", "us-research": "미국 KIS 연구", "japan-research": "일본 KIS 연구", "china-research": "중국·홍콩 ETF 연구",
   "china-stock-research": "중국·홍콩 KIS 연구", pension: "연금 ETF" };
@@ -1129,10 +1126,7 @@ function overview() {
     leadershipCard("주도력 약화 업종", dash.leadership.weakening, info + "직전 주 Stage 2였고 백분위가 내린 업종입니다."));
   const flows = div("dash-pair");
   flows.append(flowCard("Stage 2 신규 진입", "entries", dash), flowCard("Stage 2 이탈", "exits", dash));
-  node.append(bar, kpis);
-  const extraCard = extraViews?.overviewCard?.();
-  if (extraCard) node.append(extraCard);
-  node.append(globalSectorCard(dash.global_sectors), marketCard(dash.market_table), tools, leaders, flows);
+  node.append(bar, kpis, globalSectorCard(dash.global_sectors), marketCard(dash.market_table), tools, leaders, flows);
   return node;
 }
 
@@ -2050,7 +2044,6 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   heading.append(el("strong", stage));
   if (active === "stage2" && !shared) heading.append(...mttBadge(row));
   head.append(favoriteButton(row));
-  if (extraViews?.assetAction && !compact) head.append(extraViews.assetAction(row));
   if (picker) head.append(picker);
   head.append(heading);
   if (marketAsset && (row.asset_type_norm === "market_etf" || isHongKongIndex(row))) {
@@ -2728,8 +2721,7 @@ function render() {
     else button.removeAttribute("aria-current");
   }
   if (!catalog) return;
-  const result = extraViews?.views?.[active] ? extraViews.views[active].render() :
-    active === "overview" ? overview() : active === "status" ? runtimeStatus() :
+  const result = active === "overview" ? overview() : active === "status" ? runtimeStatus() :
     active === "compare" ? comparisonPage() : listPage();
   clearCellTooltip();
   main.replaceChildren(result);
@@ -2825,8 +2817,7 @@ const globalPreview = attachSearchPreview(globalSearch, globalInput, { id: "glob
   choose: row => {
     globalInput.value = "";
     globalInput.blur();
-    if (extraViews?.views?.[active]?.choose) extraViews.views[active].choose(row);
-    else goTo(row);
+    goTo(row);
   } });
 globalSearch.addEventListener("submit", event => {
   event.preventDefault();
@@ -2961,8 +2952,5 @@ async function load() {
   else favoritesError = saved.reason.message;
   render();
 }
-extraViews?.connect({ el, div, button, select, check, notice, metric, number, pct, date, numeric, get, render, openView,
-  getHistory, chartCard, assetName, displayTicker, marketCaption, locationState, views, watchLevels,
-  catalog: () => catalog, active: () => active, generation: () => generation });
 load();
 registerSiteTools().catch(error => console.warn("Radar site tools unavailable:", error.message));
