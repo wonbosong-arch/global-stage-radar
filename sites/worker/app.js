@@ -671,6 +671,9 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
           click(rows[index + offset], { focus: true });
         });
         td.append(name);
+        if (key === "name" && view === "stage2" && isReentry(row, views.stage2.candidateMode)) {
+          td.append(el("span", "재진입", { class: "new-entry reentry-entry", "aria-label": "재진입" }));
+        }
       } else if (key === "entry") {
         if (value) td.append(el("span", "N", { class: "new-entry", "aria-label": "신규 진입" }));
       } else if (key === "rs_rating") {
@@ -1447,9 +1450,16 @@ function listViewControls(current, onChange) {
 }
 
 function isNewEntry(row, mode) {
+  // Study candidates use the base-aware field; older snapshots without it keep the stored flag.
+  if (mode === "study" && row.study_entry !== undefined) return row.study_entry === "new" && !row.data_stale;
   const field = mode === "watch" ? "breakout_watch_new_entry"
     : mode === "study" ? "study_new_entry" : "stage2_new_entry";
   return row[field] === true && !row.data_stale;
+}
+
+// A study base that was a candidate before, dropped out of the previous completed week and qualified again.
+function isReentry(row, mode) {
+  return mode === "study" && row.study_entry === "reentry" && !row.data_stale;
 }
 
 // MTT result of the row's latest completed daily bar; an older result (the MTT step has not run yet) is pending.
@@ -2094,6 +2104,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   }
   if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
   if (isNewEntry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("신규 진입");
+  if (isReentry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("재진입");
   if (row.stage2_rs_new_qualification && !row.data_stale) details.push("RS 조건 신규 충족");
   if (row.benchmark_data_stale || row.benchmark_data_missing) details.push("비교 기준 데이터 확인 필요");
   if (category(row) === "sectors" && (row.scope === "japan-research" || row.scope === "china-research") && benchmark) {

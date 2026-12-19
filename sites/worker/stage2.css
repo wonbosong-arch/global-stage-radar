@@ -497,3 +497,5 @@ tbody tr.level-detail-row { cursor: default; }
   .level-panel dl { grid-template-columns: minmax(0,1fr); }
   .level-panel dt { margin-top: 4px; font-weight: 600; }
 }
+
+.candidate-list-panel .reentry-entry, .reentry-entry { background: #f4ead2; color: #6b4a07; margin-left: 4px; font-size: 11px; white-space: nowrap; }

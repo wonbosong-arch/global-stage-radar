@@ -227,9 +227,36 @@ comparison. Favorite registrations use the same asset ID in every discovery mode
 
 The same `신규 진입만` checkbox applies to confirmation, breakout watch and
 study discovery in list and 3×3. Confirmation keeps the existing Stage 2A
-entry rule. In the other two modes, the latest completed week must qualify
-and the immediately preceding week must have been observable and failed the
-same rule. A return after an observed lapse qualifies again.
+entry rule. Breakout watch requires the latest completed week to qualify and
+the immediately preceding week to have been observable and to have failed the
+same rule.
+
+Study candidates are judged per base, the same identity as the
+[study tracking](study-tracking.md) ledger: listing ID plus the week of the
+resistance high (`study_peak_date`). A price restatement, a split or the
+resistance distance becoming satisfied again never creates a new base; only
+the engine's swing rule does. The screener uses the separate display field
+`study_entry`. The stored `study_new_entry` flag, the search API filter, the
+tracking ledger and the company-analysis automation keep their meaning.
+
+- `new` (shown by `신규 진입만`): the base qualifies in the latest completed
+  week, and no earlier completed week of the same base was a candidate. The
+  previous week must be observable and not a candidate of this base. A new
+  base of an old listing is new.
+- `reentry` (badge `재진입`, excluded by `신규 진입만`): the same base was a
+  candidate earlier, the previous completed week was an observable
+  non-candidate, and it qualifies again.
+- `continued`: the same base qualified in both of the last two completed
+  weeks. It is neither new nor a re-entry.
+- No value: the previous week or any week of the base's history is not
+  observable (stale, missing, insufficient history or unobserved RS lookback),
+  or the weekly replay disagrees with the published completed weeks. Such a row
+  is never called new.
+
+The two latest completed weeks use the published completed-week replays. Earlier
+weeks of the base come from one weekly replay of the same engine rule and the same
+top-fifth market ranking on the saved bars. A forming week, a mid-week
+provisional result or a re-publication never changes the field.
 
 The snapshot evaluates each week with saved observations through its market
 close. The study distance and market-wide 26-week stock ranking are evaluated

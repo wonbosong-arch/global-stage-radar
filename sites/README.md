@@ -100,7 +100,9 @@ row from either mode.
 The snapshot records the study count and asset-type breakdown. The shared
 `신규 진입만` filter uses the selected mode's
 [completed-week entry rule](../docs/stage-analysis.md#new-entries-in-radar-sites).
-The publisher reports total and new-entry counts for all three modes.
+Study candidates additionally carry the base-aware `study_entry` field (`new`, `reentry`,
+`continued`), which the screener's filter and `재진입` badge use; the stored flags and the
+search API are unchanged. The publisher reports total and new-entry counts for all three modes.
 The workflow also accepts an incomplete scheduled
 close when the collection and saved-data verification steps succeeded and the only
 failed step reported missing closes. Other job failures block automatic
