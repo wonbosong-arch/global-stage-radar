@@ -1,0 +1,112 @@
+name: US pivot-proximity alerts
+
+# Watches the owner's confirmed US pivots during the regular session and sends Telegram alerts
+# (docs/us-pivot-alerts.md). No new schedule: the weekday Korea, Japan and China close runs (dispatched by
+# the Cloudflare scheduler) start it, a run waits for the open, and a run that stops before the close
+# dispatches the next one. Holidays and runs after the close exit at once.
+on:
+  workflow_run:
+    workflows:
+      - Korea operating and pension ETF close
+      - Japan sector ETF candidate price observation
+      - Private Mainland and Hong Kong ETF closing prices
+    types: [completed]
+  workflow_dispatch:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - "automation/us-pivot-alerts.mjs"
+      - "automation/pivot-alerts-core.mjs"
+      - "automation/us_session.py"
+      - "sites/worker/levels.js"
+      - "tests/us-pivot-alerts.test.mjs"
+      - ".github/workflows/us_pivot_alerts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the exchange calendar
+        run: python -m pip install --quiet exchange-calendars pandas
+      - name: Alert rules and session calendar
+        run: |
+          python automation/us_session.py > "$RUNNER_TEMP/session.json"
+          node --test tests/us-pivot-alerts.test.mjs
+      - name: KIS real-time and Telegram connections (no message is sent)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node automation/us-pivot-alerts.mjs check
+
+  watch:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    permissions:
+      contents: read
+      actions: write
+    concurrency:
+      group: us-pivot-alerts
+      cancel-in-progress: false
+    environment: radar-sites
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the exchange calendar
+        run: python -m pip install --quiet exchange-calendars pandas
+      - name: Read the US session
+        id: session
+        run: python automation/us_session.py > "$RUNNER_TEMP/session.json"
+      - name: Watch the regular session
+        id: watch
+        timeout-minutes: 350
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: node automation/us-pivot-alerts.mjs watch "$RUNNER_TEMP/session.json"
+      - name: Continue in the next run before the close
+        if: >-
+          always() && steps.session.outcome == 'success' &&
+          (steps.watch.outputs.continue == 'true' || steps.watch.outcome == 'failure' || steps.watch.outcome == 'cancelled')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WATCH_OUTCOME: ${{ steps.watch.outcome }}
+        run: |
+          # A failed run waits five minutes so a persistent fault cannot loop quickly.
+          if [ "$WATCH_OUTCOME" != "success" ]; then sleep 300; fi
+          if node automation/us-pivot-alerts.mjs open "$RUNNER_TEMP/session.json"; then
+            gh workflow run us_pivot_alerts.yml --repo "$GITHUB_REPOSITORY" --ref data-validation-mvp
+          fi

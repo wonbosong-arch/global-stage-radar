@@ -25,6 +25,7 @@ jobs:
         run: |
           node sites/build.mjs
           node sites/levels-check.mjs
+          node sites/pivot-alerts-check.mjs
           node sites/check.mjs
       - name: Install Chromium for Sites interaction regression
         run: |

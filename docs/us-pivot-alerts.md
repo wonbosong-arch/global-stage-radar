@@ -1,0 +1,104 @@
+# US pivot-proximity Telegram alerts
+
+During the US regular session GSR sends a Telegram message to the owner's
+private chat when a starred US asset with a **confirmed** pivot first trades
+just below that pivot. The alert is a research notice. It places no order and
+never changes pivots, Stage rules or the collection schedule.
+
+## Watched assets
+
+- The owner's `관심 목록` assets on NAS, NYS or AMS (USD) that have a confirmed
+  row in `favorite_levels` ([watchlist levels](watchlist-levels.md)). Automatic
+  pivot candidates are never watched. Invited viewers' lists are not watched.
+- An asset whose saved reference close no longer matches the saved daily close
+  of its reference date (`재확인 필요`, a split or restated history) is excluded
+  for the day. So is an asset whose live price is within 5% of an integer split
+  ratio (2–20, either way) of the previous close.
+- Changes to stars and confirmed pivots are picked up every two minutes.
+- KIS allows 41 real-time registrations per app key. Above 41 assets the ones
+  nearest to their pivot by the previous close are watched, and one Telegram
+  notice per US date lists the assets left out.
+
+## Alert rule
+
+A valid trade is a KIS `HDFSCNT0` trade on the free US feed (`D` key, no delay)
+marked regular session (`MTYP` 1), dated today's New York session, inside the
+session window of the [XNYS calendar](../automation/us_session.py), with a
+positive price and volume, and received within 30 seconds of its trade time.
+Delayed, stale, pre-market and after-hours trades never alert.
+
+The first valid trade with `pivot × 0.99 ≤ price < pivot` sends the alert. If
+the price is already in the band when watching starts, the first valid trade
+sends it. Reaching or breaking the pivot sends nothing. Each asset gets at most
+one alert per US session date, including after restarts: the watcher claims
+`pivot:<US date>:<asset>` in D1 `alert_log` before sending and marks it sent.
+A failed send releases the claim so the next valid trade in the band retries;
+a claim left unsent by a stopped watcher can be taken over after two minutes.
+
+## Message
+
+`[피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | 누적 $3,400만 · 같은 시점 평균 1.42배 · 하루 평균의 38% | 00:30 KST | GSR 차트`
+
+- Remaining: (pivot − price) ÷ pivot × 100. Time: the trade time in KST.
+- `GSR 차트` opens the asset in the `관심 목록` menu of the Site.
+- Missing turnover or ATR never holds back the price alert.
+
+### Previous-session ATR (20) %
+
+The same Wilder ATR(20) as the watchlist table (`sites/worker/levels.js`),
+from the asset's saved daily bars up to the previous completed regular session
+÷ that session's close × 100. Bars dated today are never read, so the value is
+fixed for the whole day. If the latest saved bar is not the previous XNYS
+session, the history is shorter than 21 bars or the price basis differs, it
+shows `미확인`.
+
+### Turnover
+
+Regular-session cumulative USD turnover, in this order:
+
+1. The provider's cumulative value (`TAMT`), once the start of the regular
+   session is identified (a reset at the first regular trade, or continuing from
+   the last pre-market value, which is then subtracted) and the value agrees
+   within 2% with the summed trades.
+2. The sum of price × volume of regular trades, valid only while every trade's
+   cumulative volume equals the previous one plus its volume (no missed trade).
+3. Cumulative regular volume × the current price, marked `(추정)`.
+
+If the start of the regular session is unknown (a watcher started after the
+open with no saved start), the turnover is omitted.
+
+- `하루 평균의 N%`: against the average regular-session total of the 50
+  latest completed sessions stored by this watcher. Until 50 complete days are
+  stored, close × volume of the saved daily bars is used and marked `(추정)`.
+- `같은 시점 평균 N배`: against the average cumulative value at the same
+  elapsed minute after the open over the 50 latest completed full-length
+  sessions (early closes are skipped). Shown only when all 50 are stored.
+- Any estimated input marks that comparison `(추정)`. Missing data omits it;
+  nothing is extrapolated to the close.
+
+The watcher stores each watched asset's cumulative turnover by elapsed minute
+in D1 `pivot_turnover`, so the same-time comparison becomes available after
+50 stored sessions.
+
+## Operation
+
+- [`us_pivot_alerts.yml`](../.github/workflows/us_pivot_alerts.yml) adds no
+  schedule. The weekday Korea, Japan and China close runs, which the
+  Cloudflare scheduler already dispatches, start it through `workflow_run`.
+  Runs share one concurrency group and queue. A run waits until 30 minutes
+  before the open and watches until one minute after the close. A run that
+  reaches its 345-minute limit before the close, or fails, dispatches the next
+  run (a failed run waits five minutes first). Holidays and runs after the close
+  exit at once. Collection schedules, the Cloudflare scheduler and the KIS REST
+  queue are unchanged.
+- Settings: repository secrets `KIS_APP_KEY`, `KIS_APP_SECRET`,
+  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and the `radar-sites` environment's
+  `RADAR_SITE_URL`, `RADAR_SITE_SERVICE_TOKEN` and `RADAR_INGEST_SECRET`. The
+  real-time approval key is separate from the REST token used by collectors.
+- The first run that has every setting sends one connection message.
+- Logs and annotations carry counts only (the repository is public).
+- Pull requests run the rule tests and a connection check that subscribes and
+  unsubscribes one symbol and asks Telegram for the bot and chat, without
+  sending a message.
+- Worker endpoints `/api/ingest/pivot-alerts/{watch,claim,release,sent,turnover}`
+  accept the writer credentials only.
