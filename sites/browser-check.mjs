@@ -949,7 +949,7 @@ async function assertWatchLevels(page, width, navigate) {
 }
 
 try {
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1880, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
@@ -1870,6 +1870,20 @@ try {
     await assertViewModeIcons(page.locator(".favorites-workspace .candidate-filter-panel"));
     assert.deepEqual(await page.locator(".favorites-workspace .candidate-list-panel thead th").allTextContents(),
       ["☆", "상세", "이름", "Stage", "26주 수익률", "ATR (20) %", "피벗까지", "피벗 진입 위험"]);
+    {
+      // Compact list: no value is cut off, and the list stays within 600px beside a wider chart on desktop.
+      const cut = await page.locator(".favorites-workspace .candidate-list-panel tbody tr:not(.level-detail-row) td").evaluateAll(
+        cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1 && !cell.classList.contains("col-name")).map(cell => cell.textContent));
+      assert.deepEqual(cut, [], "favorites values are not truncated");
+      if (width >= 1440) {
+        const listBox = await page.locator(".favorites-workspace .candidate-list-panel").first().boundingBox();
+        assert(listBox.width <= 601, "favorites list is at most 600px wide: " + listBox.width);
+      } else {
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile page does not scroll sideways");
+      }
+      const colors = await page.locator(".favorites-workspace .chart canvas").first().evaluate(c => [c.dataset.candleUp, c.dataset.candleDown]);
+      assert.deepEqual(colors, ["#218576", "#c65058"], "favorites candle colors");
+    }
     if (width === 1440) {
       const [listBox, chartBox] = await Promise.all([".candidate-list-panel", ".chart"].map(selector =>
         page.locator(".favorites-workspace " + selector).first().boundingBox()));

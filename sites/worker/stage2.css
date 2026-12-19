@@ -421,9 +421,15 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
   white-space: nowrap;
 }
 /* Wider list so the three level columns sit beside the chart on desktop; narrower screens scroll the list. */
-.favorites-workspace .split-favorites { --list-width: clamp(520px,46vw,700px); }
-.favorites-workspace .candidate-list-panel table { width: max(100cqw, 650px); }
+.favorites-workspace .split-favorites { --list-width: clamp(520px,42vw,600px); }
+.favorites-workspace .candidate-list-panel table { width: max(100cqw, 596px); }
 .favorites-workspace .candidate-list-panel th.col-name { width: auto; }
+.favorites-workspace .candidate-list-panel :is(th,td):not(.col-favorite,.col-level_detail) { padding-inline: 5px; }
+.favorites-workspace .candidate-list-panel tbody tr.level-detail-row td { padding: 0; }
+.favorites-workspace .candidate-list-panel :is(th,td).col-name { min-width: 96px; max-width: none; }
+.favorites-workspace .candidate-list-panel :is(th,td).col-ret26_pct { padding-inline-end: 8px; }
+.favorites-workspace .candidate-list-panel th.col-stage_label { width: 62px; }
+.favorites-workspace .candidate-list-panel th.col-ret26_pct { width: 84px; }
 .favorites-workspace .candidate-list-panel .col-name { left: calc(var(--favorite-width) + 30px); }
 .candidate-list-panel :is(th,td).col-level_detail {
   position: sticky;
@@ -435,9 +441,9 @@ body:has(.compact-workspace) main { padding: 15px 18px 10px; }
 }
 .candidate-list-panel th.col-level_detail { z-index: 2; }
 .level-toggle { width: 100%; min-height: 32px; color: #2d6fb2; font-size: 14px; }
-.favorites-workspace .candidate-list-panel th.col-atr20_pct { width: 88px; }
-.favorites-workspace .candidate-list-panel th.col-pivot_gap { width: 112px; }
-.favorites-workspace .candidate-list-panel th.col-pivot_risk { width: 104px; }
+.favorites-workspace .candidate-list-panel th.col-atr20_pct { width: 78px; }
+.favorites-workspace .candidate-list-panel th.col-pivot_gap { width: 108px; }
+.favorites-workspace .candidate-list-panel th.col-pivot_risk { width: 94px; }
 :is(th,td):is(.col-atr20_pct,.col-pivot_gap,.col-pivot_risk) {
   text-align: right;
   white-space: nowrap;

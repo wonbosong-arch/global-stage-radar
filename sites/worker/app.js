@@ -2352,8 +2352,9 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const candle = Math.max(1, Math.min(9, (right - left) / slots * .65));
     context.fillStyle = palette.text;
     for (const [i, label] of labels.entries()) context.fillText(label, 2, y(tick.values[i]) + 4, left - 5);
-    const [up, down] = ["stage2", "markets", "sectors", "stocks"].includes(active)
-      ? ["#218576", "#c65058"] : ["#1aa894", "#fb3f48"];
+    const [up, down] = ["#218576", "#c65058"];
+    canvas.dataset.candleUp = up;
+    canvas.dataset.candleDown = down;
     for (const bar of data) {
       const at = x(bar), open = y(bar[1]), close = y(bar[4]);
       context.strokeStyle = context.fillStyle = bar[4] >= bar[1] ? up : down;
