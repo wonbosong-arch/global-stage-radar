@@ -179,6 +179,9 @@ The Worker reads the email that Sites sets after ChatGPT sign-in and uses
 | Uninvited account | Blocked by Sites | No | No |
 | Missing or malformed identity at the Worker | No (401) | No | No |
 
+The owner's separate private portfolio Site reads the owner's watchlist and confirmed
+levels through a read-only route with its own secret ([owner watchlist read](../docs/owner-watchlist-read.md)).
+
 Without `RADAR_OWNER_EMAIL`, the dashboard answers 503. The unattended writer
 still uses the Sites bypass token and `RADAR_INGEST_SECRET` with no user identity.
 Keep client-supplied identity headers outside the trusted Sites identity boundary.

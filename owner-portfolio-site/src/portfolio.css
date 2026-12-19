@@ -1,0 +1,77 @@
+/* Owner-only portfolio and order-plan views (served only with portfolio.js). */
+.pf-page { display:grid; gap:.8rem; min-width:0; }
+.pf-page button { margin-bottom:0; }
+.pf-head { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+.pf-head h1 { margin:0; }
+.pf-badge { font-size:.8rem; padding:.15rem .55rem; border-radius:999px; background:#e8eef8; color:var(--blueink); }
+.pf-badge-warn { background:#fdf0dc; color:#7a4a00; font-weight:600; }
+.pf-banner { margin:0; padding:.6rem .8rem; border:1px solid #f0c987; border-left:4px solid #d48a1a; border-radius:.6rem; background:#fffaf1; }
+.pf-status { margin:0; padding:.4rem .7rem; border-radius:.5rem; background:#eef5ff; }
+.pf-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.6rem; }
+.pf-kpi { background:var(--white); border:1px solid var(--border); border-radius:.7rem; padding:.7rem .8rem; display:grid; gap:.15rem; min-width:0; }
+.pf-kpi > span { font-size:.82rem; color:var(--secondary); }
+.pf-kpi > strong { font-size:1.25rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.pf-kpi.pf-warn { border-color:#e7b765; }
+.pf-flag { color:#8a5300; font-size:.78rem; }
+.pf-warn-text { color:#8a5300; }
+.pf-cash { display:flex; flex-wrap:wrap; gap:.4rem 1rem; align-items:baseline; padding:.55rem .8rem; background:var(--white);
+  border:1px solid var(--border); border-radius:.7rem; font-variant-numeric:tabular-nums; }
+.pf-cash small { color:var(--secondary); }
+.pf-card { display:grid; gap:.6rem; align-content:start; }
+.pf-card h2, .pf-card h3 { margin:0; font-size:1.05rem; }
+.pf-card h3 { font-size:.95rem; }
+.pf-card p { margin:0; }
+.pf-card-head { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; }
+.pf-card-head h2 { margin-right:auto; }
+.pf-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:.5rem; }
+.pf-spark { width:100%; max-width:28rem; height:64px; }
+.pf-spark polyline { fill:none; stroke:var(--accent); stroke-width:2; }
+.pf-manual { display:grid; gap:.4rem; border-top:1px solid var(--border); padding-top:.6rem; }
+.pf-split { display:grid; grid-template-columns:minmax(0,1fr); gap:.8rem; align-items:start; }
+@media (min-width:1100px) { .pf-split:has(.pf-detail) { grid-template-columns:minmax(0,26rem) minmax(0,1fr); } }
+.pf-table-wrap { overflow:auto; max-width:100%; }
+.pf-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:.9rem; }
+.pf-table th, .pf-table td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--border); vertical-align:middle; }
+.pf-table th { font-size:.78rem; color:var(--secondary); font-weight:600; white-space:nowrap; }
+.pf-table tr[tabindex] { cursor:pointer; }
+.pf-table tr[aria-selected="true"] { background:#eaf1fd; }
+.pf-name { display:grid; }
+.pf-name small { color:var(--secondary); }
+.pf-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.4rem .8rem; }
+.pf-fact { display:grid; }
+.pf-fact span { font-size:.78rem; color:var(--secondary); }
+.pf-fact b { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.pf-form-row { display:flex; flex-wrap:wrap; gap:.5rem .7rem; align-items:end; }
+.pf-form-row > label, .pf-field { display:grid; gap:.15rem; font-size:.8rem; color:var(--secondary); }
+.pf-field input, .pf-form-row select { min-width:0; width:9.5rem; padding:.3rem .45rem; border:1px solid var(--border); border-radius:var(--control-radius);
+  color:var(--ink); background:var(--white); }
+.pf-field small { font-size:.74rem; }
+.pf-small { width:6rem; padding:.2rem .4rem; border:1px solid var(--border); border-radius:var(--control-radius); }
+.pf-primary { background:var(--accent); color:#fff; border:1px solid var(--accent); border-radius:var(--control-radius); padding:.35rem .8rem; }
+.pf-candidates { font-size:.88rem; color:var(--secondary); }
+.pf-tiers { display:grid; gap:.5rem; border-top:1px solid var(--border); padding-top:.6rem; }
+.pf-tier { display:flex; flex-wrap:wrap; gap:.4rem .6rem; align-items:end; padding:.4rem 0; border-bottom:1px dashed var(--border); }
+.pf-tier > b { width:2.2rem; align-self:center; }
+.pf-tier-status { align-self:center; font-size:.85rem; font-variant-numeric:tabular-nums; }
+.pf-tier-status.breached, .pf-tier-status.unset, .pf-tier-status.no_price { color:#8a5300; }
+.pf-tier-total { display:flex; flex-wrap:wrap; gap:.4rem 1rem; }
+.pf-tabs { display:flex; flex-wrap:wrap; gap:.3rem; }
+.pf-tabs button { border:1px solid var(--border); background:var(--white); border-radius:999px; padding:.2rem .7rem; }
+.pf-tabs button[aria-selected="true"] { background:var(--blueink); border-color:var(--blueink); color:#fff; }
+.pf-entry { display:grid; gap:.6rem; }
+.pf-csv { width:100%; font:13px/1.4 ui-monospace,monospace; border:1px solid var(--border); border-radius:var(--control-radius); padding:.4rem; }
+.pf-link { color:var(--accent); }
+.pf-picker { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; }
+.pf-picker button { border:1px solid var(--border); background:var(--white); border-radius:999px; padding:.15rem .6rem; }
+.pf-picker button[aria-pressed="true"] { background:#eaf1fd; border-color:var(--accent); }
+.pf-order-split { display:grid; grid-template-columns:minmax(0,1fr); gap:.8rem; align-items:start; }
+@media (min-width:1100px) { .pf-order-split:has(.pf-order-chart) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
+.pf-order-chart { display:grid; gap:.4rem; min-width:0; }
+.pf-schedule { display:grid; gap:.4rem; }
+.pf-projection { margin-top:.2rem; }
+.pf-asset-action { margin-bottom:0; font-size:.8rem; padding:.1rem .5rem; border:1px solid var(--border); border-radius:var(--control-radius); background:var(--white); }
+.pf-overview p { font-variant-numeric:tabular-nums; }
+nav [data-view="portfolio"]::before { flex-basis:13px; height:13px; margin:0 1.5px; mask:none; background:none; border:1.5px solid; border-radius:50%;
+  border-right-color:transparent; }
+nav [data-view="orders"]::before { flex-basis:12px; height:14px; margin:0 2px; mask:none; background:none; border:1.5px solid; border-radius:2px;
+  box-shadow:inset 0 -4px 0 -2.5px currentColor; }
