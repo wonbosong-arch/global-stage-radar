@@ -5,6 +5,7 @@ on:
     branches: [data-validation-mvp]
     paths:
       - 'sites/**'
+      - 'owner-portfolio-site/**'
       - '.github/workflows/sites_snapshot*.yml'
 
 permissions:
@@ -33,3 +34,7 @@ jobs:
           npx playwright install --with-deps --only-shell chromium
       - name: Verify Sites menus and interactions at desktop and mobile widths
         run: node sites/browser-check.mjs
+      - name: Verify the private portfolio Site and the read-only GSR watchlist route
+        run: |
+          node owner-portfolio-site/build.mjs
+          node owner-portfolio-site/check.mjs
