@@ -101,7 +101,7 @@ const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [k
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   limit: "", order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
   chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {}, candidateMode: "confirmed",
-  mtt: "",
+  mtt: "", rsHigh13: false,
 }]));
 views.stocks.market = us;
 // Stage 2 candidates open on study candidates, new entries only; users can change both.
@@ -173,6 +173,7 @@ function readLocation(params) {
     state.assetGroup = candidateGroups.some(([key]) => key === group) ? group : "";
     const mtt = params.get("mtt");
     state.mtt = mttLevels.some(([key]) => key && key === mtt) ? mtt : "";
+    state.rsHigh13 = params.get("rsHigh13") === "1";
     return;
   }
   if (params.has("market")) state.market = params.get("market");
@@ -245,6 +246,7 @@ function locationState(replace = false) {
   if (active === "stage2" && views.stage2.assetGroup) url.searchParams.set("assetGroup", views.stage2.assetGroup);
   if (active === "stage2") url.searchParams.set("candidateMode", views.stage2.candidateMode);
   if (active === "stage2" && views.stage2.mtt) url.searchParams.set("mtt", views.stage2.mtt);
+  if (active === "stage2" && views.stage2.rsHigh13) url.searchParams.set("rsHigh13", "1");
   if (views[active].route) url.searchParams.set("benchmark", views[active].route);
   if (views[active].sector) url.searchParams.set("sector", views[active].sector);
   if (active === "stocks" && views.stocks.sectorRoute && views.stocks.sector) url.searchParams.set("linked", "1");
@@ -1478,6 +1480,13 @@ function mttMatches(row, level) {
   return level === "formal" ? status === "formal" : status === "formal" || status === "relaxed";
 }
 
+// 13-week RS Line high of the latest completed weekly bar (computed with the MTT step, docs/mtt.md). Unknown
+// (short history, stale or outdated result, no benchmark) and non-stock rows never match.
+function rsHigh13Matches(row) {
+  const result = mttResult(row);
+  return result?.rh?.h === true && (!result.d || !row.last_daily_date || result.d === date(row.last_daily_date));
+}
+
 const ratioPct = (value, base) => numeric(value) && numeric(base) && base > 0 ? (value / base * 100).toFixed(2) + "%" : "—";
 
 // MTT verdict beside the Stage label (screener, stocks only). Relaxed results name only the conditions
@@ -1528,6 +1537,7 @@ function listPage() {
     && (active !== "search" || !state.scope || row.scope === state.scope)
     && (!state.stage || (isStage2 && !isStudy && !isAll ? normalizedStage(row.stage_label) : row.stage_label) === state.stage)
     && (!isStage2 || !state.mtt || mttMatches(row, state.mtt))
+    && (!isStage2 || !state.rsHigh13 || rsHigh13Matches(row))
     && (!state.fresh || isNewEntry(row, isStage2 ? state.candidateMode : "confirmed"))
     && (isStage2 || !state.favorite || favorites.has(row.id));
   const filtered = rows.filter(row => inScope(row)
@@ -1657,7 +1667,13 @@ function listPage() {
   }
   if (!isFavorites) {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
-    checks.append(check(isStage2 || isPension ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
+    checks.append(check(isStage2 ? "신규" : isPension ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
+    if (isStage2) {
+      checks.append(check("13주 RS 최고", state.rsHigh13, value => {
+        update("rsHigh13", value);
+        locationState(true);
+      }));
+    }
     // The screener has no favorites-only filter (favorites keep their own menu and the star).
     if (!isStage2) checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
     if (compactWorkspace) filter.append(checks);

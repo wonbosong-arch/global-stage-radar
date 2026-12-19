@@ -98,7 +98,7 @@ market-wide top 20% completed 26-week return rule to both modes before any
 UI filters. A saved daily high above the line in the forming week removes the
 row from either mode.
 The snapshot records the study count and asset-type breakdown. The shared
-`신규 진입만` filter uses the selected mode's
+`신규` filter (screener label; `신규 진입만` in the pension menu) uses the selected mode's
 [completed-week entry rule](../docs/stage-analysis.md#new-entries-in-radar-sites).
 Study candidates additionally carry the base-aware `study_entry` field (`new`, `reentry`,
 `continued`), which the screener's filter and `재진입` badge use; the stored flags and the

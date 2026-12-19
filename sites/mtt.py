@@ -11,7 +11,7 @@ discovery and study tracking rules are untouched. See docs/mtt.md.
 from argparse import ArgumentParser
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from gzip import compress, decompress
 import json
 from math import isfinite
@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 
 from favorite_assets import asset_id
-from sites.rs_rating import EXCHANGE_MARKET, MARKETS, object_key, months_back
+from sites.rs_rating import EXCHANGE_MARKET, MARKETS, object_key, months_back, trading_calendar
 
 SCHEMA = "gsr-mtt/1"
 VERSION = "mtt-v1"
@@ -42,6 +42,12 @@ RS_PENDING = {  # RS Rating held reason of a confirmed session -> MTT pending re
     "price_integrity": "price_error", "missing_close": "price_error",
     "history_unavailable": "price_history", "absent_from_snapshot": "price_error",
 }
+
+
+# 13-week RS Line high (screener `13주 RS 최고`): same benchmark as the chart RS Line (sites/worker/app.js rsBenchmarks).
+RS_BENCHMARKS = {"NAS": "SPY", "NYS": "SPY", "AMS": "SPY", "TSE": "1306", "SHS": "510300", "SZS": "510300", "HKS": "02800"}
+RS_HIGH_WEEKS = 13
+RS_HIGH_TOLERANCE = 1e-12  # relative; only float noise, never display rounding
 
 
 def _number(value):
@@ -227,6 +233,79 @@ def evaluate_listing(row, series, rs, market):
             "nf": new_formal, "nr": new_relaxed, "v": shown}
 
 
+def week_value(series, bench, monday):
+    """RS Line ratio of the week starting `monday`, as the weekly chart bar: the last saved daily close of the week
+    over the benchmark close of that same day. None when the stock has no close that week or the benchmark lacks the day."""
+    first = series.count_through(monday - timedelta(days=1))
+    last = series.count_through(monday + timedelta(days=6))
+    if last <= first:
+        return None
+    day = series.dates[last - 1]
+    position = bisect_right(bench.dates, day)
+    if not position or bench.dates[position - 1] != day:
+        return None
+    return series.closes[last - 1] / bench.closes[position - 1]
+
+
+def rs_high_13(series, bench, market):
+    """RS Line high of the latest completed weekly bar over the 13 completed weeks ending with it.
+
+    Returns {"d": last session of that week, "h": True/False/None, "r": reason when None}. A week is completed once the
+    benchmark has every session the market calendar lists for it. Ties with the highest value count as highest.
+    Unrounded ratios; fewer than 13 valid weeks is unknown, never a failure."""
+    if not bench.dates:
+        return {"d": None, "h": None, "r": "no_benchmark"}
+    latest = bench.dates[-1]
+    calendar = trading_calendar(market)
+    monday = latest - timedelta(days=latest.weekday())
+    while True:  # latest completed week: its last calendar session is not after the benchmark's latest session
+        sessions = calendar.sessions_in_range(monday, monday + timedelta(days=6))
+        if len(sessions) and sessions[-1].date() <= latest:
+            week_end = sessions[-1].date()
+            break
+        monday -= timedelta(days=7)
+    values, cursor = [], monday
+    for _ in range(RS_HIGH_WEEKS + 8):  # skip weeks without any session (closed markets)
+        if len(values) == RS_HIGH_WEEKS:
+            break
+        if len(calendar.sessions_in_range(cursor, cursor + timedelta(days=6))):
+            values.append(week_value(series, bench, cursor))
+        cursor -= timedelta(days=7)
+    if len(values) < RS_HIGH_WEEKS or any(value is None for value in values):
+        return {"d": week_end.isoformat(), "h": None, "r": "rs_history"}
+    top = max(values)
+    return {"d": week_end.isoformat(), "h": values[0] >= top * (1 - RS_HIGH_TOLERANCE), "r": None}
+
+
+def benchmark_series(catalog, bars):
+    """{(symbol, currency): Series} of the chart RS Line benchmarks (non-stock rows with saved prices, operating first)."""
+    cache = {}
+
+    def find(symbol, currency):
+        key = symbol, currency
+        if key not in cache:
+            matches = [row for row in catalog["rows"]
+                       if row.get("symbol") == symbol and row.get("price_available") is True
+                       and row.get("asset_type_norm") != "stock"
+                       and (not row.get("currency") or not currency or row.get("currency") == currency)]
+            matches.sort(key=lambda row: row.get("scope") != "operating")
+            cache[key] = Series((bars.get(matches[0]["id"]) or {}).get("daily")) if matches else None
+        return cache[key]
+    return find
+
+
+def evaluate_rs_high(row, series, market, find_benchmark):
+    symbol = RS_BENCHMARKS.get(str(row.get("exchange") or "").upper())
+    if row.get("data_stale") is True:
+        return {"d": None, "h": None, "r": "stale_price"}
+    if symbol is None or symbol == row.get("symbol"):
+        return {"d": None, "h": None, "r": "no_benchmark"}
+    bench = find_benchmark(symbol, row.get("currency"))
+    if bench is None:
+        return {"d": None, "h": None, "r": "no_benchmark"}
+    return rs_high_13(series, bench, market)
+
+
 def screen_universe(catalog, bars):
     """{row id: (row, Series, market)} for GSR stocks, one row per listing (operating first), as RS Rating."""
     chosen, seen = {}, set()
@@ -245,9 +324,11 @@ def screen_universe(catalog, bars):
 def build(snapshot_id, catalog, bars, rs_documents, now):
     rs = RsLookup(rs_documents)
     rows = {}
+    find_benchmark = benchmark_series(catalog, bars)
     for row_id, (row, series, market) in screen_universe(catalog, bars).items():
         result = evaluate_listing(row, series, rs, market)
         result["m"] = market
+        result["rh"] = evaluate_rs_high(row, series, market, find_benchmark)
         rows[row_id] = result
     return {"schema": SCHEMA, "version": VERSION, "snapshot_id": snapshot_id,
             "snapshot_as_of": catalog.get("as_of"), "generated_at": now,

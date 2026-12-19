@@ -88,11 +88,24 @@ unchanged.
   any candidate requirement. `돌파 확인`, `돌파 대기` and `스터디 후보` are unchanged.
 - `MTT` filter: `MTT 미적용` (no MTT condition), `MTT 완화 충족`, `MTT 정식 충족`.
   It is independent of the Stage filter and crosses discovery type, asset
-  type, market, sector, Stage and `신규 진입만`. Non-stock rows never match an
+  type, market, sector, Stage and `신규`. Non-stock rows never match an
   MTT level. The level is kept in the URL (`mtt=`). The screener has no
   `관심 목록만` or `MTT 신규 충족만` checkbox (2026-12-12 simplification); a
   favorites flag never filters screener rows. The star and the favorites menu
   are unchanged.
+- `13주 RS 최고` checkbox (off by default): keeps stocks whose latest completed
+  weekly bar's RS Line is the highest (ties included) of the 13 completed weekly
+  bars ending with it. The RS Line is the chart's: stock close over the market
+  benchmark close (`rsBenchmarks`, local currency) of the week's last saved
+  trading day, compared unrounded. A week is completed once the benchmark has
+  every session its exchange calendar lists for it; the forming week is never
+  used. Fewer than 13 consecutive valid weeks, a stale price, a missing
+  benchmark, an outdated result and non-stocks never match (unknown, not a
+  failure). `sites/mtt.py` computes it per stock with the MTT step as result
+  field `rh` (`d` week end, `h` true/false/null, `r` reason), so the list is
+  filtered without loading charts. It crosses MTT, `신규`, Stage, market and
+  discovery type; off leaves results and order unchanged. The state is kept in
+  the URL (`rsHigh13=1`). RS Rating is not used.
 - The list has no MTT column. `RS Rating` follows `26주 수익률` and is reached
   by horizontal scroll (the default visible columns end at the 26-week
   return). It shows the confirmed RS Rating of the row's latest daily bar,
