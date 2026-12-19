@@ -225,7 +225,7 @@ comparison. Favorite registrations use the same asset ID in every discovery mode
 
 ### New entries in Radar Sites
 
-The same `신규 진입만` checkbox applies to confirmation, breakout watch and
+The same checkbox (screener label `신규`, pension menu `신규 진입만`) applies to confirmation, breakout watch and
 study discovery in list and 3×3. Confirmation keeps the existing Stage 2A
 entry rule. Breakout watch requires the latest completed week to qualify and
 the immediately preceding week to have been observable and to have failed the
@@ -239,11 +239,11 @@ the engine's swing rule does. The screener uses the separate display field
 `study_entry`. The stored `study_new_entry` flag, the search API filter, the
 tracking ledger and the company-analysis automation keep their meaning.
 
-- `new` (shown by `신규 진입만`): the base qualifies in the latest completed
+- `new` (shown by `신규`): the base qualifies in the latest completed
   week, and no earlier completed week of the same base was a candidate. The
   previous week must be observable and not a candidate of this base. A new
   base of an old listing is new.
-- `reentry` (badge `재진입`, excluded by `신규 진입만`): the same base was a
+- `reentry` (badge `재진입`, excluded by `신규`): the same base was a
   candidate earlier, the previous completed week was an observable
   non-candidate, and it qualifies again.
 - `continued`: the same base qualified in both of the last two completed

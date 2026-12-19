@@ -99,12 +99,12 @@ async function assertScreenerMtt(page, width) {
   // A favorites-only flag saved by an older screener in this browser session cannot hide rows.
   await page.goto(origin + "/?view=stage2&candidateMode=all");
   await modes.waitFor();
-  await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
+  await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck();
   assert.equal(await modes.inputValue(), "all");
   assert.equal(await level.inputValue(), "");
   assert.equal(await level.locator("option:checked").textContent(), "MTT 미적용");
   assert.deepEqual(await filters.getByRole("checkbox").evaluateAll(items => items.map(item => item.parentElement.textContent)),
-    ["신규 진입만"]);
+    ["신규", "13주 RS 최고"]);
   const search = filters.getByRole("searchbox", { name: "이름·티커 검색" });
   const find = async query => {
     await search.fill(query);
@@ -115,6 +115,32 @@ async function assertScreenerMtt(page, width) {
   for (const name of ["ST102", "ST103", "금", "미국"]) assert((await find(name)).includes(name), name);
   assert.deepEqual(await find("KODEX 200"), []);
   await find("");
+  // 13주 RS 최고: off by default; latest completed weekly RS Line is the highest (ties included) of 13 completed weeks.
+  // Unknown (short history), outdated results and non-stocks never match. Crosses MTT and 신규; off restores the list.
+  const rsHigh = filters.getByRole("checkbox", { name: "13주 RS 최고" });
+  const fresh = filters.getByRole("checkbox", { name: "신규", exact: true });
+  assert.equal(await rsHigh.isChecked(), false);
+  const unfiltered = await names();
+  await rsHigh.check();
+  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102"]);
+  assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), "1");
+  await level.selectOption("formal");
+  assert.deepEqual((await names()).sort(), ["ST000", "ST102"]);
+  await level.selectOption("");
+  await fresh.check();
+  const freshHigh = await names();
+  await rsHigh.uncheck();
+  const freshOnly = await names();
+  assert.deepEqual(freshHigh, freshOnly.filter(name => ["ST000", "ST004", "ST102"].includes(name)));
+  await fresh.uncheck();
+  assert.deepEqual(await names(), unfiltered, "Turning the filter off restores the list and its order");
+  assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), null);
+  await page.goto(origin + "/?view=stage2&candidateMode=all&rsHigh13=1");
+  await rsHigh.waitFor();
+  assert.equal(await rsHigh.isChecked(), true, "The filter is kept in the address");
+  await fresh.uncheck();
+  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102"]);
+  await rsHigh.uncheck();
   // RS Rating follows the 26-week return, beyond the default visible columns; no MTT column.
   const headers = await table.locator("thead th").allTextContents();
   assert.equal(headers[headers.indexOf("26주 수익률") + 1], "RS Rating");
@@ -163,7 +189,7 @@ async function assertScreenerMtt(page, width) {
   assert.equal(await modes.inputValue(), "study");
   // Chart top: MTT verdict beside Stage, same badge as Stage; relaxed items only where relaxed applied.
   await page.goto(origin + "/?view=stage2&candidateMode=all&id=us-research/NAS:ST000");
-  await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
+  await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck();
   const heading = page.locator(".split .asset-heading");
   const badge = heading.locator(".mtt-badge");
   await badge.waitFor();
@@ -369,22 +395,23 @@ function syntheticSnapshot() {
   const values = { close: 504, sma50: 480, sma150: 450, sma200: 430, sma200_1m_pct: 1.2, low52: 300, high52: 510,
     from_low_pct: 68, from_high_pct: -1.18, rs: 92 };
   const mtt = (fields) => ({ d: "2026-01-23", s: "formal", r: null, f: met, x: [true, true], nf: false, nr: false,
-    v: values, m: "us", ...fields });
+    v: values, m: "us", rh: { d: "2026-01-23", h: false, r: null }, ...fields });
+  const high = { d: "2026-01-23", h: true, r: null }, unknown = { d: "2026-01-23", h: null, r: "rs_history" };
   files.set("mtt", gzipSync(JSON.stringify({ schema: "gsr-mtt/1", version: "mtt-v1", snapshot_id: id,
     snapshot_as_of: as_of, generated_at: "2026-01-24T12:05:00+00:00", rows: {
-      "us-research/NAS:ST000": mtt({ nf: true, nr: true }),
+      "us-research/NAS:ST000": mtt({ nf: true, nr: true, rh: high }),
       "us-research/NAS:ST003": mtt(),
-      "us-research/NAS:ST102": mtt(),
-      "us-research/NAS:ST004": mtt({ s: "relaxed", f: [true, false, true, true, true, true, true, true], nr: true }),
-      "us-research/NAS:ST008": mtt({ s: "relaxed", f: [true, false, false, true, true, true, true, true], nr: true,
+      "us-research/NAS:ST102": mtt({ rh: high }),
+      "us-research/NAS:ST004": mtt({ s: "relaxed", f: [true, false, true, true, true, true, true, true], nr: true, rh: high }),
+      "us-research/NAS:ST008": mtt({ s: "relaxed", f: [true, false, false, true, true, true, true, true], nr: true, rh: unknown,
         v: { ...values, sma150: 425, sma200_1m_pct: -0.4 } }),
       "us-research/NAS:ST005": mtt({ s: "none", f: [true, true, true, true, true, true, true, false], x: [true, true],
         v: { ...values, rs: 40 } }),
       "us-research/NAS:ST006": mtt({ s: "pending", r: "rs_unconfirmed", f: [...met.slice(0, 7), null],
         nf: null, nr: null, v: { ...values, rs: undefined } }),
-      "us-research/NAS:ST007": mtt({ d: "2026-01-22" }),
+      "us-research/NAS:ST007": mtt({ d: "2026-01-22", rh: high }),
       "japan-research/TSE:9766": mtt({ s: "relaxed", f: [true, true, false, true, true, true, true, true], m: "jp" }),
-      "operating/NAS:SPY": mtt(),
+      "operating/NAS:SPY": mtt({ rh: high }),
     } })));
   const manifest = { version: 1, id, as_of, source_commit, coverage: catalog.coverage,
     files: [...files].map(([name, bytes]) => ({ name, size: bytes.length,
@@ -1404,7 +1431,7 @@ try {
     }
     await assertViewModeIcons(filters);
     assert.equal(await breakoutModes.inputValue(), "study", "Stage 2 opens on study candidates");
-    assert.equal(await filters.getByRole("checkbox", { name: "신규 진입만" }).isChecked(), true,
+    assert.equal(await filters.getByRole("checkbox", { name: "신규", exact: true }).isChecked(), true,
       "Stage 2 opens with new entries only");
     await assertBreakoutReturnsFit(candidateTable);
     if (width === 390) {
@@ -1414,7 +1441,7 @@ try {
     }
     // The remaining checks start from the confirmed list, so change the defaults the way a user can.
     await breakoutModes.selectOption("confirmed");
-    await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck();
+    await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck();
     assert.deepEqual(await filters.locator("input[type=search], select").evaluateAll(inputs => inputs.map(input =>
       input.getAttribute("aria-label"))), ["이름·티커 검색", "탐색 유형", "자산 유형", "국가 / 시장", "업종", "Stage", "MTT"]);
     assert.deepEqual(await breakoutModes.locator("option").allTextContents(), ["전체", "돌파 확인", "돌파 대기", "스터디 후보"]);
@@ -1437,7 +1464,7 @@ try {
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), confirmedOrder);
       await viewModes.getByRole("button", { name: "목록" }).click();
       const pager = page.locator(".candidate-list-panel .compact-pager");
-      const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
+      const newOnly = filters.getByRole("checkbox", { name: "신규", exact: true });
       await newOnly.check();
       await viewModes.getByRole("button", { name: "3×3" }).click();
       await page.locator(".grid-card").first().waitFor();
@@ -1481,7 +1508,7 @@ try {
     if (fixture) {
       await page.goto(origin + "/?view=stage2&scope=japan-research&assetType=crypto_asset&benchmark=2640&candidateMode=confirmed");
       await candidateGroups.waitFor();
-      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
+      await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck(); // new entries only is the default
       assert.equal(await candidateCount(), allCount);
       assert.equal(await page.getByLabel("분석 범위").count(), 0);
       assert.equal(await page.getByLabel("자산 영역").count(), 0);
@@ -1515,7 +1542,7 @@ try {
       });
       await page.goto(origin + "/?view=stage2&candidateMode=watch&market=Japan");
       await candidateTable.waitFor();
-      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
+      await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck(); // new entries only is the default
       assert.deepEqual(await page.locator("thead th").allTextContents(),
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "RS Rating"]);
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["돌파 대기 테스트", "WATCHLOW"]);
@@ -1539,7 +1566,7 @@ try {
       await viewModes.getByRole("button", { name: "목록" }).click();
       await star.click();
       await candidateTable.getByRole("button", { name: "돌파 대기 테스트 관심종목", pressed: false }).waitFor();
-      const newOnly = filters.getByRole("checkbox", { name: "신규 진입만" });
+      const newOnly = filters.getByRole("checkbox", { name: "신규", exact: true });
       const visibleNames = () => page.locator("tbody .asset-name").allTextContents();
       await candidateGroups.selectOption("stocks");
       await page.getByRole("combobox", { name: "업종", exact: true }).selectOption("게임·애니메이션");
@@ -1601,7 +1628,7 @@ try {
       await breakoutModes.selectOption("study");
       await page.goto(origin + "/?view=stage2");
       assert.equal(await breakoutModes.inputValue(), "study");
-      await filters.getByRole("checkbox", { name: "신규 진입만" }).uncheck(); // new entries only is the default
+      await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck(); // new entries only is the default
       for (const [group, name] of [["markets", "금"], ["sectors", "미국 · 기술"]]) {
         await candidateGroups.selectOption(group);
         assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), [name]);

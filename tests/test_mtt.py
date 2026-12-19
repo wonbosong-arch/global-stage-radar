@@ -250,5 +250,80 @@ class BuildTest(unittest.TestCase):
             self.assertNotIn("NAS:AAA", json.dumps(report))
 
 
+def complete(rows):
+    return {"as_of": NOW, "rows": [{"benchmark_data_stale": False, "breakout_watch_status": "insufficient",
+                                    "study_status": None, "stage2_candidate": False, **item} for item in rows]}
+
+
+class RsHighTest(unittest.TestCase):
+    """13-week RS Line high: unrounded weekly RS Line (stock / market benchmark), completed weeks only."""
+
+    def run_case(self, days, price, bench_price=lambda index: 100.0, own_days=None, extra=()):
+        catalog = complete([
+            {**row("SPY"), "id": "operating/NYS:SPY", "exchange": "NYS", "asset_type_norm": "market_etf",
+             "price_available": True},
+            {**row("AAA"), "price_available": True}, *extra])
+        series = {"operating/NYS:SPY": {"daily": bars(days, bench_price)},
+                  "operating/NAS:AAA": {"daily": bars(own_days or days, price)}}
+        return mtt.build("1775000000-" + "a" * 40, catalog, series, {}, NOW)["rows"]["operating/NAS:AAA"]["rh"]
+
+    def test_highest_and_tie_are_included_and_in_progress_week_is_ignored(self):
+        # DAYS ends on Tuesday 2026-03-31: the completed week is the one ending Friday 2026-03-27.
+        rising = self.run_case(DAYS, lambda i: 100 + i * 0.2)
+        self.assertEqual((rising["d"], rising["h"]), ("2026-03-27", True))
+        flat = self.run_case(DAYS, lambda i: 100.0)  # every week ties: joint highest counts
+        self.assertEqual((flat["d"], flat["h"]), ("2026-03-27", True))
+        last_complete = DAYS.index(date(2026, 3, 27))
+        falling_then_spike = lambda i: 200 - i * 0.2 if i <= last_complete else 500.0
+        result = self.run_case(DAYS, falling_then_spike)
+        self.assertEqual((result["d"], result["h"]), ("2026-03-27", False))  # the Monday/Tuesday spike is not a completed week
+        rising_then_dip = lambda i: 100 + i * 0.2 if i <= last_complete else 1.0
+        self.assertTrue(self.run_case(DAYS, rising_then_dip)["h"])
+
+    def test_not_highest_when_an_earlier_week_was_higher(self):
+        week = DAYS.index(date(2026, 3, 27)) - 4 * 6  # about six weeks earlier
+        price = lambda i: 150.0 if week <= i < week + 5 else 100.0
+        self.assertFalse(self.run_case(DAYS, price)["h"])
+
+    def test_unrounded_values_decide(self):
+        last = DAYS.index(date(2026, 3, 27))
+        # The last week is below the best earlier week by far less than any display rounding.
+        price = lambda i: 100.0 + (1e-7 if i == last - 10 else 0.0)
+        self.assertFalse(self.run_case(DAYS, price)["h"])
+
+    def test_less_than_13_valid_weeks_is_unknown(self):
+        result = self.run_case(DAYS, lambda i: 100 + i * 0.2, own_days=DAYS[-60:])  # about 12 weeks
+        self.assertEqual((result["h"], result["r"]), (None, "rs_history"))
+        thirteen = self.run_case(DAYS, lambda i: 100 + i * 0.2, own_days=DAYS[-70:])
+        self.assertTrue(thirteen["h"])  # 14 weeks reached back: 13 completed weeks exist
+
+    def test_benchmark_gap_in_a_week_is_unknown(self):
+        gap = [day for day in DAYS if not date(2026, 2, 2) <= day <= date(2026, 2, 6)]
+        catalog_days = DAYS
+        result = self.run_case(catalog_days, lambda i: 100 + i * 0.2)
+        self.assertTrue(result["h"])
+        catalog = complete([{**row("SPY"), "id": "operating/NYS:SPY", "exchange": "NYS",
+                             "asset_type_norm": "market_etf", "price_available": True},
+                            {**row("AAA"), "price_available": True}])
+        series = {"operating/NYS:SPY": {"daily": bars(gap)}, "operating/NAS:AAA": {"daily": bars(DAYS)}}
+        built = mtt.build("1775000000-" + "a" * 40, catalog, series, {}, NOW)["rows"]["operating/NAS:AAA"]["rh"]
+        self.assertEqual(built["h"], None)
+
+    def test_holiday_shortened_week_is_complete_and_missing_benchmark_is_unknown(self):
+        days = [stamp.date() for stamp in NYSE.sessions_in_range(date(2025, 1, 2), date(2026, 4, 2))]  # Good Friday 2026-04-03
+        result = self.run_case(days, lambda i: 100 + i * 0.2)
+        self.assertEqual((result["d"], result["h"]), ("2026-04-02", True))
+        catalog = complete([{**row("AAA"), "price_available": True}])
+        built = mtt.build("1775000000-" + "a" * 40, catalog, {"operating/NAS:AAA": {"daily": bars(DAYS)}}, {}, NOW)
+        self.assertEqual(built["rows"]["operating/NAS:AAA"]["rh"], {"d": None, "h": None, "r": "no_benchmark"})
+
+    def test_stale_row_is_unknown(self):
+        result = self.run_case(DAYS, lambda i: 100 + i * 0.2, extra=())
+        self.assertIsNotNone(result["d"])
+        catalog = complete([{**row("AAA", data_stale=True), "price_available": True}])
+        built = mtt.build("1775000000-" + "a" * 40, catalog, {"operating/NAS:AAA": {"daily": bars(DAYS)}}, {}, NOW)
+        self.assertEqual(built["rows"]["operating/NAS:AAA"]["rh"]["r"], "stale_price")
+
+
 if __name__ == "__main__":
     unittest.main()
