@@ -33,3 +33,5 @@ jobs:
           npx playwright install --with-deps --only-shell chromium
       - name: Verify Sites menus and interactions at desktop and mobile widths
         run: node sites/browser-check.mjs
+      - name: Verify the owner-only portfolio and order plans (calculations, access matrix, account switch)
+        run: node sites/portfolio-check.mjs

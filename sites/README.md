@@ -179,6 +179,10 @@ The Worker reads the email that Sites sets after ChatGPT sign-in and uses
 | Uninvited account | Blocked by Sites | No | No |
 | Missing or malformed identity at the Worker | No (401) | No | No |
 
+`내 포트폴리오` and `주문 관리` are the owner's alone: other accounts never receive
+their menus, script or data (404), and the data stays locked until a live identity
+check passes on the operating Site. See [owner portfolio](../docs/owner-portfolio.md).
+
 Without `RADAR_OWNER_EMAIL`, the dashboard answers 503. The unattended writer
 still uses the Sites bypass token and `RADAR_INGEST_SECRET` with no user identity.
 Keep client-supplied identity headers outside the trusted Sites identity boundary.
@@ -249,6 +253,7 @@ PYTHONPATH=. python sites/parity.py /path/to/private/bundle
 node sites/build.mjs
 node sites/levels-check.mjs
 node sites/pivot-alerts-check.mjs
+node sites/portfolio-check.mjs
 node sites/check.mjs /path/to/private/bundle
 python sites/pack_snapshot.py /path/to/private/bundle /path/to/private/market.radar
 # With Playwright and a local Chromium available, this runs only on loopback.
