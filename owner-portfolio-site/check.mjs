@@ -276,14 +276,19 @@ const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-si
 const siteDb = new DatabaseSync(":memory:");
 siteDb.exec((await readFile("owner-portfolio-site/drizzle/0000_owner_portfolio.sql", "utf8")).replaceAll("--> statement-breakpoint", ""));
 let gsrDown = false;
+// GSR answer override for failure checks: "redirect" (302 to another host), "opaque" (an opaque redirect), "forbidden" (403).
+let gsrMode = null;
 const gsrRequests = [];
 const env = {
   RADAR_OWNER_EMAIL: "owner@example.invalid", DB: { prepare: d1(siteDb) }, RADAR_GSR_URL: "https://gsr.example.invalid",
   RADAR_GSR_BYPASS_TOKEN: "bypass-test", RADAR_WATCHLIST_READ_SECRET: "watch-read-only",
   // Stand-in for the Sites gate in front of GSR: the bypass token is consumed there and never reaches the Worker.
   GSR_FETCH: async (url, options) => {
-    gsrRequests.push({ url: String(url), headers: options.headers, method: options.method });
+    gsrRequests.push({ url: String(url), headers: options.headers, method: options.method, redirect: options.redirect });
     if (gsrDown) throw new TypeError("network down");
+    if (gsrMode === "redirect") return new Response("moved", { status: 302, headers: { Location: "https://elsewhere.example.invalid/login" } });
+    if (gsrMode === "opaque") return { type: "opaqueredirect", status: 0, ok: false, body: null };
+    if (gsrMode === "forbidden") return new Response(JSON.stringify({ error: "secret owner@example.invalid" }), { status: 403 });
     if (options.headers["OAI-Sites-Authorization"] !== "Bearer bypass-test") return new Response("sign in", { status: 401 });
     const headers = { ...options.headers };
     delete headers["OAI-Sites-Authorization"];
@@ -338,17 +343,48 @@ assert.equal(bySymbol(second.items).AAA.level.pivot, 108.5);
 assert.equal(bySymbol(second.items).AAA.level.stop, 95);
 for (const method of ["PUT", "POST", "DELETE"]) await expect("owner", "GSR 관심종목 " + method, "/api/watchlist", { method, body: "{}" }, 405);
 const before = gsrDb.prepare("SELECT COUNT(*) AS n FROM favorites").get().n;
-gsrDown = true;
-const failed = await (await call("owner", "/api/watchlist")).json();
-assert.equal(failed.status, "error");
-assert.equal(failed.error, "GSR 연결 실패");
+// Failure kinds: network, redirect (never followed), opaque redirect, HTTP 403. The log holds only kind and status.
+const logged = [];
+const realWarn = console.warn, realError = console.error;
+console.warn = console.error = (...parts) => logged.push(parts.map(String).join(" "));
+const failures = {};
+try {
+  for (const [label, set] of [["network", () => { gsrDown = true; }], ["redirect", () => { gsrMode = "redirect"; }],
+    ["opaque", () => { gsrMode = "opaque"; }], ["forbidden", () => { gsrMode = "forbidden"; }]]) {
+    set();
+    const count = gsrRequests.length;
+    failures[label] = await (await call("owner", "/api/watchlist")).json();
+    assert.equal(gsrRequests.length, count + 1, label + ": exactly one request, no follow-up");
+    assert.equal(gsrRequests.at(-1).redirect, "manual");
+    assert.equal(gsrRequests.at(-1).url, "https://gsr.example.invalid/api/owner-watchlist");
+    gsrDown = false;
+    gsrMode = null;
+  }
+} finally {
+  console.warn = realWarn;
+  console.error = realError;
+}
+assert.ok(!gsrRequests.some(request => request.url.includes("elsewhere")), "a 3xx Location is never requested");
+assert.deepEqual(Object.fromEntries(Object.entries(failures).map(([label, value]) => [label, [value.status, value.error_kind, value.http_status, value.error]])), {
+  network: ["error", "network", null, "GSR 연결 실패(네트워크 오류)"],
+  redirect: ["error", "redirect", 302, "GSR 리다이렉트 응답 302 · 따라가지 않음"],
+  opaque: ["error", "redirect", null, "GSR 리다이렉트 응답 3xx · 따라가지 않음"],
+  forbidden: ["error", "http", 403, "GSR 응답 403"],
+});
+const failed = failures.network;
 assert.equal(failed.last_success_at, second.fetched_at);
 assert.equal(bySymbol(failed.items).AAA.level.pivot, 108.5, "the last good list stays visible, marked as failed");
-gsrDown = false;
+assert.deepEqual(logged, ['GSR watchlist read failed {"kind":"network","status":null}', 'GSR watchlist read failed {"kind":"redirect","status":302}',
+  'GSR watchlist read failed {"kind":"redirect","status":null}', 'GSR watchlist read failed {"kind":"http","status":403}']);
+assert.doesNotMatch(logged.join("\n") + JSON.stringify(failures.forbidden.error), /bypass-test|watch-read-only|Bearer|owner@example|elsewhere|AAA|108/);
+// A normal 200 after the failures restores the list.
+const recovered = await (await call("owner", "/api/watchlist")).json();
+assert.equal(recovered.status, "ok");
+assert.equal(bySymbol(recovered.items).AAA.level.pivot, 108.5);
 assert.equal(gsrDb.prepare("SELECT COUNT(*) AS n FROM favorites").get().n, before);
 const wrongSecret = await (await site.fetch(new Request("https://portfolio.example.invalid/api/watchlist",
   { headers: { "oai-authenticated-user-email": "owner@example.invalid" } }), { ...env, RADAR_WATCHLIST_READ_SECRET: "guess" })).json();
-assert.deepEqual([wrongSecret.status, wrongSecret.error], ["error", "GSR 응답 403"]);
+assert.deepEqual([wrongSecret.status, wrongSecret.error, wrongSecret.error_kind], ["error", "GSR 응답 403", "http"]);
 console.log("Access matrix passed:");
 const matrix = new Map();
 for (const [account, label, status] of results) {
@@ -442,8 +478,12 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       // A GSR failure shows the error and the last update time.
       gsrDown = true;
       await page.reload();
-      await page.getByText(/GSR 관심종목을 가져오지 못했습니다: GSR 연결 실패 · 마지막 갱신/).first().waitFor();
+      await page.getByText(/GSR 관심종목을 가져오지 못했습니다: GSR 연결 실패\(네트워크 오류\) · 마지막 갱신/).first().waitFor();
       gsrDown = false;
+      gsrMode = "redirect";
+      await page.reload();
+      await page.getByText(/GSR 관심종목을 가져오지 못했습니다: GSR 리다이렉트 응답 302 · 따라가지 않음 · 마지막 갱신/).first().waitFor();
+      gsrMode = null;
       assert.doesNotMatch(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })), /2800|AAA|BBB/);
       // Other account and signed out in the same browser: blocked, nothing from before.
       account = "other";

@@ -135,16 +135,49 @@ function cleanWatch(body) {
   })).filter(item => item.asset_id && item.symbol);
 }
 
+// Failures carry a kind (config, network, timeout, redirect, http, format) and at most an HTTP status, so the page and
+// the log can tell them apart. Redirects are never followed: a 3xx would carry the credentials to another address.
+class GsrError extends Error {
+  constructor(kind, message, status = null) {
+    super(message);
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
 async function readGsr(env) {
   const base = typeof env.RADAR_GSR_URL === "string" ? env.RADAR_GSR_URL.replace(/\/+$/, "") : "";
-  if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base)) throw new Error("GSR 주소 설정이 없습니다.");
-  if (!env.RADAR_GSR_BYPASS_TOKEN || !env.RADAR_WATCHLIST_READ_SECRET) throw new Error("GSR 읽기 권한 설정이 없습니다.");
-  const response = await (env.GSR_FETCH ?? fetch)(base + "/api/owner-watchlist", {
-    method: "GET", redirect: "error", signal: AbortSignal.timeout(watchTimeoutMs),
-    headers: { "OAI-Sites-Authorization": "Bearer " + env.RADAR_GSR_BYPASS_TOKEN, Authorization: "Bearer " + env.RADAR_WATCHLIST_READ_SECRET },
-  });
-  if (!response.ok) throw new Error("GSR 응답 " + response.status);
-  return cleanWatch(await response.json());
+  if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base)) throw new GsrError("config", "GSR 주소 설정이 없습니다.");
+  if (!env.RADAR_GSR_BYPASS_TOKEN || !env.RADAR_WATCHLIST_READ_SECRET) throw new GsrError("config", "GSR 읽기 권한 설정이 없습니다.");
+  let response;
+  try {
+    response = await (env.GSR_FETCH ?? fetch)(base + "/api/owner-watchlist", {
+      method: "GET", redirect: "manual", signal: AbortSignal.timeout(watchTimeoutMs),
+      headers: { "OAI-Sites-Authorization": "Bearer " + env.RADAR_GSR_BYPASS_TOKEN, Authorization: "Bearer " + env.RADAR_WATCHLIST_READ_SECRET },
+    });
+  } catch (error) {
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") throw new GsrError("timeout", "GSR 응답 시간 초과");
+    throw new GsrError("network", "GSR 연결 실패(네트워크 오류)");
+  }
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel();
+    throw new GsrError("redirect", "GSR 리다이렉트 응답 " + (response.status || "3xx") + " · 따라가지 않음", response.status || null);
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new GsrError("http", "GSR 응답 " + response.status, response.status);
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new GsrError("format", "GSR 응답 형식이 올바르지 않습니다.", response.status);
+  }
+  try {
+    return cleanWatch(body);
+  } catch {
+    throw new GsrError("format", "GSR 응답 형식이 올바르지 않습니다.", response.status);
+  }
 }
 
 async function watchlist(request, env) {
@@ -157,13 +190,14 @@ async function watchlist(request, env) {
       .bind(JSON.stringify(items), now, now).run();
     return json({ status: "ok", fetched_at: now, items });
   } catch (error) {
-    const message = error instanceof Error && /^(GSR|요청)/.test(error.message) ? error.message
-      : error?.name === "TimeoutError" ? "GSR 응답 시간 초과" : "GSR 연결 실패";
+    const failure = error instanceof GsrError ? error : new GsrError("internal", "GSR 조회 처리 오류");
+    // Diagnostics only: the kind and HTTP status. Never tokens, header values, response bodies or watchlist rows.
+    console.warn("GSR watchlist read failed", JSON.stringify({ kind: failure.kind, status: failure.status }));
     await env.DB.prepare("INSERT INTO gsr_watch_cache(id, attempt_at, error) VALUES (1, ?, ?) "
-      + "ON CONFLICT(id) DO UPDATE SET attempt_at = excluded.attempt_at, error = excluded.error").bind(now, message).run();
+      + "ON CONFLICT(id) DO UPDATE SET attempt_at = excluded.attempt_at, error = excluded.error").bind(now, failure.message).run();
     const cached = await env.DB.prepare("SELECT body, success_at FROM gsr_watch_cache WHERE id = 1").first();
-    return json({ status: "error", error: message, attempted_at: now, last_success_at: cached?.success_at ?? null,
-      items: cached?.body ? JSON.parse(cached.body) : [] });
+    return json({ status: "error", error: failure.message, error_kind: failure.kind, http_status: failure.status, attempted_at: now,
+      last_success_at: cached?.success_at ?? null, items: cached?.body ? JSON.parse(cached.body) : [] });
   }
 }
 
