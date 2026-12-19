@@ -303,7 +303,7 @@ function syntheticSnapshot() {
     sector: "게임·애니메이션", market_benchmark: "1306", sector_benchmark: "2640" };
   stocks.push(row("9766", "stock", { ...japan, ...study, study_breakout_gap_pct: 2,
     market_cap_local: 3.5e12, market_cap_usd: 2.3e10,
-    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true,
+    name: "일본 테스트 종목", stage2_research_comparable: true, stage_label: "Stage 2B", study_new_entry: true, study_entry: "new",
     theme_etfs: ["URA"] }),
     row("4816", "stock", { ...japan, stage_label: "가격 데이터 미확인 · 연구 보류", price_available: false }));
   stocks.push(row("00700", "stock", { scope: "china-stock-research", market: "홍콩", exchange: "HKS", currency: "HKD",
@@ -311,7 +311,9 @@ function syntheticSnapshot() {
     market_cap_local: 4.2e10, stage2_research_comparable: true }));
   const waiting = { ...japan, stage2_research_comparable: true, stage_label: "Stage 1/3", stage2_candidate: false,
     breakout_watch_status: "watch", breakout_price: 254.5, breakout_gap_pct: 2.5 };
-  stocks.push(row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true }),
+  stocks.push(// A study re-entry still carries the stored new-entry flag; the screener follows the base-aware field instead.
+  row("WATCH", "stock", { ...waiting, ...study, name: "돌파 대기 테스트", ret26_pct: 9, breakout_watch_new_entry: true,
+      study_new_entry: true, study_entry: "reentry" }),
     row("WATCHLOW", "stock", { ...waiting, stage_label: "Stage 1+", breakout_gap_pct: 1, ret26_pct: 2 }),
     row("STALE", "stock", { ...waiting, ...study, data_stale: true }));
   const pensionRow = (symbol, name, country, sector, limit, fields = {}) => row(symbol, "pension_etf", {
@@ -1563,10 +1565,16 @@ try {
       assert.equal(await page.getByText("돌파 대기 테스트", { exact: true }).count(), 0);
       await breakoutModes.selectOption("study");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCH", "9766"]);
+      // Re-entries are badged only when new entries are not filtered, and only the study mode shows the badge.
+      assert.deepEqual(await page.locator("tbody .reentry-entry").allTextContents(), ["재진입"]);
+      assert.equal(await page.locator("tbody tr", { hasText: "WATCH" }).locator(".reentry-entry").count(), 1);
+      assert.equal(await page.locator("tbody tr", { hasText: "9766" }).locator(".reentry-entry").count(), 0);
       assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 6),
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "RS Rating"]);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH", "9766"]);
+      assert.match(await page.locator(".grid-card", { hasText: "WATCH" }).locator(".chart-footer-text").innerText(), /재진입/);
+      assert.doesNotMatch(await page.locator(".grid-card", { hasText: "9766" }).locator(".chart-footer-text").innerText(), /재진입/);
       await assertChartCap(page, ["시가총액 미확인", "시가총액 3.5조 엔"]);
       await viewModes.getByRole("button", { name: "목록" }).click();
       await candidateTable.getByRole("button", { name: "남은 상승률" }).click();

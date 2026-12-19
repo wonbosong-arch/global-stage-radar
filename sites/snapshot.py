@@ -40,6 +40,7 @@ from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
 from sites.dashboard import build_dashboard, stage_series
+from sites.study_bases import apply_study_entries, bucket_reader
 from sites.market_caps import apply_market_caps, read_private as read_market_caps, status_entry
 from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
 from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
@@ -505,7 +506,9 @@ def discovery_counts(rows):
     for mode, qualifies in DISCOVERY_MODES.items():
         candidates = [row for row in rows if qualifies(row)]
         counts[f"stage2_{mode}_total"] = len(candidates)
-        counts[f"stage2_{mode}_new_entries"] = sum(row[fields[mode]] is True for row in candidates)
+        counts[f"stage2_{mode}_new_entries"] = sum(
+            (row.get("study_entry") == "new") if mode == "study" and "study_entry" in row else row[fields[mode]] is True
+            for row in candidates)
     return counts
 
 
@@ -548,6 +551,9 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
             completed[market, cutoff] = {row["id"]: row for row in replay}
     rows = catalog["rows"]
     apply_discovery_entries(rows, weeks, completed)
+    # The screener's study filter uses the base-aware field; the stored flag above stays unchanged.
+    apply_study_entries(rows, weeks, completed, bucket_reader(buckets), now, top_fifth,
+                        lambda row, week: discovery_state(row, week, "study"))
     for row in rows:
         row.pop("study_rs_observed", None)
     catalog["coverage"].update(discovery_counts(rows))
