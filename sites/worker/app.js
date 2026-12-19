@@ -178,7 +178,9 @@ function readLocation(params) {
   if (params.has("market")) state.market = params.get("market");
   else if (state.chosen) state.market = "";
   state.route = active === "stocks" ? params.get("benchmark") : null;
-  if (params.has("sector")) state.sector = params.get("sector");
+  state.sector = params.get("sector") || "";
+  // `linked=1`: the sector filter came from a sector chart's "종목 보기" link, not from the user's own choice.
+  state.sectorRoute = active === "stocks" && params.get("linked") === "1" && Boolean(state.sector);
 }
 readLocation(initial);
 const comparison = [initial.get("first"), initial.get("second")];
@@ -245,6 +247,7 @@ function locationState(replace = false) {
   if (active === "stage2" && views.stage2.mtt) url.searchParams.set("mtt", views.stage2.mtt);
   if (views[active].route) url.searchParams.set("benchmark", views[active].route);
   if (views[active].sector) url.searchParams.set("sector", views[active].sector);
+  if (active === "stocks" && views.stocks.sectorRoute && views.stocks.sector) url.searchParams.set("linked", "1");
   if (active === "compare") {
     if (comparison[0]) url.searchParams.set("first", comparison[0]);
     if (comparison[1]) url.searchParams.set("second", comparison[1]);
@@ -731,7 +734,7 @@ function goTo(row) {
   const view = category(row);
   openView(view === "markets" && !isMarketMenuAsset(row) ? "search" : view, {
     chosen: row.id, market: view === "stocks" ? row.market : "",
-    sector: "", query: row.id === chinaBankAlternative ? row.symbol : "", stage: "", scope: "", route: null, page: 0, scroll: [0, 0] });
+    sector: "", query: row.id === chinaBankAlternative ? row.symbol : "", stage: "", scope: "", route: null, sectorRoute: false, page: 0, scroll: [0, 0] });
 }
 
 const dashboardState = { entries: "", exits: "", sector: "", period: "26", country: "",
@@ -1614,12 +1617,14 @@ function listPage() {
   filter.append(select("국가 / 시장", state.market, [["", compactWorkspace ? "전체 국가·시장" : "전체"], ...market], value => {
     state.sector = "";
     state.route = null;
+    state.sectorRoute = false;
     update("market", value);
   }, !compactWorkspace));
   if (!marketOnly && (isFavorites || isMarket || active === "sectors" || active === "stocks" || isStage2 || isPension)) {
     filter.append(select(isFavorites ? "자산군" : isMarket ? "그룹" : "업종", state.sector,
       [["", isStage2 || isSector || isStock || isPension ? "전체 업종" : isMarket ? "전체 그룹" : isFavorites ? "전체 자산군" : "전체"], ...allowedGroups], value => {
         state.route = null;
+        state.sectorRoute = false;
         update("sector", value);
       }, !compactWorkspace));
   }
@@ -1656,12 +1661,10 @@ function listPage() {
     if (isSector && state.countryRoute) {
       filterBox.append(button("← 국가 목록", () => openView("markets"), { class: "sector-back" }));
     }
-    if (isStock && (state.route || state.sectorRoute)) {
+    const note = isStock && state.route ? constituentNote(state.route) : null;
+    if (note) {
       const links = div("stock-route");
-      links.append(button("← 업종 목록", () => openView("sectors")),
-        button("전체 종목", () => { state.route = null; update("market", state.market); }));
-      const note = state.route ? constituentNote(state.route) : null;
-      if (note) links.append(el("span", note, { class: "route-note" }));
+      links.append(el("span", note, { class: "route-note" }));
       filterBox.append(links);
     }
   } else {
@@ -2028,7 +2031,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (category(row) === "sectors") {
     head.append(button("종목 보기 →", () => {
       const { exact, market } = linkedStockMarket(row);
-      openView("stocks", { market, route: exact ? row.symbol : null, sectorRoute: true,
+      openView("stocks", { market, route: exact ? row.symbol : null, sectorRoute: !exact,
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
         chosen: null, page: 0, listPage: 0, scroll: [0, 0] });
     }, { class: "drilldown" }));
@@ -2701,7 +2704,13 @@ function render() {
 
 nav.addEventListener("click", event => {
   const view = event.target.closest("button")?.dataset.view;
-  if (view) openView(view);
+  if (view === "stocks") {
+    // Left "종목" always lifts only the limits that a sector chart's "종목 보기" added (ETF-holdings route and
+    // linked sector); the user's own sector, market, search and Stage filters stay.
+    const stocks = views.stocks;
+    openView(view, { route: null, sector: stocks.sectorRoute ? "" : stocks.sector, sectorRoute: false,
+      chosen: null, page: 0, listPage: 0, scroll: [0, 0] });
+  } else if (view) openView(view);
 });
 // Autocomplete preview shared by the top search box and each menu's list search box.
 // `rows()` supplies the searchable rows at typing time; `choose(row)` opens the chosen asset.

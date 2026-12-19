@@ -1096,7 +1096,7 @@ try {
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
       await page.getByRole("button", { name: "종목 보기 →" }).click();
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
-      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await navigate("업종");
       await page.getByRole("button", { name: "← 국가 목록" }).click();
       await page.locator(".chart-title h2").filter({ hasText: /^미국$/ }).waitFor();
 
@@ -1250,7 +1250,7 @@ try {
       await table.getByRole("button", { name: "4816", exact: true }).click();
       await page.getByText("저장된 차트 이력이 없습니다.", { exact: true }).waitFor();
       assert.equal(await table.locator('[aria-selected="true"] td.col-stage_label').textContent(), "보류");
-      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await navigate("업종");
       await chart.filter({ hasText: /^2640$/ }).waitFor();
       await marketFilter.selectOption("홍콩 상장 대형주");
       await table.getByRole("button", { name: "홍콩 · 기술주", exact: true }).click();
@@ -1264,7 +1264,7 @@ try {
       assert.equal(await marketFilter.inputValue(), "홍콩 상장 대형주");
       await page.goBack();
       await assertChartCap(page, ["시가총액 420억 HKD"]);
-      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await navigate("업종");
       // A global theme ETF lists its linked holdings across every market.
       await marketFilter.selectOption("Global");
       await table.locator(".asset-name").first().click();
@@ -1273,6 +1273,44 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "URA");
       assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["9766", "ST010"]);
       await page.locator(".route-note").filter({ hasText: "구성 종목 4개 중 2개 연결 · 편입 비중 61.5%" }).waitFor();
+      // Left "종목" lifts only the automatic ETF-holdings limit, every time, and browser back restores it.
+      for (let again = 0; again < 2; again += 1) {
+        await navigate("종목");
+        assert.equal(new URL(page.url()).searchParams.get("benchmark"), null);
+        assert.equal(await page.locator(".route-note").count(), 0);
+        assert((await table.locator(".asset-name").count()) > 2);
+      }
+      await page.goBack();
+      await page.goBack();
+      await page.locator(".route-note").filter({ hasText: "구성 종목 4개 중 2개 연결" }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("benchmark"), "URA");
+      // Filters the user chose by hand survive the left "종목" menu.
+      await navigate("종목");
+      const manualSector = page.getByLabel("업종", { exact: true });
+      const sectorChoice = (await manualSector.locator("option").evaluateAll(items => items.map(item => item.value))).find(Boolean);
+      if (sectorChoice) {
+        await manualSector.selectOption(sectorChoice);
+        await navigate("종목");
+        assert.equal(await manualSector.inputValue(), sectorChoice);
+        assert.equal(new URL(page.url()).searchParams.get("linked"), null);
+        await manualSector.selectOption("");
+      }
+      if (sectorChoice) {
+        // A sector added by a sector chart's "종목 보기" (linked=1) is lifted by left "종목"; a shared link keeps working.
+        const linkedUrl = new URL(page.url());
+        linkedUrl.search = "";
+        for (const [key, value] of [["view", "stocks"], ["market", ""], ["sector", sectorChoice], ["linked", "1"]]) linkedUrl.searchParams.set(key, value);
+        await page.goto(linkedUrl.href);
+        await page.getByRole("heading", { name: "종목", exact: true }).waitFor();
+        assert.equal(await manualSector.inputValue(), sectorChoice);
+        await navigate("종목");
+        assert.equal(await manualSector.inputValue(), "");
+        assert.equal(new URL(page.url()).searchParams.get("sector"), null);
+        await page.goBack();
+        assert.equal(await manualSector.inputValue(), sectorChoice);
+      }
+      for (let back = 0; back < 8 && new URL(page.url()).searchParams.get("benchmark") !== "URA"; back += 1) await page.goBack();
+      await page.locator(".route-note").filter({ hasText: "구성 종목 4개 중 2개 연결" }).waitFor();
       await table.getByRole("button", { name: "ST010", exact: true }).click();
       const linkedIndustry = page.getByRole("button", { name: "업종 보기", exact: true });
       assert.match(await linkedIndustry.getAttribute("title"), /업종 연결 미확정/);
@@ -1281,7 +1319,7 @@ try {
       assert.equal(await marketFilter.inputValue(), "United States");
       await page.goBack();
       await chart.filter({ hasText: /^ST010$/ }).waitFor();
-      await page.getByRole("button", { name: "← 업종 목록" }).click();
+      await navigate("업종");
       await marketFilter.selectOption("Japan");
       await chart.filter({ hasText: /^2640$/ }).waitFor();
     }
