@@ -2,8 +2,9 @@
 
 `내 포트폴리오` and `주문 관리` for the owner alone, as a Sites project separate from
 the shared Global Stage Radar Site, with its own D1 database. The shared GSR carries
-no menu, link or route for it. It plans only: no broker connection, live orders,
-automatic submission, amend or cancel calls, or broker API keys.
+no menu, link or route for it. `내 포트폴리오` and `주문 관리` plan only; the third
+menu, `메리츠 계좌`, reads the owner's Meritz account and sends limit orders that the
+owner confirms one by one (below). No automatic, scheduled, amend or cancel calls.
 
 ## Access
 
@@ -32,6 +33,37 @@ Site's existing SIWC bypass token; generating a new one replaces the token the G
 publisher uses), `RADAR_WATCHLIST_READ_SECRET` (the same value as the GSR secret of
 that name).
 
+## Meritz account
+
+`메리츠 계좌` uses the [Meritz Securities Open API](https://github.com/meritz-securities/open-api)
+(`src/broker.mjs`, page `src/broker.js`). The App Key is bound to one real account and
+Meritz has no paper environment, so the safeguards are in the Worker:
+
+- Settings: `MERITZ_APP_KEY`, `MERITZ_APP_SECRET` (Sites secrets of this Site, not GitHub
+  secrets). Without them the menu says so and calls nothing. The required `mac_address`
+  header is a fixed value derived from the key; Meritz does not register or compare it.
+- Reads on each open or 새로고침: overseas holdings (both pages), foreign cash, overseas
+  orderable amount, Korean holdings and deposit, today's overseas and Korean orders. A
+  section the key may not read (`0760`) fails alone. The access token stays in Worker
+  memory only and is reused.
+- Orders: limit orders only (US NASDAQ/NYSE/AMEX, Korea KRX), new buy or sell. 미리보기
+  stores a single-use preview for three minutes; only the separate confirm button sends
+  it. A Meritz warning (`warn_cls_code` not `0`) is not an accepted order; a new preview
+  after the owner acknowledges sends `warn_cnfr_yn` `Y`.
+- Dry run unless `MERITZ_ORDER_MODE` is exactly `live`; a dry run records the order and
+  sends nothing. A preview made in one mode cannot be sent in the other.
+- Caps (optional settings): `MERITZ_MAX_ORDER_USD` 5000, `MERITZ_MAX_ORDER_KRW` 5000000,
+  `MERITZ_MAX_ORDER_QTY` 1000 per order, `MERITZ_MAX_DAILY_ORDERS` 20 live orders per 24 hours.
+- Repeats: the same live order (market, side, symbol, exchange, quantity, price) is refused
+  for two minutes after it is sent, and for 30 minutes after an unknown outcome (no
+  response), until the owner checks today's orders. The check is in the same D1 statement
+  that claims the preview, so racing confirmations send once.
+- POST only with a JSON body and, when the browser sends `Origin`, this Site's origin.
+  Keys, tokens and account numbers are not written to logs, D1 or responses; the log
+  table `broker_orders` keeps the order, mode, result code, message and order number.
+- Emergency stop: remove `MERITZ_ORDER_MODE` (back to dry run) or revoke the App Key in
+  the Meritz portal.
+
 ## Calculations
 
 Same as the shared-GSR attempt in #432 (`src/portfolio-core.js`): USD totals with
@@ -46,5 +78,5 @@ high since entry and ATR(20) are entered by hand.
 ```bash
 node sites/build.mjs                 # the GSR Worker used by the checks
 node owner-portfolio-site/build.mjs  # dist/: manifest, Worker, D1 migration
-node owner-portfolio-site/check.mjs  # fictional data; RADAR_PORTFOLIO_BROWSER=0 skips Chromium
+node owner-portfolio-site/check.mjs  # fictional data and a fake Meritz gateway (broker-check.mjs); RADAR_PORTFOLIO_BROWSER=0 skips Chromium
 ```

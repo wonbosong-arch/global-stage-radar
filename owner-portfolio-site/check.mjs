@@ -1,7 +1,7 @@
 // Private portfolio Site (README.md): calculations with made-up data, the access matrix for the owner, another
 // signed-in account and a signed-out request, the read-only GSR watchlist link (against the real GSR Worker build), and
 // the page in Chromium. Every value is fictional. Run after `node sites/build.mjs` and `node owner-portfolio-site/build.mjs`;
-// RADAR_PORTFOLIO_BROWSER=0 skips the browser part.
+// RADAR_PORTFOLIO_BROWSER=0 skips the browser part. Meritz account and order checks are in broker-check.mjs.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -273,8 +273,11 @@ console.log("GSR read-only watchlist route passed.");
 
 // ---------- Private Site Worker ----------
 const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-site/dist/server/index.js")));
+const { brokerChecks, brokerBrowser } = await import(pathToFileURL(resolve("owner-portfolio-site/broker-check.mjs")));
 const siteDb = new DatabaseSync(":memory:");
-siteDb.exec((await readFile("owner-portfolio-site/drizzle/0000_owner_portfolio.sql", "utf8")).replaceAll("--> statement-breakpoint", ""));
+for (const file of ["0000_owner_portfolio.sql", "0001_broker_orders.sql"]) {
+  siteDb.exec((await readFile("owner-portfolio-site/drizzle/" + file, "utf8")).replaceAll("--> statement-breakpoint", ""));
+}
 let gsrDown = false;
 const gsrRequests = [];
 const env = {
@@ -349,6 +352,7 @@ assert.equal(gsrDb.prepare("SELECT COUNT(*) AS n FROM favorites").get().n, befor
 const wrongSecret = await (await site.fetch(new Request("https://portfolio.example.invalid/api/watchlist",
   { headers: { "oai-authenticated-user-email": "owner@example.invalid" } }), { ...env, RADAR_WATCHLIST_READ_SECRET: "guess" })).json();
 assert.deepEqual([wrongSecret.status, wrongSecret.error], ["error", "GSR 응답 403"]);
+await brokerChecks({ site, env, call, expect, siteDb });
 console.log("Access matrix passed:");
 const matrix = new Map();
 for (const [account, label, status] of results) {
@@ -465,7 +469,8 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         { id: "b1", asset_id: "japan-research/TSE:BBB", symbol: "BBB", name: "가상 일본", currency: "JPY", qty: 100, avg_price: 2500, entry_date: "2026-10-22", lot: 1 }] });
       siteDb.prepare("UPDATE owner_portfolio SET body = ?, version = ? WHERE user_id = 'owner'").run(JSON.stringify(reset), current.version + 1);
     }
-    console.log("Private Site browser checks passed (owner, other account, signed out, GSR failure; 1440 and 390 px).");
+    await brokerBrowser({ browser, origin, env, setAccount: value => { account = value; } });
+    console.log("Private Site browser checks passed (owner, other account, signed out, GSR failure, Meritz dry run; 1440 and 390 px).");
   } finally {
     await browser.close();
     server.close();
