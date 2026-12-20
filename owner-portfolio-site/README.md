@@ -48,3 +48,36 @@ node sites/build.mjs                 # the GSR Worker used by the checks
 node owner-portfolio-site/build.mjs  # dist/: manifest, Worker, D1 migration
 node owner-portfolio-site/check.mjs  # fictional data; RADAR_PORTFOLIO_BROWSER=0 skips Chromium
 ```
+
+## 메리츠 해외주식 잔고 · 읽기 전용
+
+The portfolio screen shows the broker snapshot separately from the manual
+ledger. It never modifies holdings, stops, FX records or plans, and cannot send
+orders, amendments, cancels or FX. A failed/partial read is not a zero balance.
+The most recent successful read is timestamped and kept in the current page
+only. The worker keeps short-lived tokens only in memory. No account responses
+are persisted server-side or logged.
+
+The existing private Site remains owner-only. Leave the feature unconfigured
+until the account owner sets `MERITZ_APP_KEY`, `MERITZ_APP_SECRET` and the
+broker-approved `MERITZ_DEVICE_MAC` as private Site runtime secrets, then sets
+`MERITZ_READ_ENABLED=true`. Never enter these in source, browser form or chat.
+Do not supply an invented or unrelated device address. The production Worker
+must be able to reach the official REST origin at port 9443. The app route is
+read-only by construction, not a claim that Meritz has limited the key itself.
+Run `node build.mjs && node check-meritz.mjs` for the fixture checks.
+
+## Handoff and publication
+
+This directory is the GitHub handoff for the separate, owner-only portfolio app.
+It includes the existing GSR read-only watchlist fix (do not follow redirects)
+and the optional Meritz inquiry panel. Do not start a follow-up from a revision
+that lacks either change. Keep shared GSR code, deployment signals, access policy,
+secrets and database untouched when publishing a portfolio revision. Build and
+publish only the owner-only Site using its own project/environment settings.
+
+GitHub is source control, not the broker runtime or the portfolio database.
+If broker traffic moves to an owner-controlled service later, keep the Site
+owner gate, switch the inquiry client to that service, and leave the manual
+ledger unchanged until separately reconciled. Do not move credentials or
+account snapshots into Git commits, Actions logs, or artifacts.
