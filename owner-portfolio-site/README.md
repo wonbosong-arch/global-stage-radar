@@ -58,14 +58,16 @@ The most recent successful read is timestamped and kept in the current page
 only. The worker keeps short-lived tokens only in memory. No account responses
 are persisted server-side or logged.
 
-The existing private Site remains owner-only. Leave the feature unconfigured
-until the account owner sets `MERITZ_APP_KEY`, `MERITZ_APP_SECRET` and the
-broker-approved `MERITZ_DEVICE_MAC` as private Site runtime secrets, then sets
-`MERITZ_READ_ENABLED=true`. Never enter these in source, browser form or chat.
-Do not supply an invented or unrelated device address. The production Worker
-must be able to reach the official REST origin at port 9443. The app route is
-read-only by construction, not a claim that Meritz has limited the key itself.
-Run `node build.mjs && node check-meritz.mjs` for the fixture checks.
+The existing private Site remains owner-only. Keep the direct-to-Meritz adapter
+in this revision disabled, and do not set broker credentials or enable live broker
+traffic in Sites. It is retained here to mirror the already published runtime
+code. The agreed follow-up is a separate owner-controlled service holding the
+broker credentials, with the Site receiving only its private read results.
+Never enter broker keys in Git, chat, or the Site; use only a broker-approved
+device identity on the broker caller. No order or FX routes exist in this revision.
+
+Run `node owner-portfolio-site/build.mjs && node owner-portfolio-site/check-meritz.mjs`
+from the repository root for the fixture checks.
 
 ## Handoff and publication
 
