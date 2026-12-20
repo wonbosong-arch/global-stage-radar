@@ -475,6 +475,32 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       assert.equal(await page.getByLabel("지정가").inputValue(), "3000");
       await page.locator(".pf-picker").getByRole("button", { name: "AAA" }).click();
       assert.equal(await page.getByLabel("수량(주)").inputValue(), "400");
+      // Meritz panel with fictional relay replies: success, empty holdings, error (regression: stamp() was out of scope).
+      let meritzReply = { status: 200, body: { status: "ok", fetched_at: "2026-12-20T05:00:00Z",
+        holdings: [{ code: "AAA.OQ", symbol: "AAA", market: "0537", kind: "보통", qty: 3, currency: "USD", average: 41.05, last: 52, value: 156 }],
+        currencies: [{ currency: "USD", cash: 1234.5, estimated: 1300 }], buying_power: [{ currency: "USD", amount: 987.65 }] } };
+      await page.route("**/api/meritz", route => route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) }));
+      await page.goto(origin + "/?view=portfolio");
+      await page.getByRole("heading", { name: "내 포트폴리오" }).first().waitFor();
+      const meritz = page.locator(".pf-card").filter({ has: page.getByRole("heading", { name: "메리츠 해외주식 · 읽기 전용" }) });
+      await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
+      await meritz.getByText(/^조회 \d/).waitFor();
+      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      await meritz.getByText("달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
+      assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:first-child').allTextContents(), ["AAA.OQ"]);
+      assert.equal(await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).isEnabled(), true);
+      meritzReply = { status: 200, body: { ...meritzReply.body, holdings: [], fetched_at: "2026-12-20T06:00:00Z" } };
+      await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
+      await meritz.getByText("메리츠에서 조회된 보유 종목이 없습니다.").waitFor();
+      await meritz.getByText("달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
+      meritzReply = { status: 502, body: { status: "error", kind: "network", error: "메리츠 서버에 연결하지 못했습니다." } };
+      await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
+      await meritz.getByText("메리츠 서버에 연결하지 못했습니다. 이전 조회값을 표시합니다.").waitFor();
+      await meritz.getByText(/^이전 조회 \d/).waitFor();
+      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-meritz-" + width + ".png", fullPage: true });
+      await page.unroute("**/api/meritz");
+      assert.deepEqual(failures, [], "no page error after Meritz reads");
       // A GSR failure shows the error and the last update time.
       gsrDown = true;
       await page.reload();

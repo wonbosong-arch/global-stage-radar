@@ -111,10 +111,11 @@
     return row?.currency || "";
   }
   const watchFailed = () => store.watch?.status !== "ok";
+  // Shared by the GSR watchlist line and the Meritz panel.
+  const stamp = value => value ? new Date(value).toLocaleString("ko", { dateStyle: "short", timeStyle: "short" }) : "없음";
   function watchStatus() {
     const watch = store.watch;
     if (!watch) return null;
-    const stamp = value => value ? new Date(value).toLocaleString("ko", { dateStyle: "short", timeStyle: "short" }) : "없음";
     if (watch.status === "ok") {
       return app.el("p", "GSR 관심종목 " + watch.items.length + "개 · 갱신 " + stamp(watch.fetched_at) + " · 읽기 전용", { class: "pf-status" });
     }
