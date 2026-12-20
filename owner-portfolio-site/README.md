@@ -57,14 +57,14 @@ orders, amendments, cancels or FX. A failed/partial read is not a zero balance.
 The most recent successful read is timestamped and kept in the current page
 only. No account responses are persisted server-side or logged.
 
-Owner decision (2026-12-20): the Meritz App Key and Secret live only in the owner's
-separate relay ([owner-broker-relay](../owner-broker-relay/README.md)); never in this
-Site, Sites settings, Git, GitHub secrets or chat. This Site's Worker sends one GET to
+Owner decision (2026-12-20): the Meritz App Key and Secret never reach this Site; they are
+typed only on the owner's relay connect page and used there for one session, not stored
+([owner-broker-relay](../owner-broker-relay/README.md)). This Site's Worker sends one GET to
 the relay's `/v1/snapshot`, server to server, and never calls Meritz. Settings here:
-`MERITZ_RELAY_URL` (the relay's https origin) and `MERITZ_RELAY_TOKEN` (the same
-value as the relay's `RELAY_TOKEN`, at least 32 characters). Redirects are not
-followed; the relay reply is type-checked and reduced to the panel's fields. Order
-transmission is not open.
+`MERITZ_RELAY_URL` (the relay's https origin) and `MERITZ_RELAY_TOKEN` (the same value as
+the relay's `RELAY_TOKEN`, at least 32 characters). Redirects are not followed; the relay
+reply is type-checked and reduced to the panel's fields. Without a relay session the panel
+says to connect on the relay. Order transmission is not open.
 
 Run `node owner-broker-relay/build.mjs && node owner-portfolio-site/build.mjs &&
 node owner-portfolio-site/check-meritz.mjs` from the repository root for the checks

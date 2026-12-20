@@ -10,7 +10,9 @@ const { default: worker } = await import(pathToFileURL(resolve("owner-portfolio-
 const { default: relay } = await import(pathToFileURL(resolve("owner-broker-relay/dist/worker.js")));
 const owner = "self@example.invalid";
 const TOKEN = "relay-token-0123456789abcdefghijklmnopqrstuv";
-const relayEnv = { RELAY_TOKEN: TOKEN, MERITZ_APP_KEY: "fake-key", MERITZ_APP_SECRET: "fake-secret" };
+const kv = () => { const map = new Map(); return { get: async k => map.get(k) ?? null, put: async (k, v) => { map.set(k, v); }, delete: async k => { map.delete(k); } }; };
+const relayEnv = { RELAY_TOKEN: TOKEN, SESSIONS: kv() };
+const emptyRelayEnv = { RELAY_TOKEN: TOKEN, SESSIONS: kv() };
 let relayMode = "ok";
 const relayCalls = [];
 const relayFetch = async (url, options) => {
@@ -19,7 +21,7 @@ const relayFetch = async (url, options) => {
   if (relayMode === "down") throw new TypeError("network down");
   if (relayMode === "redirect") return new Response("", { status: 302, headers: { Location: "https://example.invalid/leak" } });
   if (relayMode === "forged") return Response.json({ status: "ok", holdings: [{ code: "<b>", qty: "1e9", currency: "usd" }], currencies: [], buying_power: [] });
-  return relay.fetch(new Request(url, { method: options.method, headers: options.headers }), relayMode === "empty-relay" ? { RELAY_TOKEN: TOKEN } : relayEnv);
+  return relay.fetch(new Request(url, { method: options.method, headers: options.headers }), relayMode === "empty-relay" ? emptyRelayEnv : relayEnv);
 };
 const base = { RADAR_OWNER_EMAIL: owner };
 const env = { ...base, MERITZ_RELAY_URL: "https://relay.example.invalid/", MERITZ_RELAY_TOKEN: TOKEN, MERITZ_RELAY_FETCH: relayFetch };
@@ -38,6 +40,10 @@ globalThis.fetch = async (url, options) => {
   if (u.pathname.endsWith("/currencies")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", frcr_amt: "10000", estm_frcr_amt: "11000" }] });
   return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "12000" }] });
 };
+// The owner connects on the relay's own page (keys go to the relay only, never to this Site).
+assert.match(await (await relay.fetch(new Request("https://relay.example.invalid/connect", { method: "POST",
+  headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://relay.example.invalid" },
+  body: new URLSearchParams({ passphrase: TOKEN, app_key: "fake-key", app_secret: "fake-secret" }).toString() }), relayEnv)).text(), /연결했습니다/);
 const read = async (e = env) => { const r = await worker.fetch(req("/api/meritz"), e); return [r.status, await r.json()]; };
 try {
   for (const [email, code] of [[null, 401], ["other@example.invalid", 404]]) assert.equal((await worker.fetch(req("/api/meritz", email), env)).status, code);
@@ -48,7 +54,8 @@ try {
   assert.equal((await read({ ...base, MERITZ_APP_KEY: "fake-key", MERITZ_APP_SECRET: "fake-secret", MERITZ_READ_ENABLED: "true" }))[1].status, "unconfigured");
   assert.equal((await read({ ...env, MERITZ_RELAY_URL: "http://relay.example.invalid" }))[1].status, "unconfigured", "https only");
   assert.equal((await read({ ...env, MERITZ_RELAY_TOKEN: "short" }))[1].status, "unconfigured");
-  assert.equal(relayCalls.length + meritz.length, 0);
+  assert.equal(relayCalls.length, 0);
+  assert.equal(meritz.length, 1, "only the relay's connect token exchange so far");
 
   const [status, body] = await read();
   assert.equal(status, 200);
