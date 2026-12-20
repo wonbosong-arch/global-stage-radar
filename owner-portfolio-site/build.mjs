@@ -9,9 +9,10 @@ const core = await read("portfolio-core.js");
 const page = await read("index.html");
 const script = core + "\n" + await read("portfolio.js") + "\n" + await read("broker.js") + "\n" + await read("shell.js");
 const styles = await read("app.css") + "\n" + await read("portfolio.css");
+const broker = await read("meritz.mjs");
 const api = (await read("worker.mjs")).replace('import { page, script, styles } from "./assets.mjs";', "");
 const worker = [["page", page], ["script", script], ["styles", styles]].map(([name, value]) => "const " + name + " = " + JSON.stringify(value) + ";").join("\n")
-  + "\n" + core.replace('if (typeof module !== "undefined") module.exports = portfolioCore;', "") + "\n" + api + "\n" + await read("broker.mjs");
+  + "\n" + core.replace('if (typeof module !== "undefined") module.exports = portfolioCore;', "") + "\n" + broker + "\n" + api + "\n" + await read("broker.mjs");
 const target = new URL("dist/", root);
 await rm(target, { recursive: true, force: true });
 await Promise.all([".openai", "server", "drizzle/meta"].map(path => mkdir(new URL(path, target), { recursive: true })));
@@ -25,4 +26,4 @@ await Promise.all([
 for (const file of ["dist/server/index.js", "src/portfolio.js", "src/broker.js", "src/shell.js"]) {
   execFileSync(process.execPath, ["--check", fileURLToPath(new URL(file, root))], { stdio: "inherit" });
 }
-if (/RADAR_WATCHLIST_READ_SECRET|BYPASS_TOKEN|MERITZ_APP/.test(script)) throw new Error("credential names in the page script");
+if (/RADAR_WATCHLIST_READ_SECRET|BYPASS_TOKEN|MERITZ_APP_KEY|MERITZ_APP_SECRET|MERITZ_DEVICE_MAC|MERITZ_ORDER_MODE/.test(script)) throw new Error("credential names in the page script");

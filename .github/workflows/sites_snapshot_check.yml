@@ -38,3 +38,4 @@ jobs:
         run: |
           node owner-portfolio-site/build.mjs
           node owner-portfolio-site/check.mjs
+          node owner-portfolio-site/check-meritz.mjs

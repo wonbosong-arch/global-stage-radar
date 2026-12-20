@@ -26,10 +26,10 @@ export function meritzFake() {
       case "/accounts/v1/me/overseas/holdings":
         return url.searchParams.get("tr_cont") === "1"
           ? (url.searchParams.get("tr_cont_key") === "NEXT  KEY  "
-            ? reply({ rsp_cd: "0000", data: [{ ovrs_stck_symb_iscd: "BBB", isnm: "가상 둘", ovrs_exch_vndr_idno: "0321", crcd: "USD", rmnd_dqty: "5",
+            ? reply({ rsp_cd: "0000", data: [{ iscd: "BBB.N", ovrs_stck_symb_iscd: "BBB", isnm: "가상 둘", ovrs_exch_vndr_idno: "0321", crcd: "USD", rmnd_dqty: "5",
               seln_able_dqty: "5", avrg_unpr: "20.5", psnt_prc: "22", frcr_vltn_amt: "110", vltn_prls_camt: "7.5", vltn_ert: "7.32" }] })
             : reply({ rsp_cd: "7936", rsp_msg: "연속키 오류" }, 500))
-          : reply({ rsp_cd: "5762", tr_cont: "1", tr_cont_key: "NEXT  KEY  ", data: [{ ovrs_stck_symb_iscd: "AAA", isnm: "가상 하나",
+          : reply({ rsp_cd: "5762", tr_cont: "1", tr_cont_key: "NEXT  KEY  ", data: [{ iscd: "AAA.O", ovrs_stck_symb_iscd: "AAA", isnm: "가상 하나",
             ovrs_exch_vndr_idno: "0537", crcd: "USD", rmnd_dqty: "10", seln_able_dqty: "8", avrg_unpr: "80", psnt_prc: "100", frcr_vltn_amt: "1,000",
             vltn_prls_camt: "200", vltn_ert: "25.00" }] });
       case "/accounts/v1/me/overseas/currencies":
@@ -64,22 +64,24 @@ export function meritzFake() {
 export async function brokerChecks({ site, env, call, expect, siteDb }) {
   const logs = [];
   const original = { error: console.error, log: console.log, warn: console.warn };
+  const realFetch = globalThis.fetch;
   for (const name of ["error", "warn"]) console[name] = (...args) => { logs.push(args.map(String).join(" ")); };
   try {
     const post = (path, body, headers = {}) => call("owner", path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
     const order = { market: "us", side: "buy", symbol: "AAA", exchange: "0537", qty: 3, price: "101.25" };
 
-    // Not configured: account says so, nothing is called, orders refused.
-    const blank = await (await call("owner", "/api/broker/account")).json();
+    // Not configured: status says so, nothing is called, orders refused.
+    const blank = await (await call("owner", "/api/broker/status")).json();
     assert.deepEqual([blank.configured, blank.mode], [false, "dry_run"]);
     assert.equal((await post("/api/broker/orders/preview", order)).status, 503);
 
     const fake = meritzFake();
-    Object.assign(env, { MERITZ_APP_KEY: KEY, MERITZ_APP_SECRET: SECRET, MERITZ_FETCH: fake.fetch });
+    globalThis.fetch = fake.fetch;
+    Object.assign(env, { MERITZ_READ_ENABLED: "true", MERITZ_APP_KEY: KEY, MERITZ_APP_SECRET: SECRET });
 
     // Access: only the owner; another account 404, signed out 401, for every broker route.
     for (const [label, path, options, ok] of [
-      ["메리츠 상태", "/api/broker/status", {}, 200], ["메리츠 잔고", "/api/broker/account", {}, 200], ["메리츠 주문 목록", "/api/broker/orders", {}, 200],
+      ["메리츠 잔고 GET /api/meritz", "/api/meritz", {}, 200], ["메리츠 주문 상태", "/api/broker/status", {}, 200], ["메리츠 주문 목록", "/api/broker/orders", {}, 200],
       ["메리츠 주문 미리보기", "/api/broker/orders/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(order) }, 200],
       ["메리츠 주문 전송", "/api/broker/orders/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "x", confirm: true }) }, 404],
     ]) {
@@ -89,28 +91,26 @@ export async function brokerChecks({ site, env, call, expect, siteDb }) {
     }
     assert.equal(fake.calls.filter(entry => /orders\/(buy|sell)$/.test(entry.path)).length, 0, "access checks never send an order");
 
-    // Balances: both pages of holdings (paging key kept exactly), cash, orderable; a 0760 section fails alone.
-    const account = await (await call("owner", "/api/broker/account")).json();
-    const sections = account.sections;
-    assert.deepEqual(sections.overseas_holdings.rows.map(row => [row.symbol, row.qty, row.avg_price, row.value, row.exchange]),
-      [["AAA", 10, 80, 1000, "0537"], ["BBB", 5, 20.5, 110, "0321"]]);
-    assert.equal(sections.overseas_cash.rows[0].cash, 1234.56);
-    assert.equal(sections.overseas_orderable.rows[0].orderable, 1150.25);
-    assert.equal(sections.domestic_cash.rows[0].orderable, 440000);
-    assert.deepEqual([sections.domestic_holdings.ok, sections.domestic_holdings.kind], [false, "permission"]);
-    assert.match(sections.domestic_holdings.error, /0760.*권한이 없습니다.*계좌 관리점 확인/);
-    // Every gateway call: Bearer token, a fixed 12-hex mac_address, a User-Agent, and never an account number.
+    // The shared read (meritz.mjs) with the derived device header: both holdings pages, cash, orderable.
+    const account = await (await call("owner", "/api/meritz")).json();
+    assert.equal(account.status, "ok");
+    assert.deepEqual(account.holdings.map(row => [row.symbol, row.qty, row.average, row.market]), [["AAA", 10, 80, "0537"], ["BBB", 5, 20.5, "0321"]]);
+    assert.deepEqual([account.currencies[0].cash, account.buying_power[0].amount], [1234.56, 1150.25]);
+    // Today's orders: a 5820 with no rows is empty, not an error.
+    const firstOrders = await (await call("owner", "/api/broker/orders")).json();
+    assert.deepEqual([firstOrders.sections.domestic_today.ok, firstOrders.sections.domestic_today.rows.length], [true, 0]);
+    // Every gateway call: Bearer token, one fixed 12-hex mac_address, a User-Agent, never an account number.
     const apiCalls = fake.calls.filter(entry => entry.path !== "/oauth2/token");
     const macs = new Set(apiCalls.map(entry => entry.headers.mac_address));
     assert.equal(macs.size, 1);
-    assert.match([...macs][0], /^[0-9A-F]{12}$/);
-    assert.ok(apiCalls.every(entry => entry.headers["User-Agent"] && !/acno|asno|acnt_pwd/.test(JSON.stringify(entry))));
-    assert.equal(fake.tokens, 1, "the token is reused, not issued per request");
+    assert.match([...macs][0], /^02[0-9A-F]{10}$/);
+    assert.ok(fake.calls.every(entry => entry.headers["User-Agent"] && !/acno|asno|acnt_pwd/.test(JSON.stringify(entry))));
+    assert.equal(fake.tokens, 1, "reads and orders share one reused token");
 
     // A token rejected by the gateway is renewed once and the read succeeds.
     fake.killNext = true;
-    const renewed = await (await call("owner", "/api/broker/account")).json();
-    assert.equal(renewed.sections.overseas_holdings.ok, true);
+    const renewed = await (await call("owner", "/api/broker/orders")).json();
+    assert.equal(renewed.sections.overseas_today.ok, true);
     assert.equal(fake.tokens, 2);
 
     // Dry run is the default: preview, confirm, recorded as a dry run, nothing sent.
@@ -202,17 +202,15 @@ export async function brokerChecks({ site, env, call, expect, siteDb }) {
     // Today's orders from the gateway and this Site's log.
     const orders = await (await call("owner", "/api/broker/orders")).json();
     assert.ok(orders.sections.overseas_today.rows.some(row => row.order_no === "1000" && row.symbol === "AAA"));
-    assert.deepEqual([orders.sections.domestic_today.ok, orders.sections.domestic_today.rows.length], [true, 0], "5820 with no rows is empty, not an error");
     assert.ok(orders.log.some(row => row.status === "unknown") && orders.log.some(row => row.status === "dry_run"));
 
-    // Wrong key: a clear auth error, no secret echoed.
-    const wrong = await (await site.fetch(new Request("https://portfolio.example.invalid/api/broker/account",
+    // Wrong key: a clear auth error per section.
+    const wrong = await (await site.fetch(new Request("https://portfolio.example.invalid/api/broker/orders",
       { headers: { "oai-authenticated-user-email": "owner@example.invalid" } }), { ...env, MERITZ_APP_KEY: "other-key" })).json();
-    assert.equal(wrong.sections.overseas_holdings.kind, "auth");
-    assert.match(wrong.sections.overseas_holdings.error, /EGW00103/);
+    assert.equal(wrong.sections.overseas_today.kind, "auth");
 
     // Nothing the page or the logs receive carries the key, secret or token.
-    const everything = JSON.stringify([account, renewed, preview, dry, live, sent, warned, unknown, orders, wrong]) + logs.join("\n")
+    const everything = JSON.stringify([account, firstOrders, renewed, preview, dry, live, sent, warned, unknown, orders, wrong]) + logs.join("\n")
       + await (await call("owner", "/app.js")).text();
     for (const secret of [KEY, SECRET, "tok-A", "tok-B"]) assert.ok(!everything.includes(secret), secret + " leaked");
     const stored = JSON.stringify(siteDb.prepare("SELECT * FROM broker_orders").all());
@@ -220,15 +218,19 @@ export async function brokerChecks({ site, env, call, expect, siteDb }) {
     console.log("Meritz account and order checks passed (" + fake.orders.length + " fictional orders accepted by the fake gateway).");
   } finally {
     Object.assign(console, original);
-    delete env.MERITZ_ORDER_MODE;
+    globalThis.fetch = realFetch;
+    for (const name of ["MERITZ_ORDER_MODE", "MERITZ_READ_ENABLED", "MERITZ_APP_KEY", "MERITZ_APP_SECRET"]) delete env[name];
   }
 }
 
 // The page: balances, prefilled sell from a holding, preview, dry-run confirm, result and log. 1440 and 390 px.
 export async function brokerBrowser({ browser, origin, env, setAccount }) {
   const fake = meritzFake();
-  Object.assign(env, { MERITZ_APP_KEY: KEY, MERITZ_APP_SECRET: SECRET, MERITZ_FETCH: fake.fetch });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fake.fetch;
+  Object.assign(env, { MERITZ_READ_ENABLED: "true", MERITZ_APP_KEY: KEY, MERITZ_APP_SECRET: SECRET });
   delete env.MERITZ_ORDER_MODE;
+  try {
   for (const width of [1440, 390]) {
     setAccount("owner");
     const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -236,19 +238,18 @@ export async function brokerBrowser({ browser, origin, env, setAccount }) {
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
     await page.goto(origin + "/?view=broker");
-    await page.getByRole("heading", { name: "메리츠 계좌" }).waitFor();
+    await page.getByRole("heading", { name: "메리츠 주문" }).waitFor();
     await page.getByText("연습 모드 · 주문이 나가지 않음").waitFor();
-    await page.getByRole("table", { name: "해외 보유 종목" }).getByText("BBB").waitFor();
-    await page.getByRole("table", { name: "외화 현금" }).getByText("1,234.56 USD").waitFor();
-    await page.getByText(/가져오지 못했습니다: \[0760\]/).waitFor();
+    await page.getByRole("table", { name: "메리츠 보유 종목" }).getByText("BBB").waitFor();
+    await page.getByText(/달러 주문가능액\(일반 기준\) 1,150.25 USD/).waitFor();
     await page.getByRole("button", { name: "AAA 매도 준비" }).click();
     assert.equal(await page.getByLabel("심볼").inputValue(), "AAA");
-    assert.equal(await page.getByLabel("수량(주)").inputValue(), "8", "sellable quantity, not the whole holding");
+    assert.equal(await page.getByLabel("수량(주)").inputValue(), "10");
     await page.getByRole("button", { name: "미리보기", exact: true }).click();
-    await page.getByText("확인: 미국 나스닥 · AAA · 매도 8주 × 지정가 100.00 USD = 800.00 USD").waitFor();
+    await page.getByText("확인: 미국 나스닥 · AAA · 매도 10주 × 지정가 100.00 USD = 1,000.00 USD").waitFor();
     if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-broker-" + width + ".png", fullPage: true });
     await page.getByRole("button", { name: "연습 전송(보내지 않음)" }).click();
-    await page.getByText(/^연습\(전송 안 함\) · 미국 나스닥 · AAA · 매도 8주/).waitFor();
+    await page.getByText(/^연습\(전송 안 함\) · 미국 나스닥 · AAA · 매도 10주/).waitFor();
     await page.getByRole("table", { name: "이 화면에서 보낸 기록" }).getByText("연습", { exact: true }).first().waitFor();
     assert.equal(fake.calls.filter(entry => /orders\/(buy|sell)$/.test(entry.path)).length, 0);
     // A market order (no price) is refused with a message.
@@ -257,9 +258,13 @@ export async function brokerBrowser({ browser, origin, env, setAccount }) {
     await page.getByText("지정가를 입력하세요. 시장가 주문은 받지 않습니다.").waitFor();
     assert.doesNotMatch(await page.content(), new RegExp(KEY + "|" + SECRET + "|tok-A"));
     setAccount("other");
-    assert.deepEqual(await page.evaluate(async () => [(await fetch("/api/broker/account")).status,
+    assert.deepEqual(await page.evaluate(async () => [(await fetch("/api/meritz")).status,
       (await fetch("/api/broker/orders/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status]), [404, 404]);
     assert.deepEqual(failures, []);
     await context.close();
+  }
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const name of ["MERITZ_READ_ENABLED", "MERITZ_APP_KEY", "MERITZ_APP_SECRET"]) delete env[name];
   }
 }

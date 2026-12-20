@@ -1,9 +1,10 @@
-// `메리츠 계좌`: the owner's real Meritz balances and limit orders (owner-portfolio-site/README.md "Meritz account").
+// `메리츠 주문`: limit orders on the owner's real Meritz account (owner-portfolio-site/README.md "Meritz orders").
+// Holdings for 매도 준비 come from the read-only snapshot route (/api/meritz, meritz.mjs) shown on 내 포트폴리오.
 // The page never holds a key. An order is a server-side preview first; only the separate confirm button sends it, once.
 (() => {
   const api = window.ownerPortfolio;
   let app = null;
-  const state = { status: "idle", account: null, orders: null, error: "", form: null, preview: null, result: null, busy: false, message: "" };
+  const state = { status: "idle", snapshot: null, snapshotError: "", orders: null, error: "", form: null, preview: null, result: null, busy: false, message: "" };
   const exchanges = [["0537", "나스닥"], ["0321", "뉴욕(NYSE)"], ["0066", "아멕스"]];
   const statusNames = { preview: "미리보기", sending: "전송 중(확인 필요)", accepted: "접수됨", rejected: "거절", warning: "경고(미접수)",
     unknown: "접수 여부 모름", dry_run: "연습(전송 안 함)" };
@@ -26,8 +27,11 @@
     state.error = "";
     rerender();
     try {
-      const [account, orders] = await Promise.all([call("/api/broker/account"), call("/api/broker/orders")]);
-      Object.assign(state, { account, orders, status: "ready" });
+      const orders = await call("/api/broker/orders");
+      Object.assign(state, { orders, status: "ready", snapshotError: "" });
+      if (orders.configured) {
+        try { state.snapshot = await call("/api/meritz"); } catch (error) { state.snapshotError = error.message; }
+      }
     } catch (error) {
       Object.assign(state, { status: "error", error: error.message });
     }
@@ -174,38 +178,28 @@
     if (state.status === "idle") load();
     const page = app.div("pf-page");
     const head = app.div("pf-head");
-    head.append(app.el("h1", "메리츠 계좌"));
-    const status = state.account || state.orders;
+    head.append(app.el("h1", "메리츠 주문"));
+    const status = state.orders;
     if (status) {
       head.append(app.el("span", status.mode === "live" ? "실전 주문 모드" : "연습 모드 · 주문이 나가지 않음",
         { class: status.mode === "live" ? "pf-badge pf-badge-warn" : "pf-badge" }));
     }
     head.append(app.button("새로고침", load));
     page.append(head);
-    if (state.status === "loading" && !status) { page.append(app.el("p", "메리츠 계좌를 불러오는 중입니다.")); return page; }
+    if (state.status === "loading" && !status) { page.append(app.el("p", "메리츠 주문 정보를 불러오는 중입니다.")); return page; }
     if (state.status === "error") { page.append(app.notice("불러오지 못했습니다: " + state.error)); return page; }
     if (!status) return page;
     if (!status.configured) {
-      page.append(app.notice("메리츠 앱키가 아직 없습니다. Sites의 이 사이트 설정에 메리츠 앱키와 시크릿 두 값을 저장하면 잔고가 보입니다."));
+      page.append(app.notice("메리츠 연결 설정이 아직 없습니다. Sites의 이 사이트 설정에 메리츠 앱키·시크릿과 조회 켜기 값을 저장하면 열립니다."));
       return page;
     }
-    page.append(app.el("p", "메리츠 실계좌 기준 · 조회 " + new Date(state.account.fetched_at).toLocaleString("ko"), { class: "muted" }));
-    const sections = state.account.sections || {};
-    page.append(section("달러 등 외화 현금", sections.overseas_cash, rows => table("외화 현금", [
-      ["currency", "통화"], [row => amount(row.cash, row.currency), "외화 예수금"], [row => amount(row.cash_estimated, row.currency), "추정 예수금"],
-      [row => amount(row.stock_value, row.currency), "해외주식 평가"], [row => amount(row.value_krw, "KRW"), "원화 환산"]], rows)));
-    page.append(section("해외 주문 가능 금액", sections.overseas_orderable, rows => table("해외 주문 가능 금액", [
-      ["currency", "통화"], [row => amount(row.orderable, row.currency), "주문 가능"], [row => amount(row.orderable_krw, "KRW"), "원화 기준"]], rows)));
-    page.append(section("해외 보유 종목", sections.overseas_holdings, rows => table("해외 보유 종목", [
-      [row => app.el("b", row.symbol), "종목"], ["name", "이름"], [row => app.number(row.qty), "수량"], [row => amount(row.avg_price, row.currency), "평단"],
-      [row => amount(row.price, row.currency), "현재가"], [row => amount(row.value, row.currency), "평가액"], [row => amount(row.pnl, row.currency), "평가손익"],
-      [row => pct(row.pnl_pct), "수익률"], [row => sellButton(row, "us"), ""]], rows)));
-    page.append(section("원화 예수금", sections.domestic_cash, rows => table("원화 예수금", [
-      [row => amount(row.cash, "KRW"), "예수금"], [row => amount(row.cash_d2, "KRW"), "D+2 예수금"], [row => amount(row.orderable, "KRW"), "주문 가능 현금"]], rows)));
-    page.append(section("국내 보유 종목", sections.domestic_holdings, rows => table("국내 보유 종목", [
-      [row => app.el("b", row.symbol), "종목"], ["name", "이름"], [row => app.number(row.qty), "수량"], [row => amount(row.avg_price, "KRW"), "평단"],
-      [row => amount(row.price, "KRW"), "현재가"], [row => amount(row.value, "KRW"), "평가액"], [row => amount(row.pnl, "KRW"), "평가손익"],
-      [row => pct(row.pnl_pct), "수익률"], [row => sellButton({ ...row, sellable: row.qty }, "kr"), ""]], rows)));
+    const holdings = section("보유 종목 (메리츠, 매도 준비용)", state.snapshot ? { ok: true, rows: state.snapshot.holdings }
+      : state.snapshotError ? { ok: false, error: state.snapshotError } : null, rows => table("메리츠 보유 종목", [
+      [row => app.el("b", row.symbol), "종목"], [row => app.number(row.qty), "수량"], [row => amount(row.average, row.currency), "평단"],
+      [row => amount(row.last, row.currency), "기준가"], [row => sellButton({ symbol: row.symbol, exchange: row.market, qty: row.qty, price: row.last }, "us"), ""]], rows));
+    const power = state.snapshot?.buying_power?.find(row => row.currency === "USD");
+    if (power) holdings.append(app.el("p", "달러 주문가능액(일반 기준) " + amount(power.amount, "USD") + " · 잔고 전체는 내 포트폴리오 메뉴에 있습니다.", { class: "muted" }));
+    page.append(holdings);
     page.append(orderCard(status));
     const orderSections = state.orders?.sections || {};
     const orderColumns = currency => [["order_no", "주문번호"], [row => app.el("b", row.symbol), "종목"], [row => row.side === "buy" ? "매수" : "매도", "구분"],
