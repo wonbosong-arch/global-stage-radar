@@ -108,7 +108,7 @@ AGYS,NAS,NAS,False,100,2026-12-18,price_response_only_not_identity_verification,
 AHR,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AI,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AIG,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
-AIIR,NAS,NAS,False,150,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
+AIIR,NAS,NAS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AIN,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AIR,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
 AIT,NYS,NYS,False,100,2026-12-18,price_response_only_not_identity_verification,not_verified,not_verified,keep_pending_review
