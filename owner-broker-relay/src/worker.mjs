@@ -1,5 +1,5 @@
-// Owner's Meritz relay (README.md). The Meritz App Key and Secret are never stored, not even as Worker settings:
-// the owner types them on this relay's own connect page, they are used once for the Meritz token exchange and dropped.
+// Owner's Meritz relay (README.md). The owner either types the Meritz App Key and Secret on this relay's connect page
+// (used once for the token exchange and dropped) or stores them as Cloudflare secrets for automatic reconnection.
 // The session keeps only the Meritz access token (at most 12 hours), encrypted in KV with an expiry. The private
 // portfolio Site reads one route with a shared bearer token and receives balances only. No order or FX route exists.
 // Responses are never cached and nothing is logged (no key, token, account or balance).
@@ -84,6 +84,32 @@ async function form(request, url) {
   return new URLSearchParams(text);
 }
 
+// Optional stored keys (owner decision 2026-12-20): Cloudflare secrets MERITZ_APP_KEY / MERITZ_APP_SECRET let the relay
+// connect again by itself when the 12-hour token ends. Without them the owner connects on the page as before.
+function storedKeys(env) {
+  const key = typeof env.MERITZ_APP_KEY === "string" ? env.MERITZ_APP_KEY.trim() : "";
+  const secret = typeof env.MERITZ_APP_SECRET === "string" ? env.MERITZ_APP_SECRET.trim() : "";
+  return key && secret ? { key, secret } : null;
+}
+let autoConnectPending = null;
+async function autoConnect(env) {
+  const keys = storedKeys(env);
+  if (!keys) return null;
+  if (!autoConnectPending) autoConnectPending = (async () => {
+    const session = await meritzConnect(keys.key, keys.secret);
+    await saveSession(env, session);
+    return session;
+  })().finally(() => { autoConnectPending = null; });
+  return autoConnectPending;
+}
+async function snapshotOnce(session) {
+  if (meritzSnapshotPending?.session.token === session.token) return meritzSnapshotPending.promise;
+  const promise = meritzSnapshot(session);
+  meritzSnapshotPending = { session, promise };
+  try { return await promise; }
+  finally { if (meritzSnapshotPending?.promise === promise) meritzSnapshotPending = null; }
+}
+
 async function relay(request, env) {
   const url = new URL(request.url);
   const expected = relayToken(env);
@@ -115,14 +141,18 @@ async function relay(request, env) {
   if (url.pathname !== "/v1/snapshot" && url.pathname !== "/v1/status") return reply({ error: "없는 경로입니다." }, 404);
   if (!presented || !await sameSecret(presented, expected)) return reply({ error: "인증이 필요합니다." }, 401);
   if (request.method !== "GET") return reply({ error: "읽기 전용입니다." }, 405);
-  const session = await loadSession(env);
-  if (url.pathname === "/v1/status" || !session) return reply({ status: session ? "ready" : "unconfigured", until: session?.until ?? null });
   try {
-    if (meritzSnapshotPending?.session.token === session.token) return reply(await meritzSnapshotPending.promise);
-    const promise = meritzSnapshot(session);
-    meritzSnapshotPending = { session, promise };
-    try { return reply(await promise); }
-    finally { if (meritzSnapshotPending?.promise === promise) meritzSnapshotPending = null; }
+    let session = await loadSession(env) ?? await autoConnect(env);
+    if (url.pathname === "/v1/status" || !session) return reply({ status: session ? "ready" : "unconfigured", until: session?.until ?? null });
+    try { return reply(await snapshotOnce(session)); }
+    catch (error) {
+      // A token Meritz no longer accepts ends the session; with stored keys, reconnect once and read again.
+      if (!(error instanceof MeritzReadError) || error.kind !== "expired") throw error;
+      await endSession(env);
+      session = await autoConnect(env);
+      if (!session) throw error;
+      return reply(await snapshotOnce(session));
+    }
   } catch (error) {
     const kind = error instanceof MeritzReadError ? error.kind : "format";
     if (kind === "expired") await endSession(env);

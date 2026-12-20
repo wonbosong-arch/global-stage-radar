@@ -139,8 +139,33 @@ try {
   assert.ok(calls.every(call => !/orders\/(buy|sell|modify|cancel)|forex|revoke/.test(call.path)), "only token exchange and inquiries are called");
   const source = await readFile("owner-broker-relay/dist/worker.js", "utf8");
   assert.doesNotMatch(source, /console\./, "the relay logs nothing");
-  assert.doesNotMatch(source, /MERITZ_APP_KEY|MERITZ_APP_SECRET/, "no stored-key settings exist");
-  console.log("Meritz relay passed: connect page, no stored keys, encrypted expiring session, Site token gate, read-only routes, mapping, paging, expiry, failures.");
+  assert.equal(store.size, 0);
+
+  // Stored keys (Cloudflare secrets): the relay connects by itself, reuses the session, and reconnects once on expiry.
+  const auto = { ...env, MERITZ_APP_KEY: KEY, MERITZ_APP_SECRET: SECRET };
+  const aget = path => worker.fetch(new Request(origin + path, { headers: { Authorization: "Bearer " + TOKEN } }), auto);
+  tokenCount = 0;
+  const [a1, a2] = await Promise.all([aget("/v1/snapshot"), aget("/v1/snapshot")]);
+  assert.deepEqual([(await a1.json()).status, (await a2.json()).status], ["ok", "ok"]);
+  assert.equal(tokenCount, 1, "concurrent first reads share one token request");
+  assert.equal((await (await aget("/v1/status")).json()).status, "ready");
+  assert.equal(tokenCount, 1, "the stored session is reused");
+  const sealed = [...store.values()][0].value;
+  assert.ok(!sealed.includes(KEY) && !sealed.includes(SECRET), "stored session never holds the keys");
+  liveToken = "meritz-access-CCC";
+  assert.equal((await (await aget("/v1/snapshot")).json()).status, "ok", "expired token: reconnect and read again");
+  assert.equal(tokenCount, 2);
+  assert.equal((await worker.fetch(new Request(origin + "/v1/snapshot", { headers: { Authorization: "Bearer " + TOKEN } }),
+    { ...auto, MERITZ_APP_SECRET: "wrong-secret" })).status, 200, "valid stored session still serves");
+  store.clear();
+  bad = await (await worker.fetch(new Request(origin + "/v1/snapshot", { headers: { Authorization: "Bearer " + TOKEN } }),
+    { ...auto, MERITZ_APP_SECRET: "wrong-secret" })).json();
+  assert.equal(bad.kind, "auth", "wrong stored keys report an auth error");
+  assert.equal(store.size, 0);
+  assert.equal((await (await aget("/v1/snapshot")).json()).status, "ok");
+  assert.equal((await aget("/")).status, 200);
+  store.clear();
+  console.log("Meritz relay passed: connect page, optional stored keys with auto-reconnect, encrypted expiring session, Site token gate, read-only routes, mapping, paging, expiry, failures.");
 } finally {
   globalThis.fetch = real;
 }

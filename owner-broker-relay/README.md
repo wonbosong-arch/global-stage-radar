@@ -6,9 +6,10 @@ free plan (Workers + one KV namespace; no paid setting). It answers the private 
 holdings, foreign cash and overseas orderable amount. No order, amend, cancel or FX route;
 `build.mjs` refuses to build if one appears.
 
-Owner decisions (2026-12-20): the Meritz App Key and Secret are never stored anywhere, not in
-Sites, Git, GitHub secrets, chat, or even this Worker's settings. They are used only for a
-session the owner connects.
+Owner decisions (2026-12-20): the Meritz App Key and Secret are never stored in Sites, Git,
+GitHub secrets or chat. First they were used only for a session the owner connects; later the
+same day the owner chose to store them as this Worker's Cloudflare secrets so the relay
+reconnects by itself every 12 hours. Without those secrets the connect page still works.
 
 ## Session
 
@@ -16,7 +17,8 @@ session the owner connects.
   relay exchanges them once for a Meritz access token and drops them.
 - The session is only that token (at most 12 hours), its expiry and the device header value,
   AES-GCM encrypted with a key derived from `RELAY_TOKEN`, in KV (`SESSIONS`) with a matching
-  expiry. When it ends, or Meritz stops accepting the token, the owner connects again.
+  expiry. When it ends, or Meritz stops accepting the token, the relay connects again with the
+  stored secrets (one token request even for concurrent reads), or the owner connects again.
 - `POST /disconnect` with the passphrase deletes the session. Changing `RELAY_TOKEN` ends it too.
 - Posts are accepted only as forms from this origin; the page has a strict CSP and no script.
 - `mac_address`: Meritz requires the header but neither registers nor compares it (Meritz FAQ,
@@ -34,9 +36,11 @@ session the owner connects.
 
 - `RELAY_TOKEN` (Worker secret): a passphrase of at least 32 characters chosen by the owner;
   the same value goes into the portfolio Site as `MERITZ_RELAY_TOKEN`.
+- `MERITZ_APP_KEY`, `MERITZ_APP_SECRET` (Worker secrets, optional): enable automatic
+  reconnection. Entered by the owner in the Cloudflare dashboard.
 - `SESSIONS`: KV namespace binding (created with the Worker).
 
-Emergency stop: 연결 끊기 on the connect page, or revoke the App Key in the Meritz portal.
+Emergency stop: revoke the App Key in the Meritz portal (or delete the two secrets, then 연결 끊기).
 
 ## Build, check, deploy
 
