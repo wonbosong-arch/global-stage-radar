@@ -157,7 +157,7 @@ AMS,MTA,METALLA ROYALTY & STREAMING LTD,메탈라 로열티 앤드 스트리밍,
 AMS,MTNB,MATINAS BIOPHARMA HOLDINGS INC,마티나스 바이오파머 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 AMS,MWG,MULTI WAYS HOLDINGS LIMITED,멀티 웨이스 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 AMS,MXC,MEXCO ENERGY CORP,멕스코 에너지,2,N,,,,unranked_master_symbol_cap_unknown
-AMS,MYND,MYND AI INC SPON ADS EACH REPR 75 ORD SHS (R/S),마인드 AI(ADR),2,N,,,,unranked_master_symbol_cap_unknown
+AMS,MYND,MYND AI INC SPON ADS EACH REPR 75 ORD SHS (R/S),마인드 AI(ADS),2,N,,,,unranked_master_symbol_cap_unknown
 AMS,MYO,MYOMO INC,마이모,2,N,,,,unranked_master_symbol_cap_unknown
 AMS,NAK,NORTHERN DYNASTY MINERALS LTD,노던 다이너스티 미네랄스,2,N,,,,unranked_master_symbol_cap_unknown
 AMS,NEN,NEW ENGLAND REALTY ASSOCIATES LP,뉴 잉글랜드 리얼티 어소시에이트,2,N,,,,unranked_master_symbol_cap_unknown
@@ -297,6 +297,7 @@ NAS,AAOI,APPLIED OPTOELECTRONICS INC,어플라이드 옵토일렉트로닉스,2,
 NAS,AAON,AAON INC,에이에이온,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AAPG,ASCENTAGE PHARMA GROUP INTL SPON ADS EACH REP 4 ORD SHS,어센티지 파머 그룹 인터내셔널(ADR),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AARD,AARDVARK THERAPEUTICS INC,아드바크 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,AASE,AGASSI SPORTS ENTERTAINMENT CO,AGASSI SPORTS ENTERTAINMENT CO,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ABAT,AMERICAN BATTERY TECHNOLOGY CO,아메리칸 배터리 테크놀로지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ABCL,ABCELLERA BIOLOGICS INC,앱셀레라 바이오로직스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ABEO,ABEONA THERAPEUTICS INC,아베오나 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -360,6 +361,7 @@ NAS,ADPT,ADAPTIVE BIOTECHNOLOGIES CORP,어댑티브 바이오테크놀로지스,
 NAS,ADRX,ADARX PHARMACEUTICALS INC,아다르엑스 파마슈티컬스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ADSE,ADS TEC ENERGY PLC,애즈 텍 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ADSEW,ADS TEC ENERGY PLC C/WTS (TO PUR COM) 22/12/2026,애즈 텍 에너지 콜 워런트(2026-12-22),2,N,,,,unranked_master_symbol_cap_unknown
+NAS,ADSK,AUTODESK INC,오토데스크,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ADTN,ADTRAN HOLDINGS INC,애드트랜,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ADUR,ADURO CLEAN TECHNOLOGIES INC,아두로 클린 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ADUS,ADDUS HOMECARE CORP,아듀스 홈케어,2,N,,,,unranked_master_symbol_cap_unknown
@@ -522,7 +524,7 @@ NAS,ANNX,ANNEXON INC,아넥슨,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ANPA,RICH SPARKLE HLDGS LTD,리치 스파클 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ANTA,ANTALPHA PLATFORM HOLDING COMPANY,앤트알파 플랫폼 홀딩,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ANTX,AN2 THERAPEUTICS INC,AN2 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,AOMC,AMERICAN OCEAN MINERALS CORP,AMERICAN OCEAN MINERALS CORP,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,AOMC,AMERICAN OCEAN MINERALS CORP,아메리칸 오션 미네랄스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AOSL,ALPHA & OMEGA SEMICONDUCTOR LTD,알파 앤드 오메가 세미컨덕터,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AOUT,AMERICAN OUTDOOR BRANDS INC,아메리칸 아웃도어 브랜즈,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,APA,APA CORPORATION,APA,2,N,,,,unranked_master_symbol_cap_unknown
@@ -653,6 +655,7 @@ NAS,AVNW,AVIAT NETWORKS INC,아비아트 네트웍스,2,N,,,,unranked_master_sym
 NAS,AVO,MISSION PRODUCE INC,미션 프로듀스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AVPT,AVEPOINT INC,에이브포인트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AVR,ANTERIS TECHNOLOGIES GLOBAL CORP,안테리스 테크놀로지 글로벌,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,AVRX,AVERE THERAPEUTICS INC,AVERE THERAPEUTICS INC,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AVT,AVNET INC,에이브이넷,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AVTX,AVALO THERAPEUTICS INC,아발로 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,AVX,AVAX ONE TECHNOLOGY LTD,에이백스 원 테크놀로지,2,N,,,,unranked_master_symbol_cap_unknown
@@ -731,7 +734,7 @@ NAS,BETR,BETTER HOME & FINANCE HOLDING,베터 홈 앤드 파이낸스 홀딩,2,N
 NAS,BFC,BANK FIRST CORPORATION,뱅크 퍼스트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BFLR,BLUEFLARE INC,블루플레어,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BFRG,BULLFROG AI HOLDINGS INC,불프로그 AI 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,BFRGW,BULLFROG AI HOLDINGS INC C/WTS 18/01/2028 (TO PUR COM),불프로그 AI 홀딩스 워런트,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,BFRGW,BULLFROG AI HOLDINGS INC C/WTS 18/01/2028 (TO PUR COM),불프로그 AI 홀딩스 워런트(2028-01-18),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BFRI,BIOFRONTERA INC,바이오프론테라,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BFST,BUSINESS FIRST BANCSHARES INC,비즈니스 퍼스트 뱅크셰어스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BGC,BGC GROUP INC,BGC 그룹,2,N,,,,unranked_master_symbol_cap_unknown
@@ -741,7 +744,7 @@ NAS,BGL,BLUE GOLD LIMITED,블루 골드,2,N,,,,unranked_master_symbol_cap_unknow
 NAS,BGLC,BIONEXUS GENE LAB CORP,바이오넥서스 진 랩,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BGM,BGM GROUP LTD,BGM 그룹,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BGMS,BIO GREEN MED SOLUTION INC.,바이오 그린 메드 솔루션,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,BHAI,BHAV ACQUISITION CORPORATION II,BHAV ACQUISITION CORPORATION II,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,BHAI,BHAV ACQUISITION CORPORATION II,BHAV 애퀴지션 II,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BHAIU,BHAV ACQUISITION CORPORATION II UNIT 1 CL A & 1 RT,바브 애퀴지션 II 유닛,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BHAV,BHAV ACQUISITION COR,바브 애퀴지션,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BHAVU,BHAV ACQUISITION COR UNIT 1 CL A & 1 RT (18/03/2031),바브 애퀴지션 유닛/권리,2,N,,,,unranked_master_symbol_cap_unknown
@@ -782,7 +785,7 @@ NAS,BLKB,BLACKBAUD INC,블랙보드,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLLN,BILLIONTOONE INC,빌리언투원,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLMN,BLOOMIN BRANDS INC,블루민 브랜즈,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLNE,BEELINE HOLDINGS INC,비라인 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,BLNK,BLINK ENERGY CO,블링크 차징,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,BLNK,BLINK ENERGY CO,블링크 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLRK,BLUEROCK ACQUISITION CORP,블루록 애퀴지션,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLRKU,BLUEROCK ACQUISITION CORP UNIT (1 CL A & 1/3 WAR)06/11/2,블루록애퀴지션유닛,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,BLRX,BIOLINE RX LTD SPON ADR EACH REP 600 ORD SHS (P/S),바이오라인 RX(ADR),2,N,,,,unranked_master_symbol_cap_unknown
@@ -1306,7 +1309,7 @@ NAS,DORM,DORMAN PRODUCTS IN,도먼 프라덕츠,2,N,,,,unranked_master_symbol_ca
 NAS,DOX,AMDOCS LTD,암독스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,DOYU,DOUYU INTERNATIONAL HOLDINGS LTD SPON ADS EACH REP 1 ORD SHS,도유 인터내셔널 홀딩스(ADR),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,DPRO,DRAGANFLY INC,드라간플라이,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,DPU,NEXPU LTD,넥스푸,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,DPU,Nexpu Ltd,넥스푸,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,DPZ,DOMINOS PIZZA INC,도미노 피자,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,DRDB,ROMAN DBDR ACQUISITION CORP II,로만 DBDR 애퀴지션 2,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,DRDBU,ROMAN DBDR ACQUISITION CORP II,로만 DBDR 애퀴지션 2 유닛,2,N,,,,unranked_master_symbol_cap_unknown
@@ -1496,6 +1499,7 @@ NAS,FBIOP,FORTRESS BIOTECH INC 9.375% CUM RED PER PREF SER A USD25.00,포트리�
 NAS,FBIZ,FIRST BUSINESS FINL SERVICES INC,퍼스트 비즈니스 파이낸셜 서비시스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FBLA,FB BANCORP INC,FB 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FBLG,FIBROBIOLOGICS INC,파이브로바이오로직스,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,FBLL,FOOTBALL MANAGER SPAC INC,FOOTBALL MANAGER SPAC INC,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FBLLU,FOOTBALL MANAGER SPAC INC UNIT 1 CL A SH & 1 WT EXP,풋볼 매니저 스팩 유닛,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FBNC,FIRST BANCORP NC,퍼스트 뱅코프 오브 노스 캐롤라이나,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FBYD,FALCONS BEYOND GLOBAL INC,팰컨스 비욘드 글로벌,2,N,,,,unranked_master_symbol_cap_unknown
@@ -1534,6 +1538,7 @@ NAS,FFAI,FARADAY FUTURE INTELLIGENT ELEC INC,패러데이 퓨처 인텔리전트
 NAS,FFBC,FIRST FINANCIAL BANCORP,퍼스트 파이낸셜 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FFIN,FIRST FINANCIAL BANKSHARES INC,퍼스트 파이낸셜 뱅크셰어스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FFIV,F5 INC,F5,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,FFM,FAIRMOUNT BIOTECH OPPORTUNITIES CORP,FAIRMOUNT BIOTECH OPPORTUNITIES CORP,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FFR,FF EAI ROBOTICS ECOSYSTEM INC,FF EAI 로보틱스 에코시스템,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FFTT,MASONGLORY LTD,메이슨글로리,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FGBI,FIRST GUARANTY BANCSHARES INC,퍼스트 개런티 뱅크셰어스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -1583,6 +1588,7 @@ NAS,FMAO,FARMERS & MERCHANTS BANCORP INC,파머스 앤드 머천츠 뱅코프,2,
 NAS,FMBH,FIRST MID BANCSHARES INC,퍼스트 미드 뱅크셰어스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FMFC,KANDAL M VENTURE LIMITED,칸달 엠 벤처,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FMNB,FARMERS NATIONAL BANCORP,파머스 내셔널 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,FMND,FORMIND GROUP INC,FORMIND GROUP INC,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FMST,FOREMOST CLEAN ENERGY LTD,포모스트 클린 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FNGR,FINGERMOTION INC,핑거모션,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FNKO,FUNKO INC,펀코,2,N,,,,unranked_master_symbol_cap_unknown
@@ -1617,7 +1623,7 @@ NAS,FRPH,FRP HOLDINGS INC,FRP 홀딩스,2,N,,,,unranked_master_symbol_cap_unknow
 NAS,FRPT,FRESHPET  INC,프레시펫,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FRSH,FRESHWORKS INC,프레시웍스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FRST,PRIMIS FINANCIAL CORP,프리미스 파이낸셜,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,FRSX,FORESIGHT AUTONOMOUS HOLDINGS LTD SPON ADS EACH REP 900 (POS,포어사이트 오토노모스 홀딩스(ADR),2,N,,,,unranked_master_symbol_cap_unknown
+NAS,FRSX,FORESIGHT AUTONOMOUS HOLDINGS LTD SPON ADS EACH REP 900 (POS,포어사이트 오토노모스 홀딩스(ADS),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FRTT,FORT TECHNOLOGY INC,포트 테크놀로지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FRVO,FERVO ENERGY COMPANY,퍼보 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,FSBC,FIVE STAR BANCORP,파이브 스타 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
@@ -1817,7 +1823,7 @@ NAS,GUACU,BERTO ACQUISITION CORPORATION II UNITS CONS 1 SHS & 1/3,베르토 애�
 NAS,GUER,GUERRILLA RF INC,게릴라 RF,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,GURE,GULF RESOURCES INC,걸프 리소시스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,GUTS,FRACTYL HEALTH INC,프랙틸 헬스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,GVAI,GOODVISION AI HOLDING LIMITED,GOODVISION AI HOLDING LIMITED,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,GVAI,GOODVISION AI HOLDING LTD,굿비전 AI 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,GVH,GLOBAVEND HOLDINGS LTD,글로버벤드 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,GWAV,GREENWAVE TECHNOLOGY SOLUTIONS INC,그린웨이브 테크놀로지 솔루션스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,GWRS,GLOBAL WATER RESOURCES INC,글로벌 워터 리소시스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2173,7 +2179,6 @@ NAS,KC,KINGSOFT CLOUD HLDGS LTD SPON ADS EACH REP 15 ORD SHS,킹소프트 클라
 NAS,KCHV,KOCHAV DEFENSE ACQUISITION CORP.,코카브 디펜스 애퀴지션,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,KCHVU,KOCHAV DEFENSE ACQUISITION CORP. UNITS 1 ORD A & 1 RT(21,코카브 디펜스 애퀴지션 유닛,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,KDK,KODIAK AI INC.,코디악 AI,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,KDP,KEURIG DR PEPPER INC,큐리그 닥터 페퍼,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,KE,KIMBALL ELECTRONICS  INC,킴볼 일렉트로닉스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,KEEL,KEEL INFRASTRUCTURE CORPORATION,KEEL INFRASTRUCTURE CORPORATION,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,KELYA,KELLY SERVICES INC,켈리 서비시스 A,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2248,6 +2253,7 @@ NAS,LAND,GLADSTONE LAND CORP,글래드스톤 랜드,2,N,,,,unranked_master_symbo
 NAS,LANDO,GLADSTONE LAND CORP 6.00% CUM REDEEMABLE PFD STK SER B,글래드스톤 랜드 우선주 B(6.000% 누적 상환),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LANDP,GLADSTONE LAND CORP 6% CUM RED PFD SER C,글래드스톤 랜드 우선주 C(6.000% 누적 상환),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LARK,LANDMARK BANCORP INC(KANSAS),랜드마크 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,LARSU,LARIS GTH ACQUISITION CORP UNITS 1 ORD SHS CL A & 1/2,LARIS GTH ACQUISITION CORP UNITS 1 ORD SHS CL A & 1/2,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LASE,LASE CORP,레이저 포토닉스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LASR,NLIGHT INC,엔라이트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LATA,GALATA ACQUISITION CORP II,갈라타 애퀴지션 II,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2313,6 +2319,7 @@ NAS,LIND,LINDBLAD EXPEDITIONS HLDGS INC,린드블라드 익스페디션스 홀�
 NAS,LINE,LINEAGE INC,리니지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LINK,INTERLINK ELECTRONICS INC,인터링크 일렉트로닉스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LIQT,LIQTECH INTERNATIONAL INC,리크테크 인터내셔널,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,LIS,LIS TECHNOLOGIES INC,LIS TECHNOLOGIES INC,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LITS,LITE STRATEGY INC,라이트 스트래티지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LIVE,LIVE VENTURES INCORPORATED,라이브 벤처스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,LIVN,LIVANOVA PLC,리바노바,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2595,7 +2602,7 @@ NAS,MYXXU,MAYWOOD ACQUISITION CORPORATION 2 UNIT 1 CL A 1 RT & 1 W,메이우드 
 NAS,MZTI,MARZETTI CO,마제티,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NA,NANO LABS LTD,나노 랩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NAAS,NAAS TECHNOLOGY INC SPON ADS EACH REP 3200 SHS (R/S),나스 테크놀로지(ADR),2,N,,,,unranked_master_symbol_cap_unknown
-NAS,NACB,NATIONAL CAPITAL BANCORP INC,NATIONAL CAPITAL BANCORP INC,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,NACB,NATIONAL CAPITAL BANCORP INC,내셔널 캐피털 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NAGE,NIAGEN BIOSCIENCE INC,나이아젠 바이오사이언스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NAII,NATURAL ALTERNATIVES INTERNATIONAL,내추럴 얼터너티브스 인터내셔널,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NAKA,NAKAMOTO INC,나카모토,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2715,6 +2722,8 @@ NAS,NSPR,INSPIREMD INC,인스파이어MD,2,N,,,,unranked_master_symbol_cap_unkno
 NAS,NSSC,NAPCO SECURITY TECHNOLOGIES INC,냅코 시큐리티 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NSYS,NORTECH SYSTEMS INC,노테크 시스템스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NTAP,NETAPP INC,넷앱,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,NTAQ,KRAKACQUISITION CORPORATION,KRAKACQUISITION CORPORATION,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,NTAQU,KRAKACQUISITION CORPORATION UNITS CONS 1 SHS A & 1/4 WT(,KRAKACQUISITION CORPORATION UNITS CONS 1 SHS A & 1/4 WT(,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NTCL,NETCLASS TECHNOLOGY INC,넷클래스 테크놀로지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NTCT,NETSCOUT SYSTEMS INC,넷스카우트 시스템스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,NTGR,NETGEAR INC,넷기어,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2828,7 +2837,7 @@ NAS,OMER,OMEROS CORP,오메로스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OMEX,ODYSSEY MARINE EXPLORATION,오디세이 마린 익스플로레이션,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OMH,OHMYHOME LIMITED,오마이홈,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OMSE,OMS ENERGY TECHNOLOGIES INC,OMS 에너지 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,OMSW,OHMYSWIFT LTD,OHMYSWIFT LTD,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,OMSW,OHMYSWIFT LTD,오마이스위프트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ON,ON SEMICONDUCTOR CORP,온 세미컨덕터,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ONB,OLD NATIONAL BANCORP(INDIANA),올드 내셔널 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ONBPO,OLD NATIONAL BANCORP(INDIANA) DEP SHS EACH REP 1/40TH NON-CU,올드 내셔널 뱅코프 우선주 C,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2843,7 +2852,7 @@ NAS,ONEG,ONECONSTRUCTION GROUP LIMITED,원컨스트럭션 그룹,2,N,,,,unranked
 NAS,ONEN,ONE NUCLEAR ENERGY INC,원 뉴클리어 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ONEW,ONEWATER MARINE INC,원워터 마린,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ONFO,ONFOLIO HOLDINGS INC,온폴리오 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,ONFOW,ONFOLIO HOLDINGS INC C/WTS 30/08/2027 (TO PUR COM),온폴리오 홀딩스 콜 워런트(2027-01-02),2,N,,,,unranked_master_symbol_cap_unknown
+NAS,ONFOW,ONFOLIO HOLDINGS INC C/WTS 30/08/2027 (TO PUR COM),온폴리오 홀딩스 콜 워런트(2027-08-30),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ONMD,ONEMEDNET CORP,원메드넷,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPAD,OFFERPAD SOLUTIONS INC,오퍼패드 솔루션스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPAL,OPAL FUELS INC,오펄 퓨얼스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -2854,7 +2863,7 @@ NAS,OPHI,OPTIPHI COMPUTING LTD,옵티파이 컴퓨팅,2,N,,,,unranked_master_sym
 NAS,OPI,OFFICE PROPERTIES INCOME TRUST,오피스 프로퍼티스 인컴 트러스트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPK,OPKO HEALTH INC,옵코 헬스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPNW,OPENWORLD INC,오픈월드,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,OPRA,OPERA LIMITED,오페라(ADR),2,N,,,,unranked_master_symbol_cap_unknown
+NAS,OPRA,OPERA LIMITED,오페라,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPRT,OPORTUN FINANCIAL CORPORATION,오포툰 파이낸셜,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPRX,OPTIMIZERX CORPORATION,옵티마이즈RX,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,OPTH,OPTIMI HEALTH CORP,옵티미 헬스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -3243,7 +3252,7 @@ NAS,RILYT,BRC GP HLDGS INC 6.00% SENIOR NOTES DUE 2028,BRC 그룹 홀딩스 선�
 NAS,RILYZ,BRC GP HLDGS INC 5.25% SENIOR NOTES DUE 31/08/2028,BRC 그룹 홀딩스 선순위채권(2028-08-31 5.250%),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,RIME,ALGORHYTHM HOLDINGS INC,알고리듬 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,RIOT,RIOT PLATFORMS INC,라이엇 플랫폼스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,RITR,REITAR LOGTECH HLDGS LTD,REITAR LOGTECH HLDGS LTD,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,RITR,REITAR LOGTECH HLDGS LTD,레이타르 로그텍 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,RIVN,RIVIAN AUTOMOTIVE INC,리비안 오토모티브,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,RJET,REPUBLIC AIRWAYS HLDGS INC,리퍼블릭 에어웨이즈 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,RKDA,ARCADIA BIOSCIENCES INC,아카디아 바이오사이언시스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -3470,6 +3479,7 @@ NAS,SLNHP,SOLUNA HOLDINGS INC 9% PERP PFD SHS SER A,솔루나 홀딩스 우선�
 NAS,SLRC,SLR INVESTMENT CORP,SLR 인베스트먼트,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,SLS,SELLAS LIFE SCIENCES GROUP INC,셀라스 라이프 사이언시스 그룹,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,SLSN,SOLESENCE INC,솔레센스,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,SLTE,SLATE MEDICINES INC,SLATE MEDICINES INC,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,SLXN,SILEXION THERAPEUTICS CORP,사일렉시온 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,SMBC,SOUTHERN MISSOURI BANCORP,서던 미주리 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,SMCI,SUPER MICRO COMPUTER INC,슈퍼 마이크로 컴퓨터,2,N,,,,unranked_master_symbol_cap_unknown
@@ -3706,7 +3716,7 @@ NAS,TLRY,TILRAY BRANDS INC,틸레이 브랜즈,2,N,,,,unranked_master_symbol_cap
 NAS,TLS,TELOS CORPORATION,텔로스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TLSA,TIZIANA LIFE SCIENCES LTD,티지아나 라이프 사이언시스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TLSI,TRISALUS LIFE SCIENCES INC,트라이살러스 라이프 사이언시스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,TLWR,TALAWAR TX INC,TALAWAR TX INC,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,TLWR,TALAWAR TX INC,탈라워 TX,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TLX,TELIX PHARMACEUTIC SPON ADS EACH REP 1 ORD SHS,텔릭스 파머슈티컬스(ADR),2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TMC,TMC THE METALS CO INC,TMC 더 메탈스 컴퍼니,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TMCI,TREACE MED CONCEPTS INC,트리스 메디컬 컨셉츠,2,N,,,,unranked_master_symbol_cap_unknown
@@ -3746,7 +3756,7 @@ NAS,TRGSU,TRG LATIN AMER ACQUISITIONS CORP UNITS CONS 1 CL A ORD &,TRG LATIN AME
 NAS,TRI,THOMSON-REUTERS CORP,톰슨 로이터,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TRIB,TRINITY BIOTECH PLC SPON ADS EACH REP 600 ORD(R/S),트리니티 바이오테크(ADR),2,Y,IE,,,unranked_master_symbol_cap_unknown
 NAS,TRIP,TRIPADVISOR INC,트립어드바이저,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,TRLN,TREELINE BIOSCIENCES INC,TREELINE BIOSCIENCES INC,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,TRLN,TREELINE BIOSCIENCES INC,트리라인 바이오사이언스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TRMB,TRIMBLE INC,트림블,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TRMD,TORM PLC,TORM,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TRMK,TRUSTMARK CORP,트러스트마크,2,N,,,,unranked_master_symbol_cap_unknown
@@ -3768,7 +3778,7 @@ NAS,TSAT,TELESAT CORP,텔레셋,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TSBK,TIMBERLAND BANCORP,팀버랜드 뱅코프,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TSCO,TRACTOR SUPPLY CO,트랙터 서플라이,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TSEM,TOWER SEMICONDUCTOR LTD,타워 세미컨덕터,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,TSGB,TREASURE GLOBAL INC,TREASURE GLOBAL INC,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,TSGB,TREASURE GLOBAL INC,트레저 글로벌,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TSHA,TAYSHA GENE THERAPIES INC,타이샤 진 테라피스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TSSI,TSS INC,TSS,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,TTAN,SERVICETITAN INC,서비스타이탄,2,N,,,,unranked_master_symbol_cap_unknown
@@ -4134,7 +4144,7 @@ NAS,ZURA,ZURA BIO LIMITED,주라 바이오,2,N,,,,unranked_master_symbol_cap_unk
 NAS,ZVRA,ZEVRA THERAPEUTICS INC,지브러 테라퓨틱스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ZYBT,ZHENGYE BIOTECHNOLOGY HLDG LTD,정예 바이오테크놀로지 홀딩,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ZYME,ZYMEWORKS INC (US),자임웍스,2,N,,,,unranked_master_symbol_cap_unknown
-NAS,ZYMX,JBDI HOLDINGS LTD,JBDI HOLDINGS LTD,2,N,,,,unranked_master_symbol_cap_unknown
+NAS,ZYMX,JBDI HOLDINGS LTD,JBDI 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NAS,ZYN,PTL LIMITED,피티엘,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,A,AGILENT TECHNOLOGIES INC,애질런트 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,AA,ALCOA CORPORATION,알코아,2,N,,,,unranked_master_symbol_cap_unknown
@@ -4484,6 +4494,8 @@ NYS,BML/J,BANK OF AMERICA CORPORATION DEP SHS REP 1/1200 PFD SER 4 USD,뱅크오
 NYS,BML/L,BANK OF AMERICA CORPORATION DEP SHS REP 1/1200TH PRF SERIES,뱅크오브아메리카 우선주 5(변동금리),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,BMNP,BITMINE IMMERSION TECHNOLOGIES INC 9.5 SER A CUM PREF STK,비트마인 9.5% 누적 영구우선주 A,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,BMNR,BITMINE IMMERSION TECHNOLOGIES INC,비트마인 이머전 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,BMO,BANK OF MONTREAL,뱅크 오브 몬트리올,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,BN,BROOKFIELD CORPORATION LTD,브룩필드,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,BNED,BARNES & NOBLE EDUCATION INC,반즈 앤드 노블 에듀케이션,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,BNH,BROOKFIELD FIN INC 4.625% SUB NOTES DUE 16 OCT 2080,브룩필드 파이낸스 후순위채권(2080-10-16 4.625%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,BNJ,BROOK FIN I UK PLC / BROOK FIN INC 4.50% PERPETUAL SUB NOTES,브룩필드 파이낸스 후순위채권(4.500%),2,N,,,,unranked_master_symbol_cap_unknown
@@ -4737,6 +4749,7 @@ NYS,CVEO,CIVEO CORP CDA,시비오,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CVI,CVR ENERGY INC,CVR 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CVLG,COVENANT LOGISTICS GROUP INC,코버넌트 로지스틱스 그룹,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CVNA,CARVANA CO,카바나,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,CVS,CVS HEALTH CORPORATION,CVS 헬스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CVSA,COVISTA INC,COVISTA INC,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CW,CURTISS-WRIGHT CORP,커티스 라이트,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,CWEN,CLEARWAY ENERGY INC,클리어웨이 에너지 C,2,N,,,,unranked_master_symbol_cap_unknown
@@ -4771,7 +4784,6 @@ NYS,DEA,EASTERLY GOVERNMENT PROPERTIES INC,이스털리 거번먼트 프라퍼�
 NYS,DEC,DIVERSIFIED ENGY CO,다이버시파이드 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,DECK,DECKERS OUTDOOR CORP,덱커 아웃도어,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,DEI,DOUGLAS EMMETT INC,더글러스 에밋,2,N,,,,unranked_master_symbol_cap_unknown
-NYS,DELL,DELL TECHNOLOGIES INC,델 테크놀로지스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,DEO,DIAGEO PLC ADR EA REPR 4 ORD GBX28.935185,디아지오(ADR),2,Y,GB,,,unranked_master_symbol_cap_unknown
 NYS,DFH,DREAM FINDERS HOMES INC,드림 파인더스 홈스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,DFIN,DONNELLEY FINANCIAL SOLUTIONS INC,도넬리 파이낸셜 솔루션스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -5296,6 +5308,7 @@ NYS,JPM/L,JPMORGAN CHASE & CO. 4.625% DEP SH RE 1/400TH INT NO CU,제이피모�
 NYS,JPM/M,JPMORGAN CHASE & CO. 4.20% DEP SHS REPSTG 1/400TH PFD SE,제이피모간 체이스 우선주 MM(4.200%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,JXN,JACKSON FINANCIAL INC,잭슨 파이낸셜,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,JXN/A,JACKSON FINANCIAL INC DEP SHS EACH RP 1/1000 INT NON CUM PFD,잭슨 파이낸셜 우선주 A,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,KACQ/UN,KARTOON STUDIOS ACQUISITION CORP UNIT 1 CL A & 1 WT EXP,KARTOON STUDIOS ACQUISITION CORP UNIT 1 CL A & 1 WT EXP,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,KAI,KADANT INC,카단트,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,KB,KB FINANCIAL GROUP INC ADR EACH REPR 1 ORD SHS,KB 파이낸셜 그룹(ADR),2,Y,KR,,,unranked_master_symbol_cap_unknown
 NYS,KBDC,KAYNE ANDERSON BDC INC,카녜이 앤더슨 BDC,2,N,,,,unranked_master_symbol_cap_unknown
@@ -5579,7 +5592,6 @@ NYS,NEE/T,NEXTERA ENERGY INC CORP UNIT 01/11/2029,넥스트에라 에너지 유�
 NYS,NEE/U,NEXTERA ENERGY CAPITAL HLDGS INC 6.5% BDS 01/06/85 USD25,넥스트에라 에너지 캐피털 홀딩스 일반채권(2085-06-01 6.500%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,NEE/V,NEXTERA ENERGY INC CORP UNIT,넥스트에라 에너지 코프 유닛,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,NEE/W,NEXTERA ENERGY CAPITAL HLDGS INC 6.5% BDS 15/04/86 USD1000,넥스트에라 에너지 캐피털 홀딩스 6.5% 채권,2,N,,,,unranked_master_symbol_cap_unknown
-NYS,NET,CLOUDFLARE INC,클라우드플레어,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,NEU,NEWMARKET CORP,뉴마켓,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,NEXA,NEXA RESOURCES S A,넥사 리소시스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,NFG,NATIONAL FUEL GAS CO,내셔널 퓨얼 가스,2,N,,,,unranked_master_symbol_cap_unknown
@@ -6053,7 +6065,7 @@ NYS,SM,SM ENERGY COMPANY,SM 에너지,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMA,SMARTSTOP SELF STORAGE REIT INC,스마트스톱 셀프 스토리지 리츠,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMBK,SMARTFINANCIAL INC,스마트파이낸셜,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMC,SUMMIT MIDSTREAM CORPORATION,서밋 미드스트림,2,N,,,,unranked_master_symbol_cap_unknown
-NYS,SMDS,DS SMITH PLC SPON ADS EACH REP 5 ORD,DS SMITH PLC SPON ADS EACH REP 5 ORD,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,SMDS,DS SMITH PLC SPON ADS EACH REP 5 ORD,DS 스미스 ADR,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMG,SCOTTS MIRACLE-GRO COMPANY,스코츠 미러클 그로,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMHI,SEACOR MARINE HOLDINGS INC,시코 마린 홀딩스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SMP,STANDARD MOTOR PRODUCTS INC,스탠더드 모터 프라덕츠,2,N,,,,unranked_master_symbol_cap_unknown
@@ -6066,7 +6078,6 @@ NYS,SNAP,SNAP INC,스냅,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SNDA,SONIDA SENIOR LIVING INC,소니다 시니어 리빙,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SNDR,SCHNEIDER NATIONAL INC,슈나이더 내셔널,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SNN,SMITH & NEPHEW PLC ADR EACH REPR 2 ORD,스미스 앤드 네퓨(ADR),2,N,,,,unranked_master_symbol_cap_unknown
-NYS,SNOW,SNOWFLAKE INC,스노우플레이크,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SNUS/H,SANTANDER HOLDINGS USA INC DP SH RP 1/1000TH INT NONCUM PER,산탄데르 홀딩스 USA 5.25% 비누적 영구우선주 H,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SNX,TD SYNNEX CORPORATION,TD 시넥스,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SOBO,SOUTH BOW CORPORATION,사우스 보우,2,N,,,,unranked_master_symbol_cap_unknown
@@ -6145,7 +6156,7 @@ NYS,SXT,SENSIENT TECHNOLOGIES CORP,센시언트 테크놀로지스,2,N,,,,unrank
 NYS,SYF,SYNCHRONY FINANCIAL,싱크로니 파이낸셜,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SYF/A,SYNCHRONY FINANCIAL 5.625% DEP REP 1/40TH PRF NON CUM PERP A,싱크로니 파이낸셜 우선주 A(5.625%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,SYF/B,SYNCHRONY FINANCIAL 8.250% DEP REP 1/40TH PRF NON CUM B,싱크로니 파이낸셜 우선주 B(8.250%),2,N,,,,unranked_master_symbol_cap_unknown
-NYS,SYY,SYSCO CORP,시스코,2,N,,,,unranked_master_symbol_cap_unknown
+NYS,SYY,SYSCO HOLDINGS CORPORATION,시스코,2,N,,,,unranked_master_symbol_cap_unknown
 NYS,T/A,AT&T INC 5.000% DEP SHS REP 1/1000 PERP PFD SER A,AT&T 우선주 A(5.000%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,T/C,AT&T INC DEP SHS EACH REP 1/1000TH PERP PFD SER C,AT&T 우선주 C(4.750%),2,N,,,,unranked_master_symbol_cap_unknown
 NYS,TAC,TRANSALTA CORP,트랜스알타,2,N,,,,unranked_master_symbol_cap_unknown
