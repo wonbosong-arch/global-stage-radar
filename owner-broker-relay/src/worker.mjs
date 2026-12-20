@@ -67,13 +67,17 @@ function page(message = "", connectedUntil = null) {
     + "<p class=note>앱키와 시크릿은 메리츠 접근 토큰을 받는 데 한 번만 쓰고 저장하지 않습니다. 연결은 최대 12시간 유지되고, 끝나면 다시 연결합니다. 잔고·외화·주문가능액 조회만 합니다.</p>"
     + "<form method=post action=/disconnect autocomplete=off><label>연결 끊기 (비밀문구)<input name=passphrase type=password required></label><button>연결 끊기</button></form>"
     + "</body></html>";
-  return new Response(html, { headers: { ...relayHeaders, "Content-Type": "text/html; charset=utf-8",
+  // same-origin (not no-referrer) so the browser sends a real Origin on the form post.
+  return new Response(html, { headers: { ...relayHeaders, "Referrer-Policy": "same-origin", "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 }
 
 async function form(request, url) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== url.origin) return null;
+  // Browsers send Origin "null" under some referrer policies; then rely on Sec-Fetch-Site.
+  const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin") return null;
+  if (origin && origin !== "null" && origin !== url.origin) return null;
+  if (origin === "null" && site !== "same-origin") return null;
   if (!(request.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return null;
   const text = await request.text();
   if (text.length > 4096) return null;

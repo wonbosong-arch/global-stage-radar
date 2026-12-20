@@ -72,6 +72,11 @@ try {
   assert.match(home, /연결 안 됨/);
   assert.match(await (await post("/connect", { passphrase: "wrong", app_key: KEY, app_secret: SECRET })).text(), /비밀문구가 맞지 않습니다/);
   assert.match(await (await post("/connect", { passphrase: TOKEN, app_key: KEY, app_secret: SECRET }, { Origin: "https://evil.example.invalid" })).text(), /이 화면에서 보낸 요청만/);
+  // Regression: a real browser on this page may send Origin "null" with Sec-Fetch-Site same-origin.
+  assert.doesNotMatch(await (await post("/connect", { passphrase: "wrong-" + TOKEN, app_key: KEY, app_secret: SECRET }, { Origin: "null", "Sec-Fetch-Site": "same-origin" })).text(), /이 화면에서 보낸 요청만/);
+  assert.match(await (await post("/connect", { passphrase: TOKEN, app_key: KEY, app_secret: SECRET }, { Origin: "null" })).text(), /이 화면에서 보낸 요청만/);
+  assert.match(await (await post("/connect", { passphrase: TOKEN, app_key: KEY, app_secret: SECRET }, { Origin: origin, "Sec-Fetch-Site": "cross-site" })).text(), /이 화면에서 보낸 요청만/);
+  assert.equal((await worker.fetch(new Request(origin + "/"), env)).headers.get("Referrer-Policy"), "same-origin");
   assert.match(await (await post("/connect", { passphrase: TOKEN, app_key: KEY, app_secret: "wrong" })).text(), /인증이 거부/);
   assert.equal(store.size, 0, "nothing stored on a failed connect");
   const connected = await (await connect()).text();
