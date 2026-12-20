@@ -1,10 +1,10 @@
-// Page shell for the private portfolio Site: the small set of builders portfolio.js expects, the three-view menu,
+// Page shell for the private portfolio Site: the small set of builders portfolio.js expects, the two-view menu,
 // the address bar state (?view=, ?id=) and the header search over the GSR watchlist and holdings.
 (() => {
   const main = document.getElementById("main");
   const nav = document.getElementById("navigation");
   const params = new URLSearchParams(location.search);
-  const views = { portfolio: { chosen: null }, orders: { chosen: null }, broker: { chosen: null } };
+  const views = { portfolio: { chosen: null }, orders: { chosen: null } };
   let active = Object.hasOwn(views, params.get("view")) ? params.get("view") : "portfolio";
   views[active].chosen = params.get("id");
 

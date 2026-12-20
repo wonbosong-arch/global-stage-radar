@@ -1,6 +1,6 @@
 // Owner-only `내 포트폴리오` and `주문 관리` on the separate private Site (owner-portfolio-site/README.md).
 // The Site admits only the owner and the Worker checks the owner on every request. Data lives only in this Site's D1
-// row and in this page's memory: nothing is written to browser storage or logs. Plans are never sent to a broker (live orders exist only in broker.js).
+// row and in this page's memory: nothing is written to browser storage or logs. Plans are never sent to a broker.
 (() => {
   const core = portfolioCore;
   // A page restored from the back-forward cache is reloaded so it always asks the Worker who is signed in.
@@ -762,7 +762,7 @@
     const node = app.div("section analysis-page pf-page");
     const head = app.div("pf-head");
     head.append(app.el("h1", "주문 관리", { class: "workspace-heading" }), app.el("span", "실주문 미연결", { class: "pf-badge pf-badge-warn" }));
-    node.append(head, app.el("p", "계획·미리보기 전용입니다. 증권사로 주문을 보내거나 예약·정정·취소하지 않습니다. 분할 일정은 표시용이며 서버가 자동으로 주문하지 않습니다. 실제 주문은 메리츠 주문 메뉴에서 한 건씩 확인해 보냅니다.", { class: "pf-banner" }));
+    node.append(head, app.el("p", "계획·미리보기 전용입니다. 증권사로 주문을 보내거나 예약·정정·취소하지 않습니다. 분할 일정은 표시용이며 서버가 자동으로 주문하지 않습니다.", { class: "pf-banner" }));
     const status = noticeLine();
     if (status) node.append(status);
     const value = valuation(state);
