@@ -66,6 +66,16 @@ the relay's `RELAY_TOKEN`, at least 32 characters). Redirects are not followed; 
 reply is type-checked and reduced to the panel's fields. Without a relay session the panel
 says to connect on the relay. Order transmission is not open.
 
+USD total (owner request 2026-12-21): `메리츠 해외계좌 평가액(USD)` = current cash in every
+currency + holdings valuation, each converted to USD; estimated cash and orderable amounts
+are reference only and never added. Rates come automatically from the ECB euro reference
+rates (one publication per TARGET business day, around 16:00 CET), read as USD crosses
+through `https://api.frankfurter.dev/v2/providers/ecb/rates?base=USD&quotes=…`; only the
+needed currency codes are sent. No manual rate is read. The last automatic rate per
+currency is kept in D1 (`meritz_fx_cache`, migration 0001) and used, labelled `이전 환율`
+with its date, when the source fails. A currency without any rate, or a holding without a
+valuation, is left out and listed (`부분 합계`), never counted as zero.
+
 Run `node owner-broker-relay/build.mjs && node owner-portfolio-site/build.mjs &&
 node owner-portfolio-site/check-meritz.mjs` from the repository root for the checks
 (real relay build, fictional Meritz gateway).

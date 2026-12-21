@@ -71,13 +71,102 @@ async function meritzSnapshot(env) {
   if (!res.ok) throw new MeritzReadError("format");
   return meritzClean(body);
 }
+// ---- USD valuation with automatic FX (owner request 2026-12-21). Source: ECB euro foreign exchange reference rates,
+// published once per TARGET business day around 16:00 CET, read as USD crosses through Frankfurter's ECB provider route.
+// Only currency codes are sent; never account data, quantities or amounts. No manual rate is read or accepted.
+const meritzFxSource = Object.freeze({ name: "ECB 일별 기준환율", via: "Frankfurter", kind: "daily",
+  url: "https://api.frankfurter.dev/v2/providers/ecb/rates" });
+const meritzFxTimeoutMs = 8000;
+async function meritzFxFetch(env, codes) {
+  const url = meritzFxSource.url + "?base=USD&quotes=" + codes.join(",");
+  let res;
+  try {
+    res = await (env.MERITZ_FX_FETCH ?? fetch)(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(meritzFxTimeoutMs),
+      headers: { Accept: "application/json", "User-Agent": "gsr-owner-portfolio/1" } });
+  } catch (error) {
+    throw new Error(error?.name === "TimeoutError" || error?.name === "AbortError" ? "환율 조회 시간 초과" : "환율 출처에 연결하지 못했습니다.");
+  }
+  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error("환율 출처 응답 " + res.status); }
+  let body;
+  try { body = await res.json(); } catch { throw new Error("환율 응답 형식 오류"); }
+  if (!Array.isArray(body)) throw new Error("환율 응답 형식 오류");
+  const rates = new Map();
+  for (const row of body) {
+    if (row?.base !== "USD" || !codes.includes(row.quote) || !(typeof row.rate === "number" && Number.isFinite(row.rate) && row.rate > 0)
+      || typeof row.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) throw new Error("환율 응답 형식 오류");
+    rates.set(row.quote, { rate: row.rate, date: row.date });
+  }
+  return rates;
+}
+// Fresh rates where available; otherwise the last automatic rate for that currency, marked stale; otherwise missing.
+async function meritzFx(env, codes) {
+  const now = new Date().toISOString();
+  let cache = {};
+  try {
+    const row = env.DB ? await env.DB.prepare("SELECT body FROM meritz_fx_cache WHERE id = 1").first() : null;
+    if (row?.body) cache = JSON.parse(row.body) ?? {};
+  } catch { cache = {}; }
+  let fresh = new Map(), error = null;
+  if (codes.length) {
+    try { fresh = await meritzFxFetch(env, codes); }
+    catch (failure) { error = failure.message; }
+  }
+  if (fresh.size) {
+    for (const [code, value] of fresh) cache[code] = { ...value, fetched_at: now };
+    try {
+      if (env.DB) await env.DB.prepare("INSERT INTO meritz_fx_cache(id, body, updated_at) VALUES (1, ?, ?) "
+        + "ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at").bind(JSON.stringify(cache), now).run();
+    } catch { /* the cache is a fallback only */ }
+  }
+  const rates = [];
+  for (const code of codes) {
+    const live = fresh.get(code), old = cache[code];
+    if (live) rates.push({ currency: code, rate: live.rate, date: live.date, fetched_at: now, stale: false });
+    else if (old && typeof old.rate === "number" && old.rate > 0) rates.push({ currency: code, rate: old.rate, date: old.date, fetched_at: old.fetched_at, stale: true });
+  }
+  return { source: meritzFxSource.name, via: meritzFxSource.via, kind: meritzFxSource.kind, url: meritzFxSource.url,
+    fetched_at: codes.length ? now : null, error, rates, missing: codes.filter(code => !rates.some(rate => rate.currency === code)) };
+}
+const meritzRound = value => Math.round(value * 100) / 100;
+// Totals: current cash (all currencies) + holdings valuation, each converted to USD. Estimated cash and orderable amounts
+// are reference only and never added. Anything without a usable rate or valuation is excluded and listed, never zero.
+function meritzUsd(snapshot, fx) {
+  const rate = new Map(fx.rates.map(x => [x.currency, x.rate]));
+  const toUsd = (amount, code) => amount === 0 ? 0 : code === "USD" ? amount : rate.has(code) ? amount / rate.get(code) : null;
+  const excludedCurrencies = new Set(), excludedHoldings = [];
+  let cash = 0, stocks = 0;
+  const currencies = snapshot.currencies.map(x => {
+    const usd = toUsd(x.cash, x.currency);
+    if (usd === null) excludedCurrencies.add(x.currency); else cash += usd;
+    return { ...x, cash_usd: usd === null ? null : meritzRound(usd) };
+  });
+  const holdings = snapshot.holdings.map(x => {
+    const usd = x.value === null ? null : toUsd(x.value, x.currency);
+    if (x.value === null) excludedHoldings.push({ code: x.code, currency: x.currency, reason: "평가액 없음" });
+    else if (usd === null) { excludedHoldings.push({ code: x.code, currency: x.currency, reason: x.currency + " 환율 없음" }); excludedCurrencies.add(x.currency); }
+    else stocks += usd;
+    return { ...x, value_usd: usd === null ? null : meritzRound(usd) };
+  });
+  holdings.sort((a, b) => (b.value_usd ?? -Infinity) - (a.value_usd ?? -Infinity) || a.code.localeCompare(b.code));
+  return { ...snapshot, currencies, holdings, fx, usd: { cash: meritzRound(cash), holdings: meritzRound(stocks), total: meritzRound(cash + stocks),
+    partial: excludedCurrencies.size > 0 || excludedHoldings.length > 0, excluded_currencies: [...excludedCurrencies].sort(), excluded_holdings: excludedHoldings } };
+}
+function meritzFxNeeds(snapshot) {
+  const codes = new Set();
+  for (const x of snapshot.currencies) if (x.cash !== 0) codes.add(x.currency);
+  for (const x of snapshot.holdings) if (x.value !== null && x.value !== 0) codes.add(x.currency);
+  codes.delete("USD");
+  return [...codes].sort();
+}
+
 async function meritzHandler(request, env, summaryOnly) {
   if (request.method !== "GET") return json({ error: "읽기 전용입니다." }, 405);
   if (request.headers.get("Sec-Fetch-Site") === "cross-site") return json({ error: "사이트 안에서만 조회할 수 있습니다." }, 403);
   const enabled = meritzConfiguration(env);
   if (summaryOnly || !enabled) return json({ status: enabled ? "ready" : "unconfigured" });
   try {
-    return json(await meritzSnapshot(env));
+    const snapshot = await meritzSnapshot(env);
+    return json(meritzUsd(snapshot, await meritzFx(env, meritzFxNeeds(snapshot))));
   } catch (error) {
     const failure = error instanceof MeritzReadError ? error : new MeritzReadError("format");
     // Diagnostics only: the kind. Never the token, the relay reply or balances.
