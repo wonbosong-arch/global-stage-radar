@@ -34,12 +34,14 @@ const env = {
 const id = "1797638400-" + "a".repeat(40);
 const put = (key, value) => objects.set(key, typeof value === "string" ? new TextEncoder().encode(value) : value);
 const us = "us-research/NAS:RBRK", tokyo = "japan-research/TSE:7203", unstarred = "us-research/NYS:OLD";
+const conflicting = "us-research/NAS:WRONG";
 const daily = Array.from({ length: 600 }, (_, index) => [new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString().slice(0, 10),
   95, 96, 94, 95, 1000]);
 put("current.json", JSON.stringify({ id }));
 put("snapshots/" + id + "/catalog.json.gz", gzipSync(JSON.stringify({ as_of: "2026-12-19T00:00:00+00:00", rows: [
-  { id: us, symbol: "RBRK", exchange: "NAS", currency: "USD", display_name: "Rubrik", price_available: true, last_daily_date: "2026-08-23" },
-  { id: tokyo, symbol: "7203", exchange: "TSE", currency: "JPY", price_available: true },
+  { id: us, symbol: "RBRK", exchange: "NAS", currency: null, display_name: "Rubrik", price_available: true, last_daily_date: "2026-08-23" },
+  { id: tokyo, symbol: "7203", exchange: "TSE", price_available: true },
+  { id: conflicting, symbol: "WRONG", exchange: "NAS", currency: "CAD", price_available: true },
   { id: unstarred, symbol: "OLD", exchange: "NYS", currency: "USD", price_available: true },
 ] })));
 const shard = key => "snapshots/" + id + "/bars-" + createHash("sha256").update(key).digest("hex").slice(0, 2) + ".json.gz";
@@ -50,6 +52,7 @@ const level = (user, asset, pivot) => sqlite.prepare("INSERT INTO favorite_level
 const star = (user, asset) => sqlite.prepare("INSERT INTO favorites(user_id, asset_id) VALUES (?, ?)").run(user, asset);
 star("owner", us); level("owner", us, 100);
 star("owner", tokyo); level("owner", tokyo, 3000);
+star("owner", conflicting); level("owner", conflicting, 100);
 level("owner", unstarred, 50);                         // a confirmed level kept after removing the star
 star("owner", "us-research/NAS:AUTO");                 // starred, automatic candidate only (no confirmed row)
 star("viewer:abc", us); level("viewer:abc", us, 80);   // another account
@@ -65,7 +68,8 @@ const call = async (path, method = "GET", body) => {
 assert.equal((await invoke("watch")).status, 403);
 assert.equal((await invoke("watch", { headers: { "oai-authenticated-user-email": "owner@example.invalid" } })).status, 403);
 
-// Only the owner's starred US assets with a confirmed pivot, with their latest 500 saved daily bars.
+// Only the owner's starred US assets with a confirmed pivot, even when the US listing omits currency.
+// A missing currency on a non-US venue or an explicitly contradictory currency is never accepted.
 const watch = await call("watch");
 assert.equal(watch.status, 200);
 assert.equal(watch.body.snapshot_id, id);
