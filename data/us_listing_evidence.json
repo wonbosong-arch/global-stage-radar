@@ -1,0 +1,237 @@
+{
+ "note": "Official evidence for ended, renamed or transferred US listings, joined to the automatic check in us_listing_status.py. An entry alone never ends a listing. See docs/us-listing-status.md.",
+ "events": [
+  {
+   "listing": "NYS:CBZ",
+   "name": "CBIZ INC",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/944148/000119312526442819/d65130d8k.htm",
+   "note": "Grant Thornton Advisors affiliate; cash merger"
+  },
+  {
+   "listing": "NYS:UTZ",
+   "name": "UTZ BRANDS INC",
+   "reason": "merger",
+   "effective_date": "2026-11-20",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1739566/000119312526470261/d165801d8k.htm",
+   "note": "Intersnack; cash merger"
+  },
+  {
+   "listing": "NAS:PCRX",
+   "name": "PACIRA BIOSCIENCES INC",
+   "reason": "merger",
+   "effective_date": "2026-11-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1396814/000114036126044354/ef20085678_8k.htm",
+   "note": "Viatris"
+  },
+  {
+   "listing": "NYS:HZO",
+   "name": "MARINEMAX INC",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1057060/000119312526483675/d194454d8k.htm",
+   "note": "Safe Harbor Marinas affiliate"
+  },
+  {
+   "listing": "NAS:PSNL",
+   "name": "PERSONALIS INC",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1527753/000119312526483844/d168910d8k.htm",
+   "note": "Tempus AI"
+  },
+  {
+   "listing": "NYS:ITGR",
+   "name": "INTEGER HOLDINGS CORPORATION",
+   "reason": "merger",
+   "effective_date": "2026-11-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1114483/000095010326017597/dp256691_8k.htm",
+   "note": "KKR funds"
+  },
+  {
+   "listing": "NYS:DV",
+   "name": "DOUBLEVERIFY HLDGS INC",
+   "reason": "merger",
+   "effective_date": "2026-11-30",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1819928/000110465926132642/tm2630612d1_8k.htm",
+   "note": "Neptune BidCo US"
+  },
+  {
+   "listing": "NAS:TECH",
+   "name": "BIO-TECHNE CORP",
+   "reason": "merger",
+   "effective_date": "2026-12-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/842023/000114036126046493/ef20086889_8k.htm",
+   "note": "Merck KGaA"
+  },
+  {
+   "listing": "NYS:BOW",
+   "name": "BOWHEAD SPECIALTY HLDGS INC",
+   "reason": "merger",
+   "effective_date": "2026-11-30",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/2002473/000162828026076185/bow-20261130.htm",
+   "note": "American Family Mutual"
+  },
+  {
+   "listing": "NAS:DSGR",
+   "name": "DISTRIBUTION SOLUTIONS GROUP I",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/703604/000119312526483088/d121289d8k.htm",
+   "note": "LKCM Headwater affiliate"
+  },
+  {
+   "listing": "NAS:NWE",
+   "name": "NORTHWESTERN ENERGY GROUP INC",
+   "reason": "merger",
+   "effective_date": "2026-11-16",
+   "successor": "NYS:HZN",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-815",
+   "note": "0.98 HZN share per NWE share"
+  },
+  {
+   "listing": "NYS:BKH",
+   "name": "BLACK HILLS CORP",
+   "reason": "ticker_change",
+   "effective_date": "2026-11-16",
+   "successor": "NYS:HZN",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1130464/000110465926127601/tm2629827d1_8k.htm",
+   "note": "Renamed Bright Horizon Energy; CUSIP unchanged"
+  },
+  {
+   "listing": "NYS:LXP",
+   "name": "LXP INDUSTRIAL TRUST",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/910108/000110465926121376/tm2628722d1_8k.htm",
+   "note": "Leopard REIT"
+  },
+  {
+   "listing": "NAS:ROKU",
+   "name": "ROKU INC",
+   "reason": "merger",
+   "effective_date": "2026-11-09",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1428439/000119312526451874/d181620d8k.htm",
+   "note": "Fox Corporation"
+  },
+  {
+   "listing": "NYS:BIPC",
+   "name": "BROOKFIELD INFRASTRUCTURE CORP",
+   "reason": "share_exchange",
+   "effective_date": "2026-11-23",
+   "successor": "NYS:BIP",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001788348/000087666126000947/ruleprovisionnotice.htm",
+   "note": "One BIP Inc. share per BIPC share"
+  },
+  {
+   "listing": "NYS:KVUE",
+   "name": "KENVUE INC",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm",
+   "note": "Kimberly-Clark"
+  },
+  {
+   "listing": "NYS:HLT",
+   "name": "HILTON WORLDWIDE HOLDINGS INC",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-05",
+   "successor": "NAS:HLT",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001585689/000158568926000045/hlt-20261020.htm",
+   "note": "NYSE to Nasdaq, same ticker"
+  },
+  {
+   "listing": "NYS:GM",
+   "name": "GENERAL MOTORS CO",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-17",
+   "successor": "NAS:GM",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001467858/000119312526432602/d53522d8k.htm",
+   "note": "NYSE to Nasdaq, same ticker"
+  },
+  {
+   "listing": "NYS:AES",
+   "name": "AES CORP",
+   "reason": "merger",
+   "effective_date": "2026-12-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/874761/000087666126000979/ruleprovisionnotice.htm",
+   "note": "GIP and EQT investor group"
+  },
+  {
+   "listing": "NYS:OGN",
+   "name": "ORGANON & CO",
+   "reason": "merger",
+   "effective_date": "2026-12-11",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1821825/000119312526493929/d269449d8k.htm",
+   "note": "Sun Pharma"
+  },
+  {
+   "listing": "NYS:RAMP",
+   "name": "LIVERAMP HOLDINGS INC",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/733269/000110465926121353/tm2628592d27_8k.htm",
+   "note": "Publicis"
+  },
+  {
+   "listing": "NYS:VAL",
+   "name": "VALARIS LTD",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "successor": "NYS:RIG",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/314808/000114036126046401/ef20086777_8k.htm",
+   "note": "Transocean"
+  },
+  {
+   "listing": "NYS:BNT",
+   "name": "BROOKFIELD WEALTH SOLUTIONS LTD",
+   "reason": "share_exchange",
+   "effective_date": "2026-12-03",
+   "successor": "NYS:BN",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1837429/000087666126000988/0000876661-26-000988-index.htm",
+   "note": "Brookfield corporate simplification; NYSE Form 25 filed 2026-12-03"
+  },
+  {
+   "listing": "NAS:INDV",
+   "name": "INDIVIOR PHARMACEUTICALS INC",
+   "reason": "ticker_change",
+   "effective_date": "2026-11-03",
+   "successor": "NAS:SUPN",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-742",
+   "note": "Renamed Supernus, Inc. after merging Supernus Pharmaceuticals"
+  },
+  {
+   "listing": "NYS:CFR",
+   "name": "CULLEN FROST BANKERS",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-12",
+   "successor": "AMS:CFR",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/39263/000003926326000057/cfr-20261029.htm",
+   "note": "NYSE to TXSE, same ticker (KIS AMS route)"
+  },
+  {
+   "listing": "NAS:IRDM",
+   "name": "IRIDIUM COMMUNICATIONS INC",
+   "reason": "merger",
+   "effective_date": "2026-12-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1418819/000095010326019386/dp258758_8k.htm",
+   "note": "Rocket Lab"
+  },
+  {
+   "listing": "NYS:MSGS",
+   "name": "MADISON SQUARE GARDEN SPORTS CORP",
+   "reason": "ticker_change",
+   "successor": "NYS:MSGK",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1636519/000119312526434274/d178604d8k.htm",
+   "note": "Renamed MSG Knickerbockers Corp."
+  }
+ ],
+ "reused_tickers": {
+  "SUPN": {
+   "effective_date": "2026-11-03",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-742",
+   "note": "Until 2026-10-30 SUPN was Supernus Pharmaceuticals; from 2026-11-03 it is the former Indivior (INDV)."
+  }
+ }
+}

@@ -90,6 +90,8 @@ CSV templates are in `data/`. Price history should include each stock and the be
   refreshed. A temporarily failed or truncated eligibility source must not remove
   normal listings in bulk; keep the last verified list. Removed listings are not
   replaced by new additions without approval.
+- Ended, renamed and transferred US listings, and repeated closes without trading, follow
+  [US listing status](docs/us-listing-status.md).
 - Preserve previously saved data and original observation dates. Flag retained
   history as stale when the expected completed session is missing and withhold
   new Stage-2 signals. See [Sites publication and recovery](sites/README.md#data-flow).

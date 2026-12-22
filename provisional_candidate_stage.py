@@ -12,7 +12,9 @@ import numpy as np
 import pandas as pd
 
 from stage_engine import stage_data_freshness_status, weekly_bars, weekly_stage_metrics
-from us_listing_events import reviewed_listing_end
+from us_listing_events import (
+    US_VENUES, apply_listing_transfers, drop_carried_closes, reviewed_listing_end, trim_reused_history,
+)
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_REPORT = ROOT / "data" / "stock_candidate_coverage_report.csv"
@@ -72,6 +74,10 @@ def build_provisional_stage_report(
     frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else frame["date"].max().normalize()
+    if "exchange" in candidates and "name" in candidates:
+        candidates = apply_listing_transfers(candidates, as_of.date())
+        us_symbols = candidates.loc[candidates.exchange.isin(US_VENUES), "symbol"].astype(str).str.strip().str.upper()
+        frame = trim_reused_history(drop_carried_closes(frame, us_symbols))
     latest_dates = frame.groupby("symbol")["date"].max().to_dict()
     daily_by_symbol = {
         str(symbol): group.sort_values("date").copy()

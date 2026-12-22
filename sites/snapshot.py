@@ -43,8 +43,11 @@ from sites.dashboard import build_dashboard, stage_series
 from sites.study_bases import apply_study_entries, bucket_reader
 from sites.market_caps import apply_market_caps, read_private as read_market_caps, status_entry
 from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
-from unified_stock_explorer import ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns
+from unified_stock_explorer import (
+    ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns, unified_stock_rows,
+)
 from us_research_dashboard import approved_classification, comparison_rows
+from us_listing_events import reviewed_listing_end
 from us_research_snapshot import input_versions, load_or_build
 from weekly_briefing import stage_summary, weekly_snapshot
 
@@ -62,6 +65,7 @@ FIELDS = (
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "broker_tradable", "index_membership", "rs_basis",
+    "previous_listing", "listing_status", "listing_end_date", "listing_end_reason", "listing_successor",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
@@ -146,7 +150,51 @@ def bars(frame):
 
 
 def identifier(scope, row):
-    return scope + "/" + asset_id(row)
+    # A stock that only changed venue keeps its first ID, so favorites and levels stay attached.
+    previous = row.get("previous_listing")
+    return scope + "/" + (previous if isinstance(previous, str) and previous else asset_id(row))
+
+
+def ended_listing_rows(buckets, report, history, histories, now):
+    """Ended US listings with their real price history, kept apart from every current list.
+
+    Favorites and study tracking still read them; the screener, rankings, RS Rating, MTT, new study
+    candidates and alerts only read `rows`.
+    """
+    ended, symbols = unified_stock_rows(report.iloc[:0], report, history, ended_only=True)
+    if not symbols:
+        return []
+    ended["asset_type_norm"] = "stock"
+    ended = add_histories(buckets, "us-research", ended, histories)
+    ended["data_stale"] = True
+    ended["stage_label"] = "상장 종료 · 판정 보류"
+    for column in ("ret26_pct", "ret1y_pct", "rs_market_26w_pct", "rs_sector_26w_pct", "market_rs_26w_pct", "sector_rs_26w_pct"):
+        ended[column] = float("nan")
+    rows = wire_rows(ended)
+    for row in rows:
+        event = reviewed_listing_end(row["symbol"], row["exchange"], row["name"], "stock", now.date())
+        row.update(stage2_candidate=False, stage2_new_entry=False, stage2_research_comparable=False,
+                   breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None, study_status="stale",
+                   listing_status=event.status, listing_end_date=event.effective.isoformat(),
+                   listing_end_reason=event.reason or None, listing_successor=event.successor or None)
+    return rows
+
+
+def listing_check_status(data):
+    """Compact record of the daily listing check for the status page and MCP."""
+    path = data / "us_listing_status.json"
+    if not path.exists():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        failed = saved.get("status") != "ok"
+        return {"updated_at_utc": saved.get("checked_at_utc"), "latest_date": str(saved["directory"]["created_at"])[:10],
+                "status": saved.get("status"), "source": saved["directory"]["source_url"], "error_count": int(failed),
+                "counts": saved.get("counts", {}), "exception_counts": saved.get("exception_counts", {}),
+                "exceptions": [{"listing": item["listing"], "reason": item["reason"]} for item in saved.get("exceptions", [])[:60]]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"::warning::US listing check status unreadable ({type(error).__name__})")
+        return None
 
 
 def forming_week_high(daily, last_week):
@@ -559,6 +607,8 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     catalog["coverage"].update(discovery_counts(rows))
     catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
+    if listing_check := listing_check_status(data):
+        statuses["us_listing"] = listing_check
     if market_caps is not None:
         table, cap_status = market_caps
         coverage = apply_market_caps(rows, table)
@@ -637,6 +687,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     }
     research = add_histories(buckets, "us-research", research, research_histories)
     research["scope"] = "us-research"
+    ended_rows = [] if completed_market else ended_listing_rows(buckets, report, history, research_histories, now)
 
     japan_data = pd.read_csv(data / "japan_candidate_prices.csv", dtype={"symbol": str})
     if japan_private is not None:
@@ -739,6 +790,8 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         "operating_assets": len(operating),
         "us_operating_stocks": int((operating.asset_type_norm.eq("stock") & operating.exchange.isin(["NAS", "NYS", "AMS"])).sum()),
         "us_research_rows": len(research),
+        "us_listings_ended": len(ended_rows),
+        "us_listings_transferred": sum(bool(row["previous_listing"]) for row in research_rows),
         "us_research_histories": int(research.price_available.sum()),
         "us_research_stage_comparable": len(candidate),
         "japan_research_histories": int(japan.price_available.sum()),
@@ -791,6 +844,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             "china_notes": china_notes,
         },
         "rows": rows,
+        "ended_listings": ended_rows,
         "etf_constituents": etf_links,
     }
     catalog["sources"]["universe_rosters"] = universe_rosters(topix, china_stocks)

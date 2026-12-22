@@ -1141,6 +1141,7 @@ const collectionJobs = {
   japan_operating_prices: ["일본 운영 가격", "평일 17:30", 84],
   japan_candidate_prices: ["일본 연구 후보", "평일 17:30", 84],
   china_candidate_prices: ["본토 연구 파일 · 기존 저장", "평일 18:30", 84],
+  us_listing: ["미국 상장 상태 점검", "월~토 07:00", 60],
   candidate_collection: ["후보 발굴", "월요일 07:00", 200],
   market_caps: ["시가총액 (KIS)", "일요일 09:30", 200],
   large_cap_review_intake: ["대형주 검토", "월요일 07:00", 200],
@@ -1328,7 +1329,8 @@ function sourceRows() {
         && row.breakout_watch_status === "watch" && numeric(row.breakout_price) && numeric(row.breakout_gap_pct)
       : advancing(row.stage_label) && (row.stage2_candidate ?? legacyStages2.includes(row.stage_label))));
   if (active === "pension") return catalog.rows.filter(row => row.scope === "pension");
-  if (active === "favorites") return catalog.rows.filter(row => favorites.has(row.id));
+  // Ended listings leave every current list; a starred one stays readable in the favorites menu.
+  if (active === "favorites") return [...catalog.rows, ...(catalog.ended_listings ?? [])].filter(row => favorites.has(row.id));
   if (active === "search") return catalog.rows;
   if (active === "markets") return catalog.rows.filter(isMarketMenuAsset);
   return catalog.rows.filter(row => category(row) === active);
@@ -2118,7 +2120,10 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (active === "markets" && isHongKongIndex(row) && (numeric(row.ret26_pct) || numeric(row.ret1y_pct))) {
     details.push("수익률 HKD 기준");
   }
-  if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
+  if (row.listing_status) {
+    details.push("기존 상장 거래 종료 " + date(row.listing_end_date)
+      + (row.listing_successor ? " · 관련 종목 " + row.listing_successor.split(":").at(-1) : ""));
+  } else if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
   if (isNewEntry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("신규 진입");
   if (isReentry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("재진입");
   if (row.stage2_rs_new_qualification && !row.data_stale) details.push("RS 조건 신규 충족");

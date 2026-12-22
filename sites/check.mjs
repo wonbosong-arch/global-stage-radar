@@ -95,6 +95,8 @@ async function loadSnapshot() {
     rows: [{ id, symbol: "SPY", scope: "operating", price_available: true,
       stage_label: "Stage 2B-", stage_weeks: 42, stage2_candidate: false, stage2_new_entry: false },
       { id: chinaId, symbol: "510300", scope: "china-research", price_available: true, stage2_new_entry: true }],
+    ended_listings: [{ id: "us-research/NYS:ENDED", symbol: "ENDED", name: "Ended Inc", exchange: "NYS", scope: "us-research",
+      price_available: true, data_stale: true, listing_status: "listing_ended", listing_end_date: "2026-01-20" }],
   };
   const weekly = ["2026-01-09", "2026-01-16", "2026-01-23"].map((date, index) =>
     [date, 100 + index, 101 + index, 99 + index, 100 + index, 1000, null, null]);
@@ -203,6 +205,15 @@ assert.deepEqual(await rpc("tools/list", undefined, "/api/site-tools"), toolList
 const found = await rpc("tools/call", { name: "search_market_assets", arguments: { query: "SPY", scope: "operating", limit: 10 } });
 const market = JSON.parse(found.content[0].text).rows.find(row => row.symbol === "SPY");
 assert.ok(market?.price_available);
+if (!bundle) {
+  // An ended listing reaches the page for the favorites menu only; MCP search and status never show it.
+  assert.equal(catalog.ended_listings[0].symbol, "ENDED");
+  assert.equal(catalog.rows.some(row => row.symbol === "ENDED"), false);
+  const ended = await rpc("tools/call", { name: "search_market_assets", arguments: { query: "ENDED", limit: 10 } });
+  assert.equal(JSON.parse(ended.content[0].text).rows.length, 0);
+  const status = await rpc("tools/call", { name: "market_data_status", arguments: {} });
+  assert.equal(status.content[0].text.includes("ENDED"), false);
+}
 assert.deepEqual(market, catalog.rows.find(row => row.id === market.id));
 const toolArgs = { name: "search_market_assets", arguments: {
   query: "SPY", scope: "operating", stage: market.stage_label ?? undefined, limit: 10,

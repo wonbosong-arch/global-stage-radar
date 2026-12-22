@@ -17,7 +17,9 @@ from nasdaq_single_source import mapping_packets
 from us_etf_subindustry_review import find_etf_alternative, verified_specialist_etf
 from stage_engine import relative_return_difference, volume_confirmation
 from us_kis_evidence_readiness import assess_candidates
-from us_listing_events import reviewed_listing_end
+from us_listing_events import (
+    apply_listing_transfers, drop_carried_closes, reviewed_listing_end, trim_reused_history,
+)
 from us_research_chart_identity import REVIEWED_ADR_CHART_SIZE_SOURCES, reviewed_chart_identity
 from us_research_chart_review import chart_price_review
 from us_stage_connection_plan import (
@@ -119,6 +121,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
     if completed_week and supplement is not None and "fetched_at_utc" in supplement:
         observed = pd.to_datetime(supplement.fetched_at_utc, utc=True, errors="coerce", format="mixed")
         supplement = supplement.loc[~observed.gt(now)]
+    registry = apply_listing_transfers(registry, as_of.date())
     us, existing_report, held = research_identities(registry, existing_report)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     packets = {}
@@ -165,6 +168,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         prices[column] = pd.to_numeric(prices[column], errors="coerce")
     # Conflicting duplicates within an input still fail the replay validator.
     prices = prices.drop_duplicates(PRICE_COLS)
+    prices = trim_reused_history(drop_carried_closes(prices, us.symbol))
     replay = OfflineStageReplay(
         prices, as_of, required_session=scheduled_session_date("NAS", now) if completed_week else None,
     )
@@ -189,7 +193,10 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         if not size_pass:
             reasons.append("market_cap_below_1b_or_missing")
         identity = identities[symbol]
-        identity_pass = identity["identity_basis"] == "kis_master_consistent"
+        # The exchange directory confirmed the same stock at its new venue; only a missing (never a
+        # conflicting) KIS master row is covered by that evidence.
+        identity_pass = identity["identity_basis"] == "kis_master_consistent" or bool(
+            row["previous_listing"] and identity["identity_basis"] == "missing_kis_master")
         if not identity_pass:
             reasons.append("kis_identity_review_required")
         # A blank sector ETF is "not linked" (market-only RS); an assigned one must be valid.
@@ -234,6 +241,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
                 rs.append(relative_return_difference(weekly, bw, 26).iloc[-1]
                           if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
+            "previous_listing": row["previous_listing"],
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],
             "suggested_sector_benchmark": mapping["sector_benchmark"],
             "verified_specialist_etf": verified_specialist_etf(packet, market_cap_usd=cap, has_price=not daily.empty),

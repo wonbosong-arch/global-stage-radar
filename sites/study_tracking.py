@@ -336,7 +336,8 @@ def register(ledger, catalog, snapshot_id, *, source, now):
     for row in rows:
         if not is_tracked_candidate(row):
             continue
-        listing = asset_id(row)
+        # A venue transfer continues the record of the first listing.
+        listing = row.get("previous_listing") or asset_id(row)
         peak = _day(row.get("study_peak_date"))
         resistance = _number(row.get("study_breakout_price"))
         close = _number(row.get("close"))
@@ -383,7 +384,8 @@ def register(ledger, catalog, snapshot_id, *, source, now):
 def series_index(catalog, bars, as_of):
     """Daily series by row ID plus benchmark series by ticker (operating first)."""
     by_id, by_symbol = {}, {}
-    rows = sorted(catalog["rows"], key=lambda row: row.get("scope") != "operating")
+    # Ended listings are no longer candidates, but open records keep their final prices.
+    rows = sorted([*catalog["rows"], *catalog.get("ended_listings", ())], key=lambda row: row.get("scope") != "operating")
     for row in rows:
         saved = bars.get(row.get("id"))
         if not saved:

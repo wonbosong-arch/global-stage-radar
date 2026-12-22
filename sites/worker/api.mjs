@@ -557,7 +557,7 @@ async function searchAssets(args, env) {
 async function callTool(name, args, env) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new HttpError(400, "도구 입력을 확인하세요.");
   if (name === "market_data_status") {
-    const { rows, ...status } = await data(env);
+    const { rows, ended_listings, ...status } = await data(env);
     return status;
   }
   if (name === "search_market_assets") {
@@ -691,7 +691,7 @@ async function ownerWatchlist(request, env) {
     data(env).catch(() => null),
   ]);
   const confirmed = new Map(levels.results.map(level => [level.asset_id, level]));
-  const rows = new Map((catalog?.rows ?? []).map(row => [row.id, row]));
+  const rows = new Map([...(catalog?.rows ?? []), ...(catalog?.ended_listings ?? [])].map(row => [row.id, row]));
   const items = starred.results.map(({ asset_id, added_at }) => {
     const row = rows.get(asset_id);
     const level = confirmed.get(asset_id) ?? null;
