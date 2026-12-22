@@ -503,12 +503,17 @@ def main() -> int:
     report["refresh_attempt_requested_symbols"] = refresh_status.get("requested_symbols", "")
     report["refresh_attempt_fresh_data_symbol_count"] = refresh_status.get("fresh_data_symbol_count", "")
     report["refresh_attempt_run_level_failed"] = run_level_failed
+    deferred_outcome = (
+        "deferred_kis_authentication"
+        if refresh_status.get("stop_reason") == "kis_authentication_unavailable"
+        else "deferred_time_budget"
+    )
     report["refresh_attempt_outcome"] = report["symbol"].map(
         lambda s: "refresh_run_failed"
         if run_level_failed
         else "fresh_data_returned"
         if s in fresh_symbols
-        else "deferred_time_budget"
+        else deferred_outcome
         if s in deferred_symbols
         else listing_outcomes[s]
         if s in listing_outcomes

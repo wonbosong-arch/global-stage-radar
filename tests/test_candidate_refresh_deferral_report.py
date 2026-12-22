@@ -10,7 +10,7 @@ import pandas as pd
 import candidate_coverage_audit as audit
 
 
-def check_partial_refresh_report(schema):
+def check_partial_refresh_report(schema, stop_reason=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / 'data').mkdir()
@@ -30,6 +30,9 @@ def check_partial_refresh_report(schema):
             'errors': [{'symbol': 'FAILED', 'error': 'timeout'},
                        *([{'symbol': 'DEFERRED', 'error': 'refresh_deferred_time_budget'}] if schema == 1 else [])],
         }
+        if stop_reason:
+            status['stop_reason'] = stop_reason
+        deferred_outcome = 'deferred_kis_authentication' if stop_reason else 'deferred_time_budget'
         (root / 'data/candidate_daily_prices_status.json').write_text(json.dumps(status))
         output = root / 'report.csv'
         argv = ['audit', '--candidates', str(root / 'candidates.csv'),
@@ -47,14 +50,14 @@ def check_partial_refresh_report(schema):
         result = pd.read_csv(output).set_index('symbol')
         assert result['refresh_attempt_outcome'].to_dict() == {
             'FRESH': 'fresh_data_returned', 'FAILED': 'request_failed',
-            'DEFERRED': 'deferred_time_budget', 'UNKNOWN': 'not_confirmed_in_latest_attempt',
+            'DEFERRED': deferred_outcome, 'UNKNOWN': 'not_confirmed_in_latest_attempt',
             'ADDED': 'not_confirmed_in_latest_attempt',
             'SKIPPED': 'unsupported_retry_cooldown',
         }
         assert result['refresh_attempt_error_count'].eq(1).all()
         assert result['refresh_attempt_deferred_count'].eq(1).all()
         assert result.loc['ADDED', 'refresh_attempt_outcome_detail'] == 'candidate_added_after_latest_attempt'
-        assert result.loc['DEFERRED', 'refresh_attempt_outcome_detail'] == 'deferred_time_budget'
+        assert result.loc['DEFERRED', 'refresh_attempt_outcome_detail'] == deferred_outcome
         assert result.index[result['latest_attempt_kis_response_observed']].tolist() == ['FRESH']
 
 
@@ -63,3 +66,6 @@ class CandidateDeferralReportTests(unittest.TestCase):
         for schema in (1, 2):
             with self.subTest(schema=schema):
                 check_partial_refresh_report(schema)
+
+    def test_authentication_deferral_is_not_reported_as_time_budget(self):
+        check_partial_refresh_report(2, 'kis_authentication_unavailable')
