@@ -10,7 +10,7 @@ China/Japan ETF review snapshots and the active daily snapshot remain separate.
 Scheduling state lives in the existing `candidate_daily_prices_status.json`:
 `collection_state` records each symbol's last attempt, last success, outcome and
 listing route. `pending_symbols` records a checkpoint's unfinished tail;
-`deferred_symbols` records symbols unattempted when the time budget expires.
+`deferred_symbols` records symbols not attempted before a budget or authentication stop.
 Legacy deferrals recorded only inside `errors` are also understood.
 
 1. Missing histories that have never been attempted enter first.
@@ -23,7 +23,13 @@ therefore cannot block the rest of the tail. Explicit unsupported-route errors
 wait 30 days, with immediate retry eligibility when the route changes. Empty
 responses, authentication, throttling and transient failures are not permanent
 unsupported classifications. Existing provider throttles, page counts and bounded
-retries are retained; collection does not add concurrency or API retries.
+provider retries are retained. A transient KIS token failure allows one retry of
+the same candidate after the shared issuance-reservation interval, if the budget
+permits. If the retry fails (or the token error is not retriable), the collector
+keeps completed prices, records the affected candidate as failed, and defers the
+unattempted tail with `stop_reason: kis_authentication_unavailable`. The workflow
+reports incomplete; an authentication failure cannot pass the Sites publication
+gate. A same-slot retry reuses validated completed candidates.
 
 The 900-second budget stops **starting** new symbols. An in-flight request can
 finish its bounded provider retries before final publication. Every 25 attempted
