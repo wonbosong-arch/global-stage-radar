@@ -47,7 +47,11 @@ class ResearchStockSnapshot:
 
     @property
     def chart_count(self):
-        return len(self._positions)
+        """Count charts offered in current lists; ended listings keep bars but are not listed."""
+        if "data_status" not in self._report:
+            return len(self._positions)
+        ended = self._report.loc[self._report.data_status.isin(ENDED_STATUSES), "symbol"]
+        return len(set(self._positions) - set(ended))
 
     @cached_property
     def _year_returns(self):

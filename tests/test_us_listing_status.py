@@ -2,9 +2,13 @@
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
+import unittest
 
 import pandas as pd
-import pytest
+try:
+    import pytest
+except ImportError:
+    raise unittest.SkipTest("pytest-only listing status regressions")
 
 import us_listing_events as events
 import us_listing_status as check
