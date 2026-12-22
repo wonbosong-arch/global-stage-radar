@@ -34,7 +34,7 @@ const env = {
 const id = "1797638400-" + "a".repeat(40);
 const put = (key, value) => objects.set(key, typeof value === "string" ? new TextEncoder().encode(value) : value);
 const us = "us-research/NAS:RBRK", tokyo = "japan-research/TSE:7203", unstarred = "us-research/NYS:OLD";
-const conflicting = "us-research/NAS:WRONG";
+const conflicting = "us-research/NAS:WRONG", moved = "us-research/NYS:GM", carried = "us-research/NYS:HALT";
 const daily = Array.from({ length: 600 }, (_, index) => [new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString().slice(0, 10),
   95, 96, 94, 95, 1000]);
 put("current.json", JSON.stringify({ id }));
@@ -42,6 +42,8 @@ put("snapshots/" + id + "/catalog.json.gz", gzipSync(JSON.stringify({ as_of: "20
   { id: us, symbol: "RBRK", exchange: "NAS", currency: null, display_name: "Rubrik", price_available: true, last_daily_date: "2026-08-23" },
   { id: tokyo, symbol: "7203", exchange: "TSE", price_available: true },
   { id: conflicting, symbol: "WRONG", exchange: "NAS", currency: "CAD", price_available: true },
+  { id: moved, symbol: "GM", exchange: "NAS", price_available: true, previous_listing: "NYS:GM", listing_transfer_pending: true },
+  { id: carried, symbol: "HALT", exchange: "NYS", price_available: true, quote_carried: true },
   { id: unstarred, symbol: "OLD", exchange: "NYS", currency: "USD", price_available: true },
 ] })));
 const shard = key => "snapshots/" + id + "/bars-" + createHash("sha256").update(key).digest("hex").slice(0, 2) + ".json.gz";
@@ -53,6 +55,8 @@ const star = (user, asset) => sqlite.prepare("INSERT INTO favorites(user_id, ass
 star("owner", us); level("owner", us, 100);
 star("owner", tokyo); level("owner", tokyo, 3000);
 star("owner", conflicting); level("owner", conflicting, 100);
+star("owner", moved); level("owner", moved, 80);
+star("owner", carried); level("owner", carried, 20);
 level("owner", unstarred, 50);                         // a confirmed level kept after removing the star
 star("owner", "us-research/NAS:AUTO");                 // starred, automatic candidate only (no confirmed row)
 star("viewer:abc", us); level("viewer:abc", us, 80);   // another account
@@ -78,6 +82,11 @@ assert.equal(watch.body.assets[0].bars.length, 500);
 assert.deepEqual(watch.body.assets[0].bars.at(-1), daily.at(-1));
 assert.equal(watch.body.assets[0].ref_close, 95);
 assert.equal(watch.body.assets[0].last_daily_date, "2026-08-23");
+
+// An unverified new venue and a quote that only repeats an old close never alert; the owner's star and level remain.
+assert.deepEqual(watch.body.blocked, [{ asset_id: moved, reason: "listing_transfer_unverified" },
+  { asset_id: carried, reason: "no_valid_recent_quote" }]);
+assert.equal(sqlite.prepare("SELECT count(*) AS n FROM favorite_levels WHERE asset_id IN (?, ?)").get(moved, carried).n, 2);
 
 // One claim per key; a release (failed send) frees it; a sent key stays claimed; an unsent stale claim is taken over.
 const key = "pivot:2026-12-21:" + us;

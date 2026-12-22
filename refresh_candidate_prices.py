@@ -14,6 +14,7 @@ from kis_auth import KISError, RESERVATION_SECONDS, TokenStoreError
 from kis_provider import KISOverseasPrices
 from kis_domestic_provider import KISDomesticPrices
 from market_data import completed_bar_cutoff_date, scheduled_session_date
+from us_listing_events import apply_listing_transfers, transfer_confirmed
 from candidate_refresh_state import (
     collection_plan, classify_failure, publish_snapshot, read_collection_status,
     update_symbol_state, validate_prices,
@@ -117,6 +118,23 @@ def merge_listing_transfer_history(
     return combined, rows_added
 
 
+def transferred_listing_bars(bars, previous, symbol, effective):
+    """New-venue bars from the transfer on, once they continue the saved price of the same security.
+
+    The saved pre-transfer history is never replaced. Without a real trade there, or with a break in
+    the price level, the new route is unverified and nothing is saved.
+    """
+    current = bars[bars["date"].ge(effective)].sort_values("date")
+    prior = previous[previous["symbol"].eq(symbol) & previous["date"].lt(effective)]
+    if not current.empty and not transfer_confirmed(pd.concat([prior, current], ignore_index=True), symbol, effective):
+        raise ListingTransferMismatch(f"{symbol} new-venue bars do not continue the saved history")
+    return current
+
+
+class ListingTransferMismatch(Exception):
+    """The new venue's prices do not continue the saved listing."""
+
+
 def history_pages_for_candidate(symbol: str, prior_row_counts: dict[str, int], max_pages_new: int = 3) -> int:
     """Fetch more history only for candidates whose stored history is below the Stage gate."""
     normalized = str(symbol).strip().upper()
@@ -185,8 +203,11 @@ def main() -> int:
     active = set(universe["symbol"].str.strip().str.upper())
     candidates = candidates[candidates["activation_status"].eq("pending_review")].copy()
     candidates["symbol"] = candidates["symbol"].str.strip().str.upper()
-    candidates = candidates[~candidates["symbol"].isin(active)].drop_duplicates("symbol")
     started_at_utc = datetime.now(timezone.utc)
+    candidates = apply_listing_transfers(
+        candidates, started_at_utc.astimezone(ZoneInfo("America/New_York")).date()
+    )
+    candidates = candidates[~candidates["symbol"].isin(active)].drop_duplicates("symbol")
     budget_seconds = float(os.environ.get("CANDIDATE_REFRESH_BUDGET_SECONDS", "0"))
     if budget_seconds < 0 or not math.isfinite(budget_seconds):
         raise ValueError("CANDIDATE_REFRESH_BUDGET_SECONDS must be finite and nonnegative")
@@ -329,6 +350,8 @@ def main() -> int:
                 bars, {row.symbol: exchange_by_symbol[row.symbol]}, now_kst
             )
             bars = validate_prices(bars, symbol=row.symbol)
+            if row.transfer_effective and not bars.empty:
+                bars = transferred_listing_bars(bars, previous, row.symbol, row.transfer_effective)
             if bars.empty:
                 outcome = "no_data"
                 errors.append({"symbol": row.symbol, "category": outcome, "error": (
@@ -357,7 +380,8 @@ def main() -> int:
                 })
         except Exception as exc:
             auth_failure = is_kis_auth_failure(exc)
-            outcome = "authentication_failed" if auth_failure else classify_failure(exc)
+            outcome = ("authentication_failed" if auth_failure else "listing_transfer_unverified"
+                       if isinstance(exc, ListingTransferMismatch) else classify_failure(exc))
             if auth_failure:
                 stop_reason = "kis_authentication_unavailable"
                 deferred_symbols = planned_symbols[i + 1:]

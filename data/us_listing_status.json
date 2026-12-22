@@ -1,0 +1,553 @@
+{
+ "schema_version": 1,
+ "status": "ok",
+ "checked_at_utc": "2026-12-22T15:02:25.019000+00:00",
+ "directory": {
+  "source_url": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
+  "created_at": "2026-12-22T08:03:00-05:00",
+  "securities": 13270
+ },
+ "counts": {
+  "listed": 2344,
+  "reviewed_before": 5,
+  "listing_transferred": 3,
+  "listing_ended": 21,
+  "ticker_changed": 3
+ },
+ "exception_counts": {
+  "listed_name_differs": 5,
+  "listing_end_pending": 1,
+  "other_venue_identity_review": 1,
+  "no_trade_while_listed": 1
+ },
+ "new_events": [],
+ "removed_events": [],
+ "events": {
+  "NAS:DSGR": {
+   "name": "DISTRIBUTION SOLUTIONS GROUP I",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "last_trade_date": "2026-11-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/703604/000119312526483088/d121289d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:INDV": {
+   "name": "INDIVIOR PHARMACEUTICALS INC",
+   "status": "ticker_changed",
+   "reason": "ticker_change",
+   "effective_date": "2026-11-03",
+   "last_trade_date": "2026-11-02",
+   "successor": "NAS:SUPN",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-742",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:IRDM": {
+   "name": "IRIDIUM COMMUNICATIONS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-17",
+   "last_trade_date": "2026-12-16",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1418819/000095010326019386/dp258758_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:NWE": {
+   "name": "NORTHWESTERN ENERGY GROUP INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-16",
+   "last_trade_date": "2026-11-13",
+   "successor": "NYS:HZN",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-815",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:PCRX": {
+   "name": "PACIRA BIOSCIENCES INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-17",
+   "last_trade_date": "2026-11-16",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1396814/000114036126044354/ef20085678_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:PSNL": {
+   "name": "PERSONALIS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "last_trade_date": "2026-11-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1527753/000119312526483844/d168910d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:ROKU": {
+   "name": "ROKU INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-09",
+   "last_trade_date": "2026-11-06",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1428439/000119312526451874/d181620d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NAS:TECH": {
+   "name": "BIO-TECHNE CORP",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-02",
+   "last_trade_date": "2026-12-01",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/842023/000114036126046493/ef20086889_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:AES": {
+   "name": "AES CORP",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-02",
+   "last_trade_date": "2026-12-01",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/874761/000087666126000979/ruleprovisionnotice.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:BIPC": {
+   "name": "BROOKFIELD INFRASTRUCTURE CORP",
+   "status": "listing_ended",
+   "reason": "share_exchange",
+   "effective_date": "2026-11-23",
+   "last_trade_date": "2026-11-20",
+   "successor": "NYS:BIP",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001788348/000087666126000947/ruleprovisionnotice.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:BKH": {
+   "name": "BLACK HILLS CORP",
+   "status": "ticker_changed",
+   "reason": "ticker_change",
+   "effective_date": "2026-11-16",
+   "last_trade_date": "2026-11-13",
+   "successor": "NYS:HZN",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1130464/000110465926127601/tm2629827d1_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:BNT": {
+   "name": "BROOKFIELD WEALTH SOLUTIONS LTD",
+   "status": "listing_ended",
+   "reason": "share_exchange",
+   "effective_date": "2026-12-03",
+   "last_trade_date": "2026-12-02",
+   "successor": "NYS:BN",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1837429/000087666126000988/0000876661-26-000988-index.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:BOW": {
+   "name": "BOWHEAD SPECIALTY HLDGS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-30",
+   "last_trade_date": "2026-11-27",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/2002473/000162828026076185/bow-20261130.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:CBZ": {
+   "name": "CBIZ INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "last_trade_date": "2026-10-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/944148/000119312526442819/d65130d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:CFR": {
+   "name": "CULLEN FROST BANKERS",
+   "status": "listing_transferred",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-12",
+   "last_trade_date": "2026-11-11",
+   "successor": "AMS:CFR",
+   "successor_name": "Cullen/Frost Bankers, Inc. Common Stock",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/39263/000003926326000057/cfr-20261029.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:DV": {
+   "name": "DOUBLEVERIFY HLDGS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-30",
+   "last_trade_date": "2026-11-27",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1819928/000110465926132642/tm2630612d1_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:GM": {
+   "name": "GENERAL MOTORS CO",
+   "status": "listing_transferred",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-17",
+   "last_trade_date": "2026-11-16",
+   "successor": "NAS:GM",
+   "successor_name": "General Motors Company - Common Stock",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001467858/000119312526432602/d53522d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:HLT": {
+   "name": "HILTON WORLDWIDE HOLDINGS INC",
+   "status": "listing_transferred",
+   "reason": "exchange_transfer",
+   "effective_date": "2026-11-05",
+   "last_trade_date": "2026-11-04",
+   "successor": "NAS:HLT",
+   "successor_name": "Hilton Worldwide Holdings Inc. - Common Stock",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001585689/000158568926000045/hlt-20261020.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:HZO": {
+   "name": "MARINEMAX INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "last_trade_date": "2026-11-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1057060/000119312526483675/d194454d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:ITGR": {
+   "name": "INTEGER HOLDINGS CORPORATION",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-17",
+   "last_trade_date": "2026-11-16",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1114483/000095010326017597/dp256691_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:KVUE": {
+   "name": "KENVUE INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "last_trade_date": "2026-10-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:LXP": {
+   "name": "LXP INDUSTRIAL TRUST",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "last_trade_date": "2026-10-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/910108/000110465926121376/tm2628722d1_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:MSGS": {
+   "name": "MADISON SQUARE GARDEN SPORTS CORP",
+   "status": "ticker_changed",
+   "reason": "ticker_change",
+   "effective_date": "2026-10-27",
+   "last_trade_date": "2026-10-26",
+   "successor": "NYS:MSGK",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1636519/000119312526434274/d178604d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:OGN": {
+   "name": "ORGANON & CO",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-11",
+   "last_trade_date": "2026-12-10",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1821825/000119312526493929/d269449d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:RAMP": {
+   "name": "LIVERAMP HOLDINGS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-02",
+   "last_trade_date": "2026-10-30",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/733269/000110465926121353/tm2628592d27_8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:UTZ": {
+   "name": "UTZ BRANDS INC",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-11-20",
+   "last_trade_date": "2026-11-19",
+   "successor": "",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1739566/000119312526470261/d165801d8k.htm",
+   "detected_on": "2026-12-22"
+  },
+  "NYS:VAL": {
+   "name": "VALARIS LTD",
+   "status": "listing_ended",
+   "reason": "merger",
+   "effective_date": "2026-12-01",
+   "last_trade_date": "2026-11-30",
+   "successor": "NYS:RIG",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/314808/000114036126046401/ef20086777_8k.htm",
+   "detected_on": "2026-12-22"
+  }
+ },
+ "listing_exclusions": {
+  "NAS:DSGR": {
+   "name": "DISTRIBUTION SOLUTIONS GROUP I",
+   "status": "listing_ended",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/703604/000119312526483088/d121289d8k.htm",
+   "successor": ""
+  },
+  "NAS:INDV": {
+   "name": "INDIVIOR PHARMACEUTICALS INC",
+   "status": "ticker_changed",
+   "effective_date": "2026-11-03",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-742",
+   "successor": "NAS:SUPN"
+  },
+  "NAS:IRDM": {
+   "name": "IRIDIUM COMMUNICATIONS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-12-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1418819/000095010326019386/dp258758_8k.htm",
+   "successor": ""
+  },
+  "NAS:NWE": {
+   "name": "NORTHWESTERN ENERGY GROUP INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-16",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-815",
+   "successor": "NYS:HZN"
+  },
+  "NAS:PCRX": {
+   "name": "PACIRA BIOSCIENCES INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1396814/000114036126044354/ef20085678_8k.htm",
+   "successor": ""
+  },
+  "NAS:PSNL": {
+   "name": "PERSONALIS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1527753/000119312526483844/d168910d8k.htm",
+   "successor": ""
+  },
+  "NAS:ROKU": {
+   "name": "ROKU INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-09",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1428439/000119312526451874/d181620d8k.htm",
+   "successor": ""
+  },
+  "NAS:TECH": {
+   "name": "BIO-TECHNE CORP",
+   "status": "listing_ended",
+   "effective_date": "2026-12-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/842023/000114036126046493/ef20086889_8k.htm",
+   "successor": ""
+  },
+  "NYS:AES": {
+   "name": "AES CORP",
+   "status": "listing_ended",
+   "effective_date": "2026-12-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/874761/000087666126000979/ruleprovisionnotice.htm",
+   "successor": ""
+  },
+  "NYS:BIPC": {
+   "name": "BROOKFIELD INFRASTRUCTURE CORP",
+   "status": "listing_ended",
+   "effective_date": "2026-11-23",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001788348/000087666126000947/ruleprovisionnotice.htm",
+   "successor": "NYS:BIP"
+  },
+  "NYS:BKH": {
+   "name": "BLACK HILLS CORP",
+   "status": "ticker_changed",
+   "effective_date": "2026-11-16",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1130464/000110465926127601/tm2629827d1_8k.htm",
+   "successor": "NYS:HZN"
+  },
+  "NYS:BNT": {
+   "name": "BROOKFIELD WEALTH SOLUTIONS LTD",
+   "status": "listing_ended",
+   "effective_date": "2026-12-03",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1837429/000087666126000988/0000876661-26-000988-index.htm",
+   "successor": "NYS:BN"
+  },
+  "NYS:BOW": {
+   "name": "BOWHEAD SPECIALTY HLDGS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-30",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/2002473/000162828026076185/bow-20261130.htm",
+   "successor": ""
+  },
+  "NYS:CBZ": {
+   "name": "CBIZ INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/944148/000119312526442819/d65130d8k.htm",
+   "successor": ""
+  },
+  "NYS:CFR": {
+   "name": "CULLEN FROST BANKERS",
+   "status": "listing_transferred",
+   "effective_date": "2026-11-12",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/39263/000003926326000057/cfr-20261029.htm",
+   "successor": "AMS:CFR"
+  },
+  "NYS:DV": {
+   "name": "DOUBLEVERIFY HLDGS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-30",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1819928/000110465926132642/tm2630612d1_8k.htm",
+   "successor": ""
+  },
+  "NYS:GM": {
+   "name": "GENERAL MOTORS CO",
+   "status": "listing_transferred",
+   "effective_date": "2026-11-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001467858/000119312526432602/d53522d8k.htm",
+   "successor": "NAS:GM"
+  },
+  "NYS:HLT": {
+   "name": "HILTON WORLDWIDE HOLDINGS INC",
+   "status": "listing_transferred",
+   "effective_date": "2026-11-05",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001585689/000158568926000045/hlt-20261020.htm",
+   "successor": "NAS:HLT"
+  },
+  "NYS:HZO": {
+   "name": "MARINEMAX INC",
+   "status": "listing_ended",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1057060/000119312526483675/d194454d8k.htm",
+   "successor": ""
+  },
+  "NYS:ITGR": {
+   "name": "INTEGER HOLDINGS CORPORATION",
+   "status": "listing_ended",
+   "effective_date": "2026-11-17",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1114483/000095010326017597/dp256691_8k.htm",
+   "successor": ""
+  },
+  "NYS:KVUE": {
+   "name": "KENVUE INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm",
+   "successor": ""
+  },
+  "NYS:LXP": {
+   "name": "LXP INDUSTRIAL TRUST",
+   "status": "listing_ended",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/910108/000110465926121376/tm2628722d1_8k.htm",
+   "successor": ""
+  },
+  "NYS:MSGS": {
+   "name": "MADISON SQUARE GARDEN SPORTS CORP",
+   "status": "ticker_changed",
+   "effective_date": "2026-10-27",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1636519/000119312526434274/d178604d8k.htm",
+   "successor": "NYS:MSGK"
+  },
+  "NYS:OGN": {
+   "name": "ORGANON & CO",
+   "status": "listing_ended",
+   "effective_date": "2026-12-11",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1821825/000119312526493929/d269449d8k.htm",
+   "successor": ""
+  },
+  "NYS:RAMP": {
+   "name": "LIVERAMP HOLDINGS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-02",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/733269/000110465926121353/tm2628592d27_8k.htm",
+   "successor": ""
+  },
+  "NYS:UTZ": {
+   "name": "UTZ BRANDS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-11-20",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/1739566/000119312526470261/d165801d8k.htm",
+   "successor": ""
+  },
+  "NYS:VAL": {
+   "name": "VALARIS LTD",
+   "status": "listing_ended",
+   "effective_date": "2026-12-01",
+   "source_url": "https://www.sec.gov/Archives/edgar/data/314808/000114036126046401/ef20086777_8k.htm",
+   "successor": "NYS:RIG"
+  }
+ },
+ "reused_tickers": {
+  "SUPN": {
+   "effective_date": "2026-11-03",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-742",
+   "note": "Until 2026-10-30 SUPN was Supernus Pharmaceuticals; from 2026-11-03 it is the former Indivior (INDV)."
+  }
+ },
+ "exceptions": [
+  {
+   "listing": "NYS:PCG",
+   "name": "PG&E CORP",
+   "reason": "listed_name_differs",
+   "directory_name": "Pacific Gas & Electric Co. Common Stock"
+  },
+  {
+   "listing": "NYS:MOD",
+   "name": "MODINE MANUFACTURING CO",
+   "reason": "listed_name_differs",
+   "directory_name": "Modexus Solutions, Inc. Common Stock"
+  },
+  {
+   "listing": "NYS:HR",
+   "name": "HRTI LLC",
+   "reason": "listed_name_differs",
+   "directory_name": "Healthcare Realty Trust Incorporated Common Stock"
+  },
+  {
+   "listing": "NAS:MKTX",
+   "name": "MARKETAXESS HLDGS INC",
+   "reason": "listing_end_pending",
+   "last_trade_date": "2026-12-18",
+   "sessions": 1
+  },
+  {
+   "listing": "NYS:CWT",
+   "name": "CALIFORNIA WATER SERVICE GROUP",
+   "reason": "listed_name_differs",
+   "directory_name": "Watermark Utilities Common Stock"
+  },
+  {
+   "listing": "AMS:NG",
+   "name": "NOVAGOLD RESOURCES INC",
+   "reason": "other_venue_identity_review",
+   "directory_name": "NovaGold Corp Voting Common Stock",
+   "venue": "NYS",
+   "last_trade_date": "2026-12-01",
+   "sessions": 14
+  },
+  {
+   "listing": "NYS:PBT",
+   "name": "PERMIAN BASIN ROYALTY TRUST",
+   "reason": "listed_name_differs",
+   "directory_name": "PBT Land and Minerals, Inc. Class A Common Stock"
+  },
+  {
+   "listing": "AMS:OGCP",
+   "name": "EMPIRE STATE REALTY OP LIM PARTNER",
+   "reason": "no_trade_while_listed",
+   "last_trade_date": "2026-12-18",
+   "sessions": 1
+  }
+ ]
+}

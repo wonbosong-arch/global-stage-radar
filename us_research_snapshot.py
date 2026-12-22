@@ -14,6 +14,7 @@ import pandas as pd
 import pyarrow
 
 from market_data import completed_bar_cutoff_date
+from us_listing_events import STATUS_PATH
 
 
 INPUT_FILES = (
@@ -28,6 +29,11 @@ def input_versions(data_dir):
     for name in INPUT_FILES:
         info = (data_dir / name).stat()
         versions.append((name, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
+    # Ended and transferred listings change the result without any price file changing.
+    listing_status = data_dir / STATUS_PATH.name
+    if listing_status.exists():
+        info = listing_status.stat()
+        versions.append((listing_status.name, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
     return tuple(versions)
 
 

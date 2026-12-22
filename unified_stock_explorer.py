@@ -10,6 +10,7 @@ from functools import cached_property
 import pandas as pd
 
 from stage_engine import weekly_bars
+from us_listing_events import ENDED_STATUSES
 
 
 def stock_one_year_returns(prices: pd.DataFrame) -> pd.Series:
@@ -46,7 +47,11 @@ class ResearchStockSnapshot:
 
     @property
     def chart_count(self):
-        return len(self._positions)
+        """Count charts offered in current lists; ended listings keep bars but are not listed."""
+        if "data_status" not in self._report:
+            return len(self._positions)
+        ended = self._report.loc[self._report.data_status.isin(ENDED_STATUSES), "symbol"]
+        return len(set(self._positions) - set(ended))
 
     @cached_property
     def _year_returns(self):
@@ -82,13 +87,14 @@ def research_chart_weekly(daily: pd.DataFrame, as_of):
 
 
 def unified_stock_rows(operating: pd.DataFrame, report: pd.DataFrame,
-                       research_prices: pd.DataFrame):
+                       research_prices: pd.DataFrame, *, ended_only: bool = False):
     """Return UI rows and *research-only* symbols with safe saved price history.
 
     The operational frame is not mutated. Exact symbol overlap keeps the
     operational row and chart; a symbol conflict cannot create a second chart
     selection with the same key. Candidate identity holds have no price bars
     after the existing research_identities guard and are never resurrected here.
+    Ended listings leave every current list; ``ended_only`` returns just those rows.
     """
     active = operating.copy()
     active["analysis_scope"] = "운영"
@@ -97,6 +103,8 @@ def unified_stock_rows(operating: pd.DataFrame, report: pd.DataFrame,
 
     safe_prices = set(research_prices["symbol"].dropna().astype(str).str.strip().str.upper())
     pending = report.copy()
+    if "data_status" in pending:
+        pending = pending.loc[pending.data_status.isin(ENDED_STATUSES) == ended_only].copy()
     pending["symbol"] = pending["symbol"].astype(str).str.strip().str.upper()
     duplicated = set(pending.loc[pending.symbol.duplicated(keep=False), "symbol"])
     # Fail closed if an upstream snapshot inadvertently contains nonunique

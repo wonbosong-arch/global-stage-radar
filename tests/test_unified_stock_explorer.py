@@ -159,3 +159,17 @@ def test_missing_native_fields_and_identity_held_prices_do_not_fabricate_groups(
     assert list(result.symbol) == ["SAFE"]
     assert result.iloc[0].sector == ""
 
+
+
+def test_chart_count_matches_current_list_without_ended_listings():
+    prices = pd.DataFrame({
+        "symbol": ["AAA", "GONE"],
+        "date": pd.to_datetime(["2026-12-21", "2026-11-30"]),
+        "close": [102.0, 50.0],
+    })
+    report = pd.DataFrame({"symbol": ["AAA", "GONE"], "review_note": ["", ""],
+                           "data_status": ["current", "listing_ended"]})
+    snapshot = ResearchStockSnapshot(report, prices)
+
+    assert snapshot.chart_count == 1
+    assert len(snapshot.daily_for("GONE")) == 1

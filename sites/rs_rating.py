@@ -23,6 +23,7 @@ import sys
 import time
 
 from favorite_assets import asset_id
+from us_listing_events import LISTING_ENDS
 
 SCHEMA = "gsr-rs-rating/1"
 FORMULA_VERSION = "gsr-rs-v1"
@@ -38,7 +39,7 @@ MISSING_AFTER_SESSIONS = 5  # a held session is closed as missing once this many
 ABSENT_MAX = 0.02  # roster members missing from a snapshot (unverified) tolerated before the market is held
 REVISION_REMOVAL_MAX = 0.10  # share of the roster a verified member-list change may remove without review
 EVENTS_FILE = "rs_rating_universe_events.json"
-STATUS_FILES = ("candidate_daily_prices_status.json", "daily_prices_status.json")
+STATUS_FILES = ("candidate_daily_prices_status.json", "daily_prices_status.json", "us_listing_status.json")
 SPLIT_TOLERANCE = 0.015
 TIE_DIGITS = 10
 MAX_OBJECT_BYTES = 15 * 1024 * 1024  # the Site writer accepts 16 MiB per object
@@ -113,7 +114,8 @@ def split_like(previous, current):
 class Closes:
     """Positive saved daily closes of one listing, sorted by date."""
 
-    def __init__(self, daily, unavailable=False, confirmed_moves=()):
+    def __init__(self, daily, unavailable=False, confirmed_moves=(), name=""):
+        self.name = str(name or "").strip().upper()  # tells a reused ticker from the ended security
         # `unavailable`: the snapshot has no usable saved history for the listing (it failed the
         # shared history validation, e.g. trading-suspension gaps), distinct from a missing close.
         self.unavailable = unavailable
@@ -246,12 +248,14 @@ def eligible_universe(catalog, bars, moves=None):
         market = EXCHANGE_MARKET.get(str(row.get("exchange") or "").upper())
         if (row.get("asset_type_norm") != "stock" or market is None or row.get("broker_tradable") is False):
             continue
+        if row.get("listing_transfer_pending") is True:
+            continue  # joins only after a real trade at the new venue continues its history
         listing = asset_id(row)
         if listing in universe[market]:
             continue
         saved = bars.get(row.get("id")) or {}
         universe[market][listing] = Closes(saved.get("daily"), unavailable=row.get("price_available") is False,
-                                           confirmed_moves=moves.get(listing, ()))
+                                           confirmed_moves=moves.get(listing, ()), name=row.get("name"))
     return universe
 
 
@@ -366,31 +370,63 @@ def decode(payload, schema=SCHEMA):
 # Daily update
 
 
+def status_exclusions(root):
+    """`listing_exclusions` entries of the saved collection status files as (key, event) pairs."""
+    for name in STATUS_FILES:
+        try:
+            events = json.loads((Path(root) / "data" / name).read_text(encoding="utf-8")).get("listing_exclusions") or {}
+        except (ValueError, OSError, AttributeError):
+            continue
+        for key, event in events.items():
+            try:
+                date.fromisoformat(event["effective_date"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            yield key, event
+
+
+def excluded_listings(key, event, by_symbol):
+    """The exact listings an exclusion covers. Entries keyed by ticker alone (older status files) name no
+    exchange: it comes from the reviewed listing ends, else the ticker must have a single other listing."""
+    if ":" in key:
+        return [key]
+    if event.get("exchange"):
+        return [f"{event['exchange']}:{key}"]
+    reviewed = [f"{exchange}:{symbol}" for exchange, symbol in LISTING_ENDS if symbol == key]
+    others = [listing for listing in by_symbol.get(key, ()) if listing != event.get("successor")]
+    return reviewed or (others if len(others) == 1 else [])
+
+
 def verified_removals(root, market, listings):
     """Removals backed by an existing verified record: `listing_exclusions` in the saved
-    collection status files (listing ended or transferred, with effective date and source)."""
+    collection status files (listing ended or transferred, with effective date and source).
+    Only the ended exchange and ticker is removed, never the same ticker at another venue."""
     found = {}
     if market != "us" or root is None:
         return found
+    listings = set(listings)
     by_symbol = {}
     for listing in listings:
         by_symbol.setdefault(listing.split(":", 1)[-1], []).append(listing)
-    for name in STATUS_FILES:
-        path = Path(root) / "data" / name
-        if not path.exists():
-            continue
-        try:
-            events = json.loads(path.read_text(encoding="utf-8")).get("listing_exclusions") or {}
-        except (ValueError, OSError):
-            continue
-        for symbol, event in events.items():
-            try:
-                effective = date.fromisoformat(event["effective_date"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            for listing in by_symbol.get(symbol, ()):
-                found[listing] = {"effective": effective.isoformat(), "source": "listing_exclusions:" + event.get("status", "")}
+    for key, event in status_exclusions(root):
+        for listing in listings.intersection(excluded_listings(key, event, by_symbol)):
+            found[listing] = {"effective": event["effective_date"], "name": str(event.get("name") or "").upper(),
+                              "source": "listing_exclusions:" + event.get("status", "")}
     return found
+
+
+def transfer_inclusions(root, market, universe):
+    """Verified inclusions of transferred stocks at their new venue, from the transfer date.
+
+    `eligible_universe` leaves out a transfer until its quotes are confirmed, so a listing in
+    `universe` is already verified."""
+    if market != "us" or root is None:
+        return []
+    return [{"market": market, "type": "include", "listing": event["successor"], "effective": event["effective_date"],
+             "source_url": event["source_url"]}
+            for key, event in status_exclusions(root)
+            if event.get("status") == "listing_transferred" and event.get("source_url") and event.get("successor") in universe
+            and event["successor"].split(":")[-1] == key.split(":")[-1]]
 
 
 def reviewed_events(root, market):
@@ -503,8 +539,9 @@ def update_roster(document, universe, as_of, listed, removals, events):
     """
     roster = migrate_roster(document, universe)
     today = as_of.isoformat()
+    included = {event["listing"] for event in events if event["type"] == "include" and event["effective"] <= today}
     for listing in sorted(universe):
-        if listing not in roster:
+        if listing not in roster and listing not in included:  # an inclusion opens its own dated period below
             roster[listing] = {"periods": [{"from": today, "kind": "snapshot"}]}
             log_change(document, today, listing, "added", source="snapshot")
     # Reviewed exclusions (records and events). One superseded by a later verified inclusion is ignored.
@@ -519,7 +556,14 @@ def update_roster(document, universe, as_of, listed, removals, events):
         period = member["periods"][-1]
         if period["kind"] == "verified_include" and record["effective"] <= period["from"]:
             continue
+        # The ticker now belongs to another security: end the old membership, start the new one today.
+        reused = bool(listing in universe and record.get("name") and universe[listing].name
+                      and universe[listing].name != record["name"])
+        if reused and period.get("from") is not None and period["from"] > record["effective"]:
+            continue
         close_period(document, today, listing, member, record["effective"], record["source"])
+        if reused:
+            open_period(document, today, roster, listing, today, "reused_ticker:" + universe[listing].name)
     for event in events:
         if event["type"] != "include" or event["effective"] > today:
             continue
@@ -574,7 +618,7 @@ def update_actual(document, market, universe, as_of, snapshot, now, *, listed=No
     start = date.fromisoformat(document["actual_start"])
     document["universe"] = {"size": len(universe)}
     removals = verified_removals(root, market, [*universe, *(document.get("roster") or ())])
-    roster = update_roster(document, universe, as_of, listed, removals, reviewed_events(root, market))
+    roster = update_roster(document, universe, as_of, listed, removals, [*reviewed_events(root, market), *transfer_inclusions(root, market, universe)])
     calendar = market_sessions(market, start, latest)
     for position, session in enumerate(calendar):
         key = session.isoformat()

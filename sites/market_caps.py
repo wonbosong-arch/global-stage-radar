@@ -20,6 +20,8 @@ import time
 
 import pandas as pd
 
+from us_listing_events import apply_listing_transfers
+
 KEY = "market_caps.csv.gz"
 STATUS_KEY = "market_caps_status.json"
 PATH = "/uapi/overseas-price/v1/quotations/price-detail"
@@ -49,6 +51,7 @@ def us_universe(data):
     """US stocks the project collects or discovers: reviewed candidates plus the KIS master stocks."""
     candidates = pd.read_csv(data / "stock_universe_candidates.csv", dtype=str).fillna("")
     candidates = candidates[candidates.exchange.isin(["NAS", "NYS", "AMS"])]
+    candidates = apply_listing_transfers(candidates, datetime.now(timezone.utc).date())
     master = pd.read_csv(data / "unranked_us_stock_master.csv", dtype=str).fillna("")
     master = master[master.master_security_type.eq("2") & ~master.english_name.str.contains(NON_COMMON)]
     pairs = {(row.exchange, row.symbol.strip()) for row in candidates.itertuples() if row.symbol.strip()}

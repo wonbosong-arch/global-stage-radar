@@ -464,6 +464,68 @@ class RosterPeriodTest(unittest.TestCase):
             self.assertFalse(rs.is_open(docs["actual"]["roster"]["NAS:S03"]))
             self.assertEqual(len(docs["actual"]["roster"]["NAS:S03"]["periods"]), 1)
 
+    def test_transfer_replaces_only_the_old_venue_and_joins_from_its_first_session(self):
+        early = [d for d in DAYS if d <= date(2026, 3, 18)]
+        old = {k: daily(early, growth=0.0002 * i) for i, k in enumerate(market(50))}
+        old["NYS:S03"] = old.pop("NAS:S03")
+        event = {"name": "MOVED INC", "status": "listing_transferred", "effective_date": "2026-03-20",
+                 "successor": "NAS:S03", "source_url": SOURCE}
+        for key in ("NYS:S03", "S03"):  # the current file and an older file keyed by ticker alone
+            with self.subTest(key=key), TemporaryDirectory() as folder:
+                docs = self.step({}, old, date(2026, 3, 18), root=events_root(folder, []))
+                root = events_root(folder, [], {key: event})
+                # Unconfirmed new venue: neither listing is in the population, and nothing is counted as missing.
+                locked = {k: v for k, v in market(50).items() if k != "NAS:S03"}
+                pending = self.step(docs, locked, date(2026, 3, 24), root=root)
+                self.assertNotIn("NAS:S03", pending["actual"]["roster"])
+                self.assertEqual(self.sizes(pending)["2026-03-24"], 49)
+                # Confirmed: the new listing is a member from the transfer date; confirmed sessions stay as they were.
+                done = self.step(pending, market(50), date(2026, 3, 31), root=root)
+                roster = done["actual"]["roster"]
+                self.assertEqual([(p.get("from"), p.get("until")) for p in roster["NYS:S03"]["periods"]], [(None, "2026-03-20")])
+                self.assertEqual([(p.get("from"), p.get("until"), p["kind"]) for p in roster["NAS:S03"]["periods"]],
+                                 [("2026-03-20", None, "verified_include")])
+                last = done["actual"]["sessions"]["2026-03-31"]
+                self.assertEqual(last["population_size"], 50)
+                self.assertIn("NAS:S03", rs.members_of(done["actual"], last))
+                self.assertEqual(done["actual"]["sessions"]["2026-03-24"], pending["actual"]["sessions"]["2026-03-24"])
+                self.assertEqual(done["actual"]["sessions"]["2026-03-18"], docs["actual"]["sessions"]["2026-03-18"])
+                # Same 50 return series: the ranks equal those of a stock that never moved.
+                never = self.step({}, market(50), date(2026, 3, 31))["actual"]
+                rank = lambda doc: dict(zip((doc["assets"][i] for i in doc["sessions"]["2026-03-31"]["i"]),
+                                            doc["sessions"]["2026-03-31"]["r"]))
+                self.assertEqual(rank(done["actual"]), rank(never))
+                again = self.step(done, market(50), date(2026, 3, 31), root=root)
+                self.assertEqual(rs.encode(again["actual"]), rs.encode(done["actual"]))
+
+    def test_pending_transfer_stays_out_of_the_universe(self):
+        row = {"id": "us-research/NYS:GM", "symbol": "GM", "exchange": "NAS", "asset_type_norm": "stock", "name": "GM CO",
+               "price_available": True, "previous_listing": "NYS:GM"}
+        bars = {row["id"]: {"daily": daily(DAYS)}}
+        pending = rs.eligible_universe({"rows": [{**row, "listing_transfer_pending": True}]}, bars)
+        ready = rs.eligible_universe({"rows": [{**row, "listing_transfer_pending": False}]}, bars)
+        self.assertEqual((list(pending["us"]), list(ready["us"])), ([], ["NAS:GM"]))
+
+    def test_ambiguous_ticker_only_record_removes_nothing_and_reviewed_ends_name_the_exchange(self):
+        with TemporaryDirectory() as folder:
+            ended = {"status": "listing_ended", "effective_date": "2026-03-20", "source_url": SOURCE}
+            root = events_root(folder, [], {"S03": ended, "ACA": ended})
+            found = rs.verified_removals(root, "us", ["NAS:S03", "NYS:S03", "NYS:ACA", "NAS:ACA"])
+            self.assertEqual(list(found), ["NYS:ACA"])
+
+    def test_ticker_reused_by_another_security_starts_a_new_membership(self):
+        early = {k: daily([d for d in DAYS if d <= date(2026, 3, 18)], growth=0.0002 * i) for i, k in enumerate(market(50))}
+        with TemporaryDirectory() as folder:
+            docs = self.step({}, early, date(2026, 3, 18), root=events_root(folder, []))
+            root = events_root(folder, [], {"NAS:S03": {"name": "OLD INC", "status": "listing_ended",
+                                                        "effective_date": "2026-03-20", "source_url": SOURCE}})
+            universe = universe_of(market(50))
+            universe["NAS:S03"].name = "NEW INC"
+            for _ in range(2):
+                docs = rs.update_market("us", docs, universe, date(2026, 3, 30), SNAPSHOT, NOW, root=root)
+            self.assertEqual([(p.get("from"), p.get("until")) for p in docs["actual"]["roster"]["NAS:S03"]["periods"]],
+                             [(None, "2026-03-20"), ("2026-03-30", None)])
+
     def test_held_session_uses_the_membership_of_its_own_date_across_periods(self):
         days = [d for d in DAYS if d <= date(2026, 3, 18)]
         series = {k: daily(days, growth=0.0002 * i) for i, k in enumerate(market(50))}
