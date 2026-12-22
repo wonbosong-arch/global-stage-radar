@@ -1,12 +1,13 @@
 // US pivot-proximity Telegram alerts during the regular session (docs/us-pivot-alerts.md).
 //   node automation/us-pivot-alerts.mjs watch <session.json>   unattended watcher (GitHub Actions)
-//   node automation/us-pivot-alerts.mjs check                  KIS real-time and Telegram connection check
+//   node automation/us-pivot-alerts.mjs check <session.json>   KIS reception and Telegram connection check
 // Logs carry counts only: the repository and its Actions logs are public.
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
-  SUBSCRIPTION_LIMIT, TurnoverTracker, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
-  parseFrame, selectWatch, sessionMinutes, splitSuspect, tickTime, trKey, turnoverComparisons, validTick, worseSource,
+  Diagnostics, SUBSCRIPTION_LIMIT, TurnoverTracker, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
+  parseFrame, selectWatch, sessionMinutes, splitSuspect, tickIssues, tickTime, trKey, turnoverComparisons, turnoverUse,
+  worseSource,
 } from "./pivot-alerts-core.mjs";
 
 const KIS_REST = "https://openapi.koreainvestment.com:9443";
@@ -15,7 +16,11 @@ const MAX_RUN_MS = 345 * 60_000;          // under the 360-minute job limit; the
 const PRE_OPEN_MS = 30 * 60_000;
 const REFRESH_MS = 2 * 60_000;
 const SAVE_MS = 5 * 60_000;
-const SILENCE_MS = 120_000;
+const SILENCE_MS = 120_000;               // also how long a turnover value stays current without a fresh trade
+const PROBE_MS = 90_000;
+// Public large caps, subscribed only while the watch list leaves room: a reception sample that reveals no favorite.
+export const SAMPLE_KEYS = ["DNASAAPL", "DNASMSFT", "DNASNVDA"];
+const REPORT_MINUTES = [1, 3, 5, 15, 30, 60, 120];   // GitHub keeps ten notices per step
 const env = process.env;
 const notice = text => console.log("::notice::" + text);
 const warning = text => console.log("::warning::" + text);
@@ -81,29 +86,48 @@ function site() {
   };
 }
 
-// Connection check without sending a message: KIS real-time subscription answer and the bot's access to the chat.
-async function check() {
-  if (!env.KIS_APP_KEY || !env.KIS_APP_SECRET) warning("KIS credentials are not available to this run.");
-  else {
-    const key = await approvalKey();
-    const answer = await new Promise(resolve => {
-      const socket = new WebSocket(KIS_WS);
-      const timer = setTimeout(() => { socket.close(); resolve("timeout"); }, 20_000);
-      socket.addEventListener("open", () => socket.send(subscription(key, "1", "DNASAAPL")));
-      socket.addEventListener("message", event => {
-        const text = String(event.data);
-        if (text[0] === "{") {
-          const message = JSON.parse(text);
-          if (message.header?.tr_id === "PINGPONG") return socket.send(text);
-          clearTimeout(timer);
-          socket.send(subscription(key, "2", "DNASAAPL"));
-          setTimeout(() => socket.close(), 500);
-          resolve((message.body?.rt_cd === "0" ? "ok " : "refused ") + (message.body?.msg1 ?? "").trim());
-        }
-      });
-      socket.addEventListener("error", () => { clearTimeout(timer); resolve("socket error"); });
+// Short listen on the public sample outside the watcher's hours, reporting aggregates only.
+function probe(key, session) {
+  return new Promise(resolve => {
+    const socket = new WebSocket(KIS_WS), stats = new Diagnostics(session);
+    const answers = { ok: 0, refused: [] };
+    const done = () => {
+      clearTimeout(timer);
+      socket.close();
+      resolve({ ...answers, stats: stats.summary() });
+    };
+    const timer = setTimeout(done, PROBE_MS);
+    socket.addEventListener("open", () => SAMPLE_KEYS.forEach(item => socket.send(subscription(key, "1", item))));
+    socket.addEventListener("message", event => {
+      const text = String(event.data), now = Date.now();
+      if (text[0] === "{") {
+        const message = JSON.parse(text);
+        if (message.header?.tr_id === "PINGPONG") socket.send(text);
+        else if (message.body?.rt_cd === "0") answers.ok++;
+        else if (message.body?.rt_cd) answers.refused.push(String(message.body.msg1 ?? "").trim());
+        return;
+      }
+      for (const tick of parseFrame(text)) stats.add(tick, tickIssues(tick, session, now), now);
     });
-    (answer.startsWith("ok") ? notice : warning)("KIS US real-time subscription: " + answer);
+    socket.addEventListener("error", done);
+  });
+}
+
+// The watcher owns the real-time connection from 30 minutes before the open until a minute after the close.
+export function probeAllowed(session, now) {
+  return Boolean(session?.open) && (now < Date.parse(session.open) - PRE_OPEN_MS - PROBE_MS || now > Date.parse(session.close) + 60_000);
+}
+
+// Connection check without sending a message: KIS real-time reception and the bot's access to the chat.
+async function check(sessionPath) {
+  const session = sessionPath ? JSON.parse(await readFile(sessionPath, "utf8")) : null;
+  if (!env.KIS_APP_KEY || !env.KIS_APP_SECRET) warning("KIS credentials are not available to this run.");
+  else if (!probeAllowed(session, Date.now())) notice("KIS reception check skipped: the watcher may be connected, or there is no session.");
+  else {
+    const { ok, refused, stats } = await probe(await approvalKey(), session);
+    (ok && !refused.length ? notice : warning)("KIS US real-time subscriptions: " + ok + " accepted, " + refused.length
+      + " refused " + refused.join("; "));
+    notice("KIS sample reception " + JSON.stringify(stats));
   }
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
     warning("Telegram bot token or chat ID is not configured.");
@@ -127,7 +151,11 @@ export class Watcher {
     this.blocked = new Set();       // asset ids on another price basis today
     this.pending = new Set();
     this.subscribed = new Set();
+    this.fresh = new Map();         // asset id -> receive time of its last accepted regular trade
     this.counts = { ticks: 0, valid: 0, sent: 0, omitted: 0, excluded: 0, watched: 0, reconnects: 0 };
+    this.stats = new Diagnostics(session);    // watched assets
+    this.sample = new Diagnostics(session);   // public sample symbols
+    this.feed = { frames: 0, records: 0, unmatched: 0, accepted: 0, refused: 0 };
     this.connectedBeforeOpen = Date.now() < Date.parse(session.open);
     this.socket = null;
     this.lastMessage = Date.now();
@@ -166,15 +194,22 @@ export class Watcher {
     }
   }
 
+  wanted() {
+    const keys = [...this.assets.keys()];
+    const sample = SAMPLE_KEYS.filter(key => !this.assets.has(key)).slice(0, Math.max(0, SUBSCRIPTION_LIMIT - keys.length));
+    return new Set([...keys, ...sample]);
+  }
+
   sync() {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    const wanted = this.wanted();
     for (const key of this.subscribed) {
-      if (!this.assets.has(key)) {
+      if (!wanted.has(key)) {
         this.socket.send(subscription(this.approval, "2", key));
         this.subscribed.delete(key);
       }
     }
-    for (const key of this.assets.keys()) {
+    for (const key of wanted) {
       if (!this.subscribed.has(key)) {
         this.socket.send(subscription(this.approval, "1", key));
         this.subscribed.add(key);
@@ -203,17 +238,33 @@ export class Watcher {
         return;
       }
       if (message.header?.tr_id === "PINGPONG") this.socket?.send(text);
-      else if (message.body?.rt_cd && message.body.rt_cd !== "0") warning("KIS subscription answer: " + String(message.body.msg1 ?? "").trim());
+      else if (message.body?.rt_cd === "0") this.feed.accepted++;
+      else if (message.body?.rt_cd) {
+        this.feed.refused++;
+        warning("KIS subscription answer: " + String(message.body.msg1 ?? "").trim());
+      }
       return;
     }
     const now = Date.now();
+    this.feed.frames++;
     for (const tick of parseFrame(text)) {
+      this.feed.records++;
       const asset = this.assets.get(tick.key);
-      if (!asset || tick.xymd !== compactDate(this.session.date)) continue;
+      const issues = tickIssues(tick, this.session, now);
+      if (SAMPLE_KEYS.includes(tick.key)) this.sample.add(tick, issues, now);
+      if (!asset) {
+        if (!SAMPLE_KEYS.includes(tick.key)) this.feed.unmatched++;
+        continue;
+      }
+      this.stats.add(tick, issues, now);
+      if (tick.xymd !== compactDate(this.session.date)) continue;
       this.counts.ticks++;
-      this.trackers.get(asset.id)?.update(tick);
-      if (!validTick(tick, this.session, now)) continue;
+      const use = turnoverUse(tick, issues);
+      if (use === "add") this.trackers.get(asset.id)?.update(tick);
+      else if (use === "gap") this.trackers.get(asset.id)?.gap();
+      if (issues.length) continue;
       this.counts.valid++;
+      this.fresh.set(asset.id, now);
       if (this.done.has(asset.id) || this.blocked.has(asset.id) || this.pending.has(asset.id)) continue;
       if (splitSuspect(tick.last, asset.previousClose)) {
         this.blocked.add(asset.id);
@@ -263,7 +314,8 @@ export class Watcher {
     for (const asset of this.assets.values()) {
       const value = this.trackers.get(asset.id)?.current();
       const day = this.minutes.get(asset.id);
-      if (!value || !day) continue;
+      // Without a recent accepted trade the minute stays missing instead of repeating an old total.
+      if (!value || !day || !(now - this.fresh.get(asset.id) <= SILENCE_MS)) continue;
       day.values[index] = value.usd;
       day.source = worseSource(day.source, value.source);
       day.dirty = true;
@@ -281,6 +333,17 @@ export class Watcher {
     }
   }
 
+  // At least half of the regular-session records of the watched assets passed every check.
+  reliable() {
+    const regular = this.stats.summary().regular;
+    return Boolean(regular) && regular.valid * 2 >= regular.records;
+  }
+
+  report() {
+    return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
+      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary() });
+  }
+
   async run(deadline) {
     // Start-up retries until the deadline: a passing KIS or Site failure must not end the day's watch.
     for (let wait = 10_000; ; wait = Math.min(wait * 2, 120_000)) {
@@ -295,11 +358,17 @@ export class Watcher {
       }
     }
     this.connect();
+    const reportFrom = Math.max(Date.now(), Date.parse(this.session.open));
+    const reports = REPORT_MINUTES.map(minutes => reportFrom + minutes * 60_000);
     let nextRefresh = Date.now() + REFRESH_MS, nextSave = Date.now() + SAVE_MS, backoff = 5000;
     while (Date.now() < deadline) {
       await sleep(1000);
       const now = Date.now();
       this.record(now);
+      if (reports.length && now >= reports[0]) {
+        reports.shift();
+        notice(this.report());
+      }
       if (!this.socket || now - this.lastMessage > SILENCE_MS) {
         this.socket?.close();
         this.socket = null;
@@ -353,6 +422,8 @@ async function watch(sessionPath) {
   await watcher.run(deadline);
   const { watched, omitted, excluded, ticks, valid, sent, reconnects } = watcher.counts;
   const closed = Date.now() >= close;
+  notice(watcher.report());
+  if (!watcher.reliable()) warning("US real-time reception is not verified: most regular-session records were rejected or none arrived.");
   notice(`Session ${session.date}: watched ${watched}, over limit ${omitted}, excluded ${excluded}, `
     + `trades ${ticks} (valid ${valid}), alerts ${sent}, reconnects ${reconnects}, `
     + (closed ? "session closed." : "the next run continues."));
@@ -362,7 +433,7 @@ async function watch(sessionPath) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, argument] = process.argv.slice(2);
   try {
-    if (mode === "check") await check();
+    if (mode === "check") await check(argument);
     else if (mode === "open") {
       // Exit status 0 while today's regular session has more than a minute left.
       const session = JSON.parse(await readFile(argument, "utf8"));

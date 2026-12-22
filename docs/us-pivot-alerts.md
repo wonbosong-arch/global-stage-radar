@@ -36,6 +36,25 @@ one alert per US session date, including after restarts: the watcher claims
 A failed send releases the claim so the next valid trade in the band retries;
 a claim left unsent by a stopped watcher can be taken over after two minutes.
 
+A rejected record never adds to today's turnover. A rejected regular trade
+(delayed, future, unreadable time or price) marks a gap: the sum of trades is no
+longer used. A stored minute needs an accepted trade of that asset within the
+last two minutes; otherwise it stays missing.
+
+## Reception diagnostics
+
+While watching, annotations 1, 3, 5, 15, 30, 60 and 120 minutes into the
+session and at the end of each run report aggregates only: frames, records,
+unmatched records, accepted and refused subscriptions, and per phase (before,
+during and after the session) the record and valid counts, symbols with any and
+with valid data, `MTYP` values, rejection reasons (one record can have several),
+receive-lag buckets and percentiles, and whether the Korean and New York time
+fields name the same instant. `sample` covers AAPL, MSFT and NVDA, subscribed
+on the same connection only while the watch list leaves room. A run in which
+less than half of the watched regular-session records pass warns that reception
+is not verified. No symbol from the watch list, price, pivot or raw record is
+logged.
+
 ## Message
 
 `[피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | 누적 $3,400만 · 같은 시점 평균 1.42배 · 하루 평균의 38% | 00:30 KST | GSR 차트`
@@ -98,8 +117,8 @@ in D1 `pivot_turnover`, so the same-time comparison becomes available after
   real-time approval key is separate from the REST token used by collectors.
 - The first run that has every setting sends one connection message.
 - Logs and annotations carry counts only (the repository is public).
-- Pull requests run the rule tests and a connection check that subscribes and
-  unsubscribes one symbol and asks Telegram for the bot and chat, without
-  sending a message.
+- Pull requests run the rule tests and a connection check without sending a
+  message. Outside the watcher's hours it listens to the sample symbols for 90
+  seconds and reports the same aggregates; it asks Telegram for the bot and chat.
 - Worker endpoints `/api/ingest/pivot-alerts/{watch,claim,release,sent,turnover}`
   accept the writer credentials only.
