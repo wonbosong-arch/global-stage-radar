@@ -20,6 +20,7 @@ await Promise.all([
   writeFile(new URL("server/index.js", target), worker),
   copyFile(new URL(".openai/hosting.json", root), new URL(".openai/hosting.json", target)),
   copyFile(new URL("drizzle/0000_owner_portfolio.sql", root), new URL("drizzle/0000_owner_portfolio.sql", target)),
+  copyFile(new URL("drizzle/0001_meritz_fx.sql", root), new URL("drizzle/0001_meritz_fx.sql", target)),
   copyFile(new URL("drizzle/meta/_journal.json", root), new URL("drizzle/meta/_journal.json", target)),
 ]);
 for (const file of ["dist/server/index.js", "src/portfolio.js", "src/shell.js"]) {

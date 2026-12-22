@@ -255,21 +255,43 @@
     if (b.error) node.append(app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")));
     if (!b.snapshot) return node;
     const snap = b.snapshot;
-    const usd = snap.currencies.find(x => x.currency === "USD");
+    const usdCash = snap.currencies.find(x => x.currency === "USD");
     const power = snap.buying_power.find(x => x.currency === "USD");
     node.append(app.el("p", (b.error ? "이전 조회 " : "조회 ") + stamp(snap.fetched_at), {class:"pf-status"}));
-    node.append(app.el("p", "달러 현금 " + money(usd?.cash) + " · 달러 주문가능액(일반 기준) " + money(power?.amount)));
+    const total = snap.usd;
+    if (total) {
+      const label = "메리츠 해외계좌 평가액(USD)" + (total.partial ? " · 부분 합계" : "");
+      const strip = app.div("pf-kpis");
+      strip.append(kpi(label, money(total.total), total.partial ? ["일부 제외, 아래 목록 참고"] : [], total.partial ? "pf-warn" : ""),
+        kpi("예수금 소계(USD 환산)", money(total.cash)), kpi("보유 주식 소계(USD 환산)", money(total.holdings)));
+      node.append(strip);
+      if (total.partial) {
+        const parts = [];
+        if (total.excluded_currencies.length) parts.push("환율 없는 통화: " + total.excluded_currencies.join(", "));
+        if (total.excluded_holdings.length) parts.push("제외 종목: " + total.excluded_holdings.map(x => x.code + "(" + x.reason + ")").join(", "));
+        node.append(app.notice("부분 합계입니다. 0으로 넣지 않고 합계에서 뺐습니다. " + parts.join(" · ")));
+      }
+    }
+    const fx = snap.fx;
+    if (fx) {
+      const kind = fx.kind === "daily" ? "일별 고시환율, 실시간 아님" : "";
+      const rates = fx.rates.map(x => "1 USD = " + price(x.rate, x.currency) + " (" + (x.stale ? "이전 환율, " : "") + "기준일 " + x.date + ")");
+      node.append(app.el("p", "환율 출처: " + fx.source + " (" + fx.via + " 경유, " + kind + ")"
+        + (rates.length ? " · " + rates.join(" · ") : " · USD만 있어 환산 불필요") + (fx.fetched_at ? " · 환율 조회 " + stamp(fx.fetched_at) : ""), {class:"pf-status"}));
+      if (fx.error) node.append(app.notice("환율 조회 실패: " + fx.error + (fx.rates.some(x => x.stale) ? " 마지막으로 성공한 자동 환율(이전 환율)을 사용합니다." : "")));
+    }
+    node.append(app.el("p", "참고(합계 미포함): 달러 현금 " + money(usdCash?.cash) + " · 달러 주문가능액(일반 기준) " + money(power?.amount)));
     const powers = new Map(snap.buying_power.map(x => [x.currency, x.amount]));
     const accounts = new Map(snap.currencies.map(x => [x.currency,x]));
     const currencies = Array.from(new Set([...accounts.keys(),...powers.keys()])).map(currency=>({
-      currency, cash:accounts.get(currency)?.cash, estimated:accounts.get(currency)?.estimated, buying:powers.get(currency),
+      currency, cash:accounts.get(currency)?.cash, cash_usd:accounts.get(currency)?.cash_usd, estimated:accounts.get(currency)?.estimated, buying:powers.get(currency),
     }));
-    if (currencies.length) node.append(table([["currency","통화"],[r=>money(r.cash,r.currency),"현재 예수금"],
-      [r=>money(r.estimated,r.currency),"추정 예수금"],[r=>money(r.buying,r.currency),"일반 주문가능액"]],currencies,{label:"메리츠 외화별 잔액"}));
-    const rows = snap.holdings.slice().sort((a,b)=>a.currency.localeCompare(b.currency) || (b.value ?? -Infinity)-(a.value ?? -Infinity) || a.code.localeCompare(b.code));
+    if (currencies.length) node.append(table([["currency","통화"],[r=>money(r.cash,r.currency),"현재 예수금"],[r=>money(r.cash_usd,"USD","환율 없음"),"현재 예수금(USD)"],
+      [r=>money(r.estimated,r.currency),"추정 예수금(참고)"],[r=>money(r.buying,r.currency),"일반 주문가능액(참고)"]],currencies,{label:"메리츠 외화별 잔액"}));
+    const rows = snap.holdings.slice().sort((a,b)=>(b.value_usd ?? -Infinity)-(a.value_usd ?? -Infinity) || a.code.localeCompare(b.code));
     if (rows.length) node.append(table([["code","종목"],["kind","잔고 구분"],[r=>new Intl.NumberFormat("ko",{maximumFractionDigits:10}).format(r.qty),"보유 수량"],
       [r=>price(r.average,r.currency),"평균 매입가"],[r=>price(r.last,r.currency),"메리츠 기준가"],
-      [r=>money(r.value,r.currency),"현지통화 평가액"]],rows,{label:"메리츠 해외 보유종목"}));
+      [r=>money(r.value,r.currency),"현지통화 평가액"],[r=>money(r.value_usd,"USD",r.value === null ? "평가액 없음" : "환율 없음"),"USD 평가액"]],rows,{label:"메리츠 해외 보유종목"}));
     else node.append(app.el("p","메리츠에서 조회된 보유 종목이 없습니다."));
     return node;
   }

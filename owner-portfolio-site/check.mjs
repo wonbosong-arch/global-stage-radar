@@ -274,7 +274,8 @@ console.log("GSR read-only watchlist route passed.");
 // ---------- Private Site Worker ----------
 const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-site/dist/server/index.js")));
 const siteDb = new DatabaseSync(":memory:");
-siteDb.exec((await readFile("owner-portfolio-site/drizzle/0000_owner_portfolio.sql", "utf8")).replaceAll("--> statement-breakpoint", ""));
+for (const file of ["0000_owner_portfolio.sql", "0001_meritz_fx.sql"])
+  siteDb.exec((await readFile("owner-portfolio-site/drizzle/" + file, "utf8")).replaceAll("--> statement-breakpoint", ""));
 let gsrDown = false;
 // GSR answer override for failure checks: "redirect" (302 to another host), "opaque" (an opaque redirect), "forbidden" (403).
 let gsrMode = null;
@@ -476,9 +477,15 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       await page.locator(".pf-picker").getByRole("button", { name: "AAA" }).click();
       assert.equal(await page.getByLabel("수량(주)").inputValue(), "400");
       // Meritz panel with fictional relay replies: success, empty holdings, error (regression: stamp() was out of scope).
+      const fxInfo = (stale = false) => ({ source: "ECB 일별 기준환율", via: "Frankfurter", kind: "daily", fetched_at: "2026-12-21T01:00:00Z",
+        error: stale ? "환율 출처에 연결하지 못했습니다." : null, missing: [],
+        rates: [{ currency: "HKD", rate: 8, date: "2026-12-18", stale }, { currency: "JPY", rate: 160, date: "2026-12-18", stale }] });
       let meritzReply = { status: 200, body: { status: "ok", fetched_at: "2026-12-20T05:00:00Z",
-        holdings: [{ code: "AAA.OQ", symbol: "AAA", market: "0537", kind: "보통", qty: 3, currency: "USD", average: 41.05, last: 52, value: 156 }],
-        currencies: [{ currency: "USD", cash: 1234.5, estimated: 1300 }], buying_power: [{ currency: "USD", amount: 987.65 }] } };
+        holdings: [{ code: "AAA.OQ", symbol: "AAA", market: "0537", kind: "보통", qty: 3, currency: "USD", average: 41.05, last: 52, value: 156, value_usd: 156 },
+          { code: "7203.T", symbol: "7203", market: "TSE", kind: "보통", qty: 100, currency: "JPY", average: 3000, last: 3200, value: 320000, value_usd: 2000 }],
+        currencies: [{ currency: "USD", cash: 1234.5, estimated: 1300, cash_usd: 1234.5 }, { currency: "JPY", cash: 16000, estimated: 17000, cash_usd: 100 }],
+        buying_power: [{ currency: "USD", amount: 987.65 }], fx: fxInfo(),
+        usd: { cash: 1334.5, holdings: 2156, total: 3490.5, partial: false, excluded_currencies: [], excluded_holdings: [] } } };
       await page.route("**/api/meritz", route => route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) }));
       await page.goto(origin + "/?view=portfolio");
       await page.getByRole("heading", { name: "내 포트폴리오" }).first().waitFor();
@@ -486,13 +493,36 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText(/^조회 \d/).waitFor();
       assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
-      await meritz.getByText("달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
-      assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:first-child').allTextContents(), ["AAA.OQ"]);
+      await meritz.getByText("참고(합계 미포함): 달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
+      await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD)" }).getByText("3,490.50 USD").waitFor();
+      await meritz.locator(".pf-kpi").filter({ hasText: "예수금 소계" }).getByText("1,334.50 USD").waitFor();
+      await meritz.locator(".pf-kpi").filter({ hasText: "보유 주식 소계" }).getByText("2,156.00 USD").waitFor();
+      await meritz.getByText(/환율 출처: ECB 일별 기준환율 \(Frankfurter 경유, 일별 고시환율, 실시간 아님\) · 1 USD = 8 HKD \(기준일 2026-12-18\)/).waitFor();
+      assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:first-child').allTextContents(), ["7203.T", "AAA.OQ"]);
+      assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:last-child').allTextContents(), ["2,000.00 USD", "156.00 USD"]);
+      assert.equal(await meritz.getByText("부분 합계", { exact: false }).count(), 0);
       assert.equal(await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).isEnabled(), true);
-      meritzReply = { status: 200, body: { ...meritzReply.body, holdings: [], fetched_at: "2026-12-20T06:00:00Z" } };
+      // FX source down with a missing JPY rate and an unvalued holding: previous rate shown, partial total listed.
+      meritzReply = { status: 200, body: { ...meritzReply.body, fx: { ...fxInfo(true), rates: [fxInfo(true).rates[0]], missing: ["JPY"] },
+        holdings: [{ ...meritzReply.body.holdings[0] }, { ...meritzReply.body.holdings[1], value_usd: null }, { code: "ZERO.O", symbol: "ZERO", market: "0537", kind: "보통",
+          qty: 1, currency: "USD", average: 1, last: null, value: null, value_usd: null }],
+        currencies: [meritzReply.body.currencies[0], { ...meritzReply.body.currencies[1], cash_usd: null }],
+        usd: { cash: 1234.5, holdings: 156, total: 1390.5, partial: true, excluded_currencies: ["JPY"],
+          excluded_holdings: [{ code: "7203.T", currency: "JPY", reason: "JPY 환율 없음" }, { code: "ZERO.O", currency: "USD", reason: "평가액 없음" }] } } };
+      await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
+      await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD) · 부분 합계" }).getByText("1,390.50 USD").waitFor();
+      await meritz.getByText(/부분 합계입니다\. 0으로 넣지 않고 합계에서 뺐습니다\. 환율 없는 통화: JPY · 제외 종목: 7203\.T\(JPY 환율 없음\), ZERO\.O\(평가액 없음\)/).waitFor();
+      await meritz.getByText(/1 USD = 8 HKD \(이전 환율, 기준일 2026-12-18\)/).waitFor();
+      await meritz.getByText(/환율 조회 실패: 환율 출처에 연결하지 못했습니다\. 마지막으로 성공한 자동 환율\(이전 환율\)을 사용합니다\./).waitFor();
+      assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:last-child').allTextContents(), ["156.00 USD", "환율 없음", "평가액 없음"]);
+      if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-meritz-partial-" + width + ".png", fullPage: true });
+      // A real empty account: zero total, not a failure.
+      meritzReply = { status: 200, body: { status: "ok", fetched_at: "2026-12-20T06:00:00Z", holdings: [], currencies: [{ currency: "USD", cash: 0, estimated: 0, cash_usd: 0 }],
+        buying_power: [], fx: { ...fxInfo(), rates: [] }, usd: { cash: 0, holdings: 0, total: 0, partial: false, excluded_currencies: [], excluded_holdings: [] } } };
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText("메리츠에서 조회된 보유 종목이 없습니다.").waitFor();
-      await meritz.getByText("달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
+      await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD)" }).getByText("0.00 USD").waitFor();
+      assert.equal(await meritz.locator(".notice").count(), 0, "an empty account shows no error");
       meritzReply = { status: 502, body: { status: "error", kind: "network", error: "메리츠 서버에 연결하지 못했습니다." } };
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText("메리츠 서버에 연결하지 못했습니다. 이전 조회값을 표시합니다.").waitFor();
