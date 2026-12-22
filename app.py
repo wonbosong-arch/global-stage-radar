@@ -670,10 +670,11 @@ with data_management:
                 status_cols[2].metric("이번에 신규 확보", str(candidate_status.get("fresh_data_symbol_count", len(candidate_status.get("fresh_data_symbols", [])))))
                 status_cols[3].metric("저장 스냅샷 포함", str(candidate_status.get("symbols_with_data", "—")))
                 status_cols[4].metric("조회 오류", str(candidate_error_count))
+                auth_stopped = candidate_status.get("stop_reason") == "kis_authentication_unavailable"
                 if int(candidate_status.get("status_schema_version", 1)) >= 2:
                     progress_cols = st.columns(5)
                     for column, label, field in zip(progress_cols,
-                            ("실제 조회 시도", "시간 제한 보류", "이전 이력 보존", "가격 이력 없음", "지원 경로 재시도 대기"),
+                            ("실제 조회 시도", "인증 실패 보류" if auth_stopped else "시간 제한 보류", "이전 이력 보존", "가격 이력 없음", "지원 경로 재시도 대기"),
                             ("attempted_symbol_count", "deferred_symbol_count", "preserved_symbol_count", "missing_symbol_count", "skipped_symbol_count")):
                         column.metric(label, str(candidate_status.get(field, 0)))
                     st.caption("전체 갱신 완료: " + ("예" if candidate_status.get("refresh_complete") else "아니오"))
@@ -699,7 +700,8 @@ with data_management:
                 elif candidate_error_count > 0:
                     st.warning("일부 후보 조회에 오류가 있습니다. 신규 확보 종목 수와 기존 보존 이력을 구분해서 확인하세요.")
                 if candidate_deferred_count:
-                    st.warning(f"수집 시간 제한으로 {candidate_deferred_count:,}개 후보 조회를 다음 실행으로 미뤘습니다. 미처리 후보부터 이어서 조회하며, 기존 저장 이력은 이번 실행의 신규 확보 데이터가 아닙니다.")
+                    reason = "KIS 인증 실패로" if auth_stopped else "수집 시간 제한으로"
+                    st.warning(f"{reason} {candidate_deferred_count:,}개 후보 조회를 다음 실행으로 미뤘습니다. 미처리 후보부터 이어서 조회하며, 기존 저장 이력은 이번 실행의 신규 확보 데이터가 아닙니다.")
                 status_errors = [e for e in candidate_status.get("errors", [])
                                  if e.get("error") != "refresh_deferred_time_budget"]
                 if status_errors:

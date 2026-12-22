@@ -727,7 +727,9 @@ async function pivotAlerts(request, env, url) {
     const assets = [];
     for (const level of levels.results) {
       const row = rows.get(level.asset_id);
-      if (!row || row.currency !== "USD" || !["NAS", "NYS", "AMS"].includes(row.exchange)) continue;
+      // NAS/NYS/AMS identify US listings even when the catalog omits the trading currency.
+      // Preserve rejection of any explicitly different currency.
+      if (!row || !["NAS", "NYS", "AMS"].includes(row.exchange) || (row.currency != null && row.currency !== "USD")) continue;
       let bars = [];
       if (row.price_available) {
         try {

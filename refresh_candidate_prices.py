@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from automation.check_scheduled_daily_prices import completed_symbols, write_step_outputs
 from data_providers import KISUSProvider, KISKoreaProvider
+from kis_auth import KISError, RESERVATION_SECONDS, TokenStoreError
 from kis_provider import KISOverseasPrices
 from kis_domestic_provider import KISDomesticPrices
 from market_data import completed_bar_cutoff_date, scheduled_session_date
@@ -54,6 +55,34 @@ def fetch_candidate_daily(row, us_provider, korea_provider, max_pages=3):
         exchange=requested_exchange, max_pages=max_pages
     )
     return bars, requested_exchange
+
+
+def is_kis_auth_failure(exc):
+    return isinstance(exc, TokenStoreError) or (
+        isinstance(exc, KISError) and "kis token request failed" in str(exc).lower()
+    )
+
+
+def fetch_candidate_with_auth_retry(row, us_provider, korea_provider, *, max_pages, deadline):
+    """Retry the same candidate once after the shared issuance reservation can expire."""
+    try:
+        return fetch_candidate_daily(row, us_provider, korea_provider, max_pages=max_pages)
+    except KISError as exc:
+        message = str(exc).lower()
+        transient = isinstance(exc, TokenStoreError) or any(
+            marker in message for marker in (
+                "network error", "temporarily deferred", "in cooldown",
+                "http 429,", "http 500,", "http 502,", "http 503,", "http 504,",
+            )
+        )
+        delay = RESERVATION_SECONDS + 5
+        if not is_kis_auth_failure(exc) or not transient:
+            raise
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            raise
+        print("KIS candidate auth unavailable; retrying once after the shared cooldown.", flush=True)
+        time.sleep(delay)
+        return fetch_candidate_daily(row, us_provider, korea_provider, max_pages=max_pages)
 
 
 def merge_listing_transfer_history(
@@ -162,6 +191,7 @@ def main() -> int:
     if budget_seconds < 0 or not math.isfinite(budget_seconds):
         raise ValueError("CANDIDATE_REFRESH_BUDGET_SECONDS must be finite and nonnegative")
     started_at = time.monotonic()
+    deadline = started_at + budget_seconds if budget_seconds > 0 else None
     now_kst = started_at_utc.astimezone(ZoneInfo("Asia/Seoul"))
     exchange_by_symbol = {
         row.symbol: str(row.exchange).strip().upper()
@@ -193,6 +223,8 @@ def main() -> int:
     planned_symbols = candidates["symbol"].tolist()
     deferred_symbols, attempted_symbols = [], []
     frames, errors, fresh_data_symbols, provider_observations = [], [], [], []
+    stop_reason = None
+
     def save_progress(pending, finished):
         fresh = pd.concat(frames, ignore_index=True) if frames else previous.iloc[:0].copy()
         combined = pd.concat([previous, fresh], ignore_index=True).drop_duplicates(["symbol", "date"], keep="last")
@@ -241,12 +273,15 @@ def main() -> int:
         if completed_slot:
             status["last_completed_scheduled_slot"] = completed_slot
         if deferred_symbols:
-            status["data_note"] += " Time budget reached; unprocessed candidates retain available history and are prioritized next run."
+            status["data_note"] += " Unprocessed candidates retain available history and are prioritized next run."
+        if stop_reason:
+            status["stop_reason"] = stop_reason
         publish_snapshot(combined, status, PRICES, STATUS)
         return status
 
     for i, row in enumerate(candidates.itertuples(index=False)):
-        if budget_seconds > 0 and time.monotonic() - started_at >= budget_seconds:
+        if deadline is not None and time.monotonic() >= deadline:
+            stop_reason = "time_budget_reached"
             deferred_symbols = planned_symbols[i:]
             break
         attempted_symbols.append(row.symbol)
@@ -255,7 +290,9 @@ def main() -> int:
             # Existing Stage-ready histories need only a recent page. Retry short histories
             # more deeply; new candidates get the standard initial backfill.
             max_pages = history_pages_for_candidate(row.symbol, prior_row_counts)
-            bars, exchange_used = fetch_candidate_daily(row, us_provider, korea_provider, max_pages=max_pages)
+            bars, exchange_used = fetch_candidate_with_auth_retry(
+                row, us_provider, korea_provider, max_pages=max_pages, deadline=deadline
+            )
             history_extension_status = "not_applicable"
             history_extension_rows_added = 0
             history_extension_source_url = ""
@@ -319,9 +356,15 @@ def main() -> int:
                     "observation_scope": "price_response_only_not_identity_verification",
                 })
         except Exception as exc:
-            outcome = classify_failure(exc)
+            auth_failure = is_kis_auth_failure(exc)
+            outcome = "authentication_failed" if auth_failure else classify_failure(exc)
+            if auth_failure:
+                stop_reason = "kis_authentication_unavailable"
+                deferred_symbols = planned_symbols[i + 1:]
             errors.append({"symbol": row.symbol, "category": outcome, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
         update_symbol_state(collection_state, row, outcome, datetime.now(timezone.utc))
+        if stop_reason == "kis_authentication_unavailable":
+            break
         if (i + 1) % 25 == 0 or i + 1 == len(candidates):
             print(json.dumps({"processed_symbols": i + 1, "requested_symbols": len(candidates),
                               "fresh_data_symbol_count": len(fresh_data_symbols),
@@ -334,7 +377,9 @@ def main() -> int:
             # Separate KIS clients cannot enforce an interval across a provider switch.
             time.sleep(1.0 if current_is_domestic != next_is_domestic else 0.75)
     status = save_progress([], finished=True)
-    if slot and status.get("last_completed_scheduled_slot") != scheduled_slot:
+    if stop_reason == "kis_authentication_unavailable" or (
+        slot and status.get("last_completed_scheduled_slot") != scheduled_slot
+    ):
         write_step_outputs(incomplete="true")
     print(json.dumps({k: v for k, v in status.items() if k not in {"errors", "collection_state", "per_symbol_coverage", "provider_observations"}}, ensure_ascii=False))
     if errors:

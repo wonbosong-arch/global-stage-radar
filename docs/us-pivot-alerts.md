@@ -10,6 +10,7 @@ never changes pivots, Stage rules or the collection schedule.
 - The owner's `관심 목록` assets on NAS, NYS or AMS (USD) that have a confirmed
   row in `favorite_levels` ([watchlist levels](watchlist-levels.md)). Automatic
   pivot candidates are never watched. Invited viewers' lists are not watched.
+  Missing currency on one of these US venues is accepted; a known non-USD currency is excluded.
 - An asset whose saved reference close no longer matches the saved daily close
   of its reference date (`재확인 필요`, a split or restated history) is excluded
   for the day. So is an asset whose live price is within 5% of an integer split
