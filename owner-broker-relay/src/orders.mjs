@@ -13,6 +13,31 @@ function orderInSession(at) {
   const minutes = Number(part.hour) * 60 + Number(part.minute);
   return !["Sat", "Sun"].includes(part.weekday) && minutes >= 570 && minutes < 960;
 }
+// Regular-session code, New York hours, and inside the broker's own open and close (Korea HHMM), which covers an early
+// close the broker reports. A missing or unreadable value refuses.
+async function orderMarketReasons(session, env, info) {
+  const hours = await orderGet(session, "/reference/v1/overseas/market-hours", { ovrs_stck_mrkt_tr_cls_code: "01" }, ["0000", "5766"]);
+  info.marketState = String(hours.data?.ovrs_mkop_cls_code ?? "");
+  const reasons = [], now = orderNow(env);
+  if (info.marketState !== "004") reasons.push("메리츠 장 상태가 정규장(004)이 아닙니다 (상태 " + (info.marketState || "없음") + ").");
+  if (!orderInSession(now)) reasons.push("뉴욕 정규장 시간(09:30~16:00)이 아닙니다.");
+  const minute = value => {
+    const t = /^([01]\d|2[0-3])([0-5]\d)$/.exec(String(value ?? ""));
+    return t && value !== "0000" ? Number(t[1]) * 60 + Number(t[2]) : null;
+  };
+  const begin = minute(hours.data?.mrkt_begn_time), end = minute(hours.data?.mrkt_fin_time);
+  const korea = Math.floor((now + 9 * 3600000) / 60000) % 1440;
+  if (begin === null || end === null) reasons.push("메리츠 장 시작·마감 시각을 확인하지 못했습니다.");
+  else if ((korea - begin + 1440) % 1440 >= (end - begin + 1440) % 1440) reasons.push("메리츠 기준 장 시간이 아닙니다 (조기 폐장 포함).");
+  return reasons;
+}
+async function orderQuoteReasons(session, env, intent, market, symbol, info) {
+  const quote = await orderQuote(session, env, market, symbol);
+  if (!quote) return ["현재가와 시세 시각을 확인하지 못했습니다. 티커와 거래소를 확인하세요."];
+  Object.assign(info, { price: quote.price, quoteAt: new Date(quote.at).toISOString(), quoteAgeSeconds: quote.age });
+  if (quote.age > orderQuoteMaxAgeSeconds || quote.age < -90) return ["시세가 " + quote.age + "초 전 것입니다. 지연 시세이거나 거래가 없어 보내지 않습니다."];
+  return Math.abs(Number(intent.limit) / quote.price - 1) > orderPriceBand ? ["지정가가 현재가 " + quote.price + " USD에서 10% 넘게 벗어났습니다."] : [];
+}
 // The quote endpoint has no timestamp; the one-minute trade list carries a Korea date and time with each price.
 async function orderQuote(session, env, market, symbol) {
   const body = await orderGet(session, "/market/v1/overseas/trades/minutes",
@@ -85,13 +110,10 @@ function orderIntent(input) {
 // Server-side checks immediately before a write (and for the preview). Every failure is a reason; none is guessed.
 async function orderCheck(session, env, intent) {
   const reasons = [], info = {};
-  if (intent.qty > orderMaxQty(env)) reasons.push("중계 서버 1건 수량 상한 " + orderMaxQty(env) + "주를 넘습니다.");
+  // Cancelling only reduces exposure, so the new-order caps do not apply to it.
+  if (intent.action !== "cancel" && intent.qty > orderMaxQty(env)) reasons.push("중계 서버 1건 수량 상한 " + orderMaxQty(env) + "주를 넘습니다.");
   if (intent.action !== "cancel" && Number(intent.limit) * intent.qty > orderMaxUsd(env)) reasons.push("중계 서버 1건 금액 상한 " + orderMaxUsd(env) + " USD를 넘습니다.");
-  const hours = await orderGet(session, "/reference/v1/overseas/market-hours", { ovrs_stck_mrkt_tr_cls_code: "01" }, ["0000", "5766"]);
-  info.marketState = String(hours.data?.ovrs_mkop_cls_code ?? "");
-  // Explicit: only the broker's regular-session code, inside New York regular hours.
-  if (info.marketState !== "004") reasons.push("메리츠 장 상태가 정규장(004)이 아닙니다 (상태 " + (info.marketState || "없음") + ").");
-  if (!orderInSession(orderNow(env))) reasons.push("뉴욕 정규장 시간(09:30~16:00)이 아닙니다.");
+  reasons.push(...await orderMarketReasons(session, env, info));
   let { action, market, symbol } = intent;
   const today = await orderToday(session);
   if (action === "modify" || action === "cancel") {
@@ -104,18 +126,10 @@ async function orderCheck(session, env, intent) {
     info.order = row;
     symbol = row.symbol;
     market = Object.keys(orderMarkets).find(name => orderMarkets[name].code === row.market);
-    if (action === "cancel") return { reasons, info };
-    if (!market) { reasons.push("미국 주식 주문만 정정합니다."); return { reasons, info }; }
+    if (!market) { reasons.push("미국 주식 주문만 정정·취소합니다."); return { reasons, info }; }
+    if (action === "cancel") return { reasons, info, market, symbol };
   }
-  const quote = await orderQuote(session, env, market, symbol);
-  if (!quote) reasons.push("현재가와 시세 시각을 확인하지 못했습니다. 티커와 거래소를 확인하세요.");
-  else {
-    info.price = quote.price;
-    info.quoteAt = new Date(quote.at).toISOString();
-    info.quoteAgeSeconds = quote.age;
-    if (quote.age > orderQuoteMaxAgeSeconds || quote.age < -90) reasons.push("시세가 " + quote.age + "초 전 것입니다. 지연 시세이거나 거래가 없어 보내지 않습니다.");
-    else if (Math.abs(Number(intent.limit) / quote.price - 1) > orderPriceBand) reasons.push("지정가가 현재가 " + quote.price + " USD에서 10% 넘게 벗어났습니다.");
-  }
+  reasons.push(...await orderQuoteReasons(session, env, intent, market, symbol, info));
   if (action === "buy") {
     const buying = await orderGet(session, "/trading/v1/overseas/orders/estimate", { intg_marg_iqry_yn: "N" }, ["5766", "5820"]);
     const usd = Array.isArray(buying.data) ? buying.data.find(x => x.crcd === "USD") : null;
@@ -129,7 +143,7 @@ async function orderCheck(session, env, intent) {
     if (intent.qty > info.sellable) reasons.push("매도 가능 수량 " + info.sellable + "주를 넘습니다.");
   }
   if (action !== "modify") info.openSame = today.filter(row => row.symbol === symbol && row.side === action && row.remaining > 0 && row.kind !== "2").length;
-  return { reasons, info };
+  return { reasons, info, market, symbol };
 }
 // Reads may reconnect once when the token has ended; this happens before any write.
 async function withOrderSession(env, work) {
@@ -174,6 +188,14 @@ async function orderRoute(request, env, url, readToken) {
   }
   if (!submit) return reply({ status: "ok", live: orderLive(env), reasons: checked.reasons, info: checked.info });
   if (checked.reasons.length) return reply({ sent: false, reason: checked.reasons.join(" ") });
+  // Account reads take time: look at the session and price once more right before the write.
+  try {
+    const late = await orderMarketReasons(session, env, {});
+    if (intent.action !== "cancel") late.push(...await orderQuoteReasons(session, env, intent, checked.market, checked.symbol, {}));
+    if (late.length) return reply({ sent: false, reason: late.join(" ") });
+  } catch (error) {
+    return reply({ sent: false, reason: "전송 직전 확인 실패: " + meritzPkgMessages[error instanceof MeritzReadError ? error.kind : "format"] });
+  }
   // The single write. From here on a failure means "unknown": never resent.
   try {
     const { body } = await meritzFetch(intent.request.path, { method: "POST", body: JSON.stringify(intent.request.body),

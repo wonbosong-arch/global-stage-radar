@@ -45,23 +45,24 @@ async function orderLimits(env) {
   const row = await env.DB.prepare("SELECT body FROM meritz_order_limits WHERE id = 1").first();
   return row ? JSON.parse(row.body) : null;
 }
-// Per-order caps, then the daily cap over everything that was or may have been sent today (New York date).
+// Per-order caps, then the daily cap over everything sent today (New York date) plus anything still unconfirmed.
+// A modification counts its whole new amount, so raising a price or quantity cannot slip past the cap.
+// Cancelling only reduces exposure and is never held back by these limits.
 // `pending` says whether this attempt is already in the ledger.
 async function orderLimitReason(env, intent, pending) {
+  if (intent.action === "cancel") return null;
   const limits = await orderLimits(env);
   if (!limits) return "주문 상한을 먼저 저장하세요.";
-  if (intent.action === "cancel") return null;
   const amount = intent.qty * Number(intent.limit);
   if (intent.qty > limits.maxOrderQty) return "1건 수량 상한 " + limits.maxOrderQty + "주를 넘습니다.";
   if (amount > limits.maxOrderUsd) return "1건 금액 상한 " + limits.maxOrderUsd + " USD를 넘습니다.";
-  if (intent.action === "modify") return null;
   const today = orderSession(orderClock(env)).date;
-  const { results } = await env.DB.prepare("SELECT request_json, attempted_at FROM meritz_order_intents WHERE attempted_at IS NOT NULL "
+  const { results } = await env.DB.prepare("SELECT request_json, attempted_at, state FROM meritz_order_intents WHERE attempted_at IS NOT NULL "
     + "AND state IN ('pending','accepted','unknown','confirmation_required')").all();
   let count = pending ? 0 : 1, usd = pending ? 0 : amount;
   for (const row of results) {
     const other = JSON.parse(row.request_json);
-    if ((other.action !== "buy" && other.action !== "sell") || orderSession(row.attempted_at).date !== today) continue;
+    if (other.action === "cancel" || (row.state === "accepted" && orderSession(row.attempted_at).date !== today)) continue;
     count += 1; usd += other.qty * Number(other.limit);
   }
   return count > limits.dailyCount || usd > limits.dailyUsd ? "하루 상한(" + limits.dailyCount + "건, " + limits.dailyUsd + " USD)을 넘습니다." : null;
@@ -142,10 +143,6 @@ async function orderIntentFor(env, input) {
 }
 // Compares an unsettled attempt with the broker's own list and keeps what the broker says. It never sends anything.
 const orderUnsettled = ["unknown", "confirmation_required", "pending"];
-const orderRowTime = row => Date.parse(String(row.time ?? "").replace(" ", "T") + "+09:00");
-// The time zone of the broker's receipt time is not verified, so it only decides what may be linked by itself,
-// never whether a matching order exists.
-const orderNear = (row, at) => { const time = orderRowTime(row); return !Number.isFinite(time) || (time >= at - 120000 && time <= at + 600000); };
 function orderMatches(intent, row) {
   const price = () => Math.abs(Number(row.price) - Number(intent.limit)) < 1e-6;
   if (intent.action === "cancel") return row.kind === "2" && row.originalNo === intent.orderNo && row.qty === intent.qty;
@@ -163,30 +160,30 @@ async function orderReconcile(env, input) {
   catch { throw new HttpError(502, "주문 내역을 조회하지 못해 상태를 바꾸지 않았습니다."); }
   if (reply.body?.status !== "ok" || !Array.isArray(reply.body.orders)) throw new HttpError(502, "주문 내역을 조회하지 못해 상태를 바꾸지 않았습니다.");
   const intent = JSON.parse(attempt.request_json);
-  // Order numbers may repeat on another day.
-  const { results } = await env.DB.prepare("SELECT broker_order_id FROM meritz_order_intents WHERE broker_order_id IS NOT NULL AND attempted_at > ?")
-    .bind(attempt.attempted_at - 43200000).all();
-  const claimed = new Set(results.map(x => x.broker_order_id));
-  const candidates = reply.body.orders.filter(row => !claimed.has(row.orderNo) && orderMatches(intent, row));
-  const near = candidates.filter(row => orderNear(row, attempt.attempted_at));
-  const save = async (state, orderId, message) => {
-    await env.DB.prepare("UPDATE meritz_order_intents SET state=?, broker_order_id=?, message=? WHERE id=? AND owner='owner' AND state=?")
-      .bind(state, orderId, message, attempt.id, attempt.state).run();
+  // Order numbers may repeat on another day, so a claim is the number together with the broker's trade date.
+  const { results } = await env.DB.prepare("SELECT broker_order_id, broker_row, attempted_at FROM meritz_order_intents WHERE broker_order_id IS NOT NULL").all();
+  const claimed = row => results.some(x => x.broker_order_id === row.orderNo
+    && (x.broker_row ? JSON.parse(x.broker_row).date === row.date : Math.abs(x.attempted_at - attempt.attempted_at) < 129600000));
+  const candidates = reply.body.orders.filter(row => !claimed(row) && orderMatches(intent, row));
+  // Today's list cannot show that an order of an earlier trade date never existed.
+  const earlier = orderSession(attempt.attempted_at).date !== orderSession(orderClock(env)).date;
+  const save = async (state, row, message) => {
+    await env.DB.prepare("UPDATE meritz_order_intents SET state=?, broker_order_id=?, broker_row=?, message=? WHERE id=? AND owner='owner' AND state=?")
+      .bind(state, row?.orderNo ?? null, row ? JSON.stringify(row) : null, message, attempt.id, attempt.state).run();
     return json({ outcome: state, ...(await orderState(env)) });
   };
-  // Link by itself only a single match with a readable time; anything less certain is the owner's choice.
-  const chosen = input.orderNo ? candidates.find(row => row.orderNo === String(input.orderNo))
-    : near.length === 1 && Number.isFinite(orderRowTime(near[0])) ? near[0] : null;
+  // Nothing is linked by time or by likeness alone: the broker's time zone is not verified, so the owner chooses.
+  const chosen = input.orderNo ? candidates.find(row => row.orderNo === String(input.orderNo) && row.date === String(input.date)) : null;
   if (chosen) {
     const refused = ["1", "2"].includes(chosen.status);
-    return save(refused ? "rejected" : "accepted", chosen.orderNo, "증권사 내역 대조: " + (refused ? "거부 " + chosen.rejected
-      : "체결 " + chosen.filled + " / 미체결 " + chosen.remaining + " (상태 " + chosen.status + ")"));
+    return save(refused ? "rejected" : "accepted", chosen, "증권사 내역 대조: " + (refused ? "거부 " + chosen.rejected
+      : "체결 " + chosen.filled + " / 미체결 " + chosen.remaining + " (상태 " + chosen.status + ")") + " · 거래일 " + chosen.date);
   }
-  if (!near.length && input.notFound === true) {
+  if (!candidates.length && input.notFound === true && (!earlier || input.checkedHistory === true)) {
     if (orderClock(env) - attempt.attempted_at < 60000) throw new HttpError(409, "보낸 지 1분이 지난 뒤에 확인하세요.");
-    return save("not_found", null, "증권사 당일 내역에 없음 · 소유자가 메리츠 앱에서 확인");
+    return save("not_found", null, (earlier ? "지난 거래일 주문 · 메리츠 주문 내역에 없음" : "증권사 당일 내역에 없음") + " · 소유자가 메리츠 앱에서 확인");
   }
-  return json({ outcome: candidates.length ? "choose" : "none", id: attempt.id, candidates, canDismiss: !near.length, ...(await orderState(env)) });
+  return json({ outcome: candidates.length ? "choose" : "none", id: attempt.id, candidates, earlier, ...(await orderState(env)) });
 }
 async function orderPost(request, env, action) {
   // State-changing requests only from this Site's own page.

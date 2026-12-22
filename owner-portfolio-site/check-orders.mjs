@@ -42,7 +42,7 @@ const gateway = async (url, options) => {
     if (sendMode === "drop") throw new TypeError("lost reply");
     return Response.json({ rsp_cd: "0001", data: { oder_no: orderNo, warn_cls_code: "0" } });
   }
-  if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: "004" } });
+  if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: "004", mrkt_begn_time: "2330", mrkt_fin_time: "0600" } });
   if (u.pathname.endsWith("/today")) return Response.json({ rsp_cd: today.length ? "5766" : "5820", tr_cont: "0", data: today });
   if (u.pathname.endsWith("/trades/minutes")) { const [date, time] = kst(now - 20000).split(" ");
     return Response.json({ rsp_cd: "0000", data: [{ korea_date: date.replaceAll("-", ""), korea_hour: time.replaceAll(":", ""), prpr: "100" }] }); }
@@ -175,52 +175,99 @@ try {
     const [, q] = await call("/api/orders/prepare", { planId: next.plan.id, index: 1 });
     assert.equal((await call("/api/orders/submit", { id: q.id, confirm: true }))[1].result.state, "already_used_or_expired", "blocked while unresolved");
     assert.equal(writes.length, count + 1);
-    // Claiming "not found" cannot override an order the broker does list.
+    // Reconciliation never links by itself, and "not found" cannot override an order the broker does list.
     now += 61000;
-    const [, matched] = await call("/api/orders/reconcile", { id: p.id, notFound: true });
-    assert.equal(matched.outcome, "accepted");
+    const [, offered] = await call("/api/orders/reconcile", { id: p.id, notFound: true, checkedHistory: true });
+    assert.deepEqual([offered.outcome, offered.candidates.length, offered.attempts[0].state], ["choose", 1, "unknown"]);
+    const row = offered.candidates[0];
+    // Two clicks at once settle it once.
+    const both = await Promise.all([1, 2].map(() => call("/api/orders/reconcile", { id: p.id, orderNo: row.orderNo, date: row.date })));
+    assert.ok(both.every(([status]) => status === 200 || status === 409));
+    const [, matched] = await call("/api/orders");
     const kept = matched.attempts.find(x => x.id === p.id);
     assert.deepEqual([kept.state, kept.orderId], ["accepted", String(100 + writes.length)]);
-    assert.match(kept.message, /체결 1 \/ 미체결 4/);
+    assert.match(kept.message, /체결 1 \/ 미체결 4 .*거래일 \d{8}/);
+    assert.equal(JSON.parse(db.prepare("SELECT broker_row FROM meritz_order_intents WHERE id=?").get(p.id).broker_row).date, row.date);
     assert.equal(writes.length, count + 1, "reconciliation sends nothing");
     now -= 61000;
   }
   // Not in the broker list: stays blocked until the owner says so after a minute. A refused order is kept as refused.
-  for (const listed of ["nothing", "refused", "two", "other-time"]) {
+  for (const listed of ["nothing", "refused", "two", "other-time", "next-day"]) {
     reset(); today.length = 0; sendMode = "drop";
     [, state] = await call("/api/orders/plan", plan);
     [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
     await call("/api/orders/submit", { id: p.id, confirm: true });
     sendMode = "ok";
-    if (listed === "nothing") today.length = 0;
+    if (listed === "nothing" || listed === "next-day") today.length = 0;
     if (listed === "refused") Object.assign(today[0], { ovrs_stck_oder_stat_cls_code: "1", ovrs_stck_rfus_reas: "잔고 부족" });
     if (listed === "two") today.push({ ...today[0], oder_no: 999 });
     if (listed === "other-time") today[0].oder_exec_ymdh = kst(now - 6 * 3600000);
+    const sentAt = now;
     let [, got] = await call("/api/orders/reconcile", { id: p.id });
+    const pick = orderNo => call("/api/orders/reconcile", { id: p.id, orderNo, date: today[0].oder_date });
     if (listed === "other-time") {
-      // A matching order with an unexpected time is offered, never silently linked or dropped.
-      assert.deepEqual([got.outcome, got.candidates.length, got.canDismiss, got.attempts[0].state], ["choose", 1, true, "unknown"]);
+      // Any possible match keeps it locked, whatever its time says.
+      assert.deepEqual([got.outcome, got.candidates.length], ["choose", 1]);
       now += 61000;
-      assert.equal((await call("/api/orders/reconcile", { id: p.id, notFound: true }))[1].attempts[0].state, "not_found");
-      now -= 61000;
+      assert.equal((await call("/api/orders/reconcile", { id: p.id, notFound: true, checkedHistory: true }))[1].attempts[0].state, "unknown");
     } else if (listed === "nothing") {
-      assert.equal(got.outcome, "none");
-      assert.equal(got.attempts[0].state, "unknown");
+      assert.deepEqual([got.outcome, got.earlier, got.attempts[0].state], ["none", false, "unknown"]);
       assert.equal((await call("/api/orders/reconcile", { id: p.id, notFound: true }))[0], 409, "too soon");
       now += 61000;
       [, got] = await call("/api/orders/reconcile", { id: p.id, notFound: true });
       assert.equal(got.attempts[0].state, "not_found");
       assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }))[1].state, "existing", "same slice is never resent");
-      now -= 61000;
+    } else if (listed === "next-day") {
+      // Today's list proves nothing about an earlier trade date: it needs its own confirmation, and it keeps counting.
+      now += 86400000;
+      [, got] = await call("/api/orders/reconcile", { id: p.id, notFound: true });
+      assert.deepEqual([got.outcome, got.earlier, got.attempts[0].state], ["none", true, "unknown"]);
+      const limited = { ...myLimits, dailyCount: 1 };
+      await call("/api/orders/limits", limited);
+      const [, fresh] = await call("/api/orders/plan", plan);
+      const [, q] = await call("/api/orders/prepare", { planId: fresh.plan.id, index: 1 });
+      assert.match(q.reasons.join(), /하루 상한/, "unconfirmed orders keep counting");
+      [, got] = await call("/api/orders/reconcile", { id: p.id, notFound: true, checkedHistory: true });
+      assert.equal(got.attempts.find(x => x.id === p.id).state, "not_found");
     } else if (listed === "refused") {
+      [, got] = await pick(String(today[0].oder_no));
       assert.equal(got.attempts[0].state, "rejected"); assert.match(got.attempts[0].message, /잔고 부족/);
     } else {
       assert.deepEqual([got.outcome, got.candidates.length, got.attempts[0].state], ["choose", 2, "unknown"]);
-      assert.equal((await call("/api/orders/reconcile", { id: p.id, orderNo: "12345" }))[1].outcome, "choose");
-      [, got] = await call("/api/orders/reconcile", { id: p.id, orderNo: "999" });
+      assert.equal((await pick("12345"))[1].outcome, "choose");
+      [, got] = await pick("999");
       assert.deepEqual([got.attempts[0].state, got.attempts[0].orderId], ["accepted", "999"]);
     }
+    now = sentAt;
   }
+
+  // Two different confirmations clicked at the same moment: only one is sent while the other is in flight.
+  reset(); today.length = 0;
+  [, state] = await call("/api/orders/plan", plan);
+  const [, one] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
+  today.push({ oder_date: "20261222", oder_no: 5, orgl_oder_no: 0, ovrs_stck_symb_iscd: "AAA", ovrs_exch_vndr_idno: "0537", seln_byov_clcd: "2",
+    aspr_type_code: "2", odqt: 3, ovrs_stck_oder_prc: "90", cntg_qty: 0, ncnt_qty: 3, oder_able_qty: 3, oder_rctf_cncl_cls_code: "0", ovrs_stck_oder_stat_cls_code: "0" });
+  const [, two] = await call("/api/orders/prepare", { change: { action: "cancel", date: "20261222", orderNo: "5", qty: 1, limit: "90" }, key: crypto.randomUUID() });
+  assert.deepEqual([one.state, two.state], ["prepared", "prepared"]);
+  const sentBefore = writes.length;
+  const clicks = await Promise.all([one.id, two.id].map(id => call("/api/orders/submit", { id, confirm: true })));
+  assert.equal(writes.length, sentBefore + 1);
+  assert.deepEqual(clicks.map(([, x]) => x.result.state).sort(), ["accepted", "already_used_or_expired"]);
+
+  // A modification counts toward the daily amount; a cancel is not held back by any limit.
+  reset();
+  db.prepare("INSERT INTO meritz_order_intents(id, owner, execution_key, expires, attempted_at, request_json, state) VALUES (?,'owner','seed',0,?,?,'accepted')")
+    .run(crypto.randomUUID(), now, JSON.stringify({ action: "buy", qty: 10, limit: "100" }));
+  await call("/api/orders/limits", { ...myLimits, dailyUsd: 1200 });
+  today.length = 0;
+  today.push({ oder_date: "20261222", oder_no: 5, orgl_oder_no: 0, ovrs_stck_symb_iscd: "AAA", ovrs_exch_vndr_idno: "0537", seln_byov_clcd: "2",
+    aspr_type_code: "2", odqt: 3, ovrs_stck_oder_prc: "90", cntg_qty: 0, ncnt_qty: 3, oder_able_qty: 3, oder_rctf_cncl_cls_code: "0", ovrs_stck_oder_stat_cls_code: "0" });
+  const change = action => call("/api/orders/prepare", { change: { action, date: "20261222", orderNo: "5", qty: 3, limit: "100" }, key: crypto.randomUUID() });
+  assert.match((await change("modify"))[1].reasons.join(), /하루 상한/);
+  assert.equal((await change("cancel"))[1].state, "prepared");
+  db.exec("DELETE FROM meritz_order_limits");
+  assert.equal((await change("cancel"))[1].state, "prepared", "cancel needs no saved limits");
+  await call("/api/orders/limits", myLimits);
 
   // Daily cap.
   reset();
@@ -308,6 +355,7 @@ try {
         await page.getByRole("button", { name: "실제 주문 제출" }).click();
         await page.getByRole("button", { name: "증권사 내역과 대조" }).click();
         sendMode = "ok";
+        await page.getByRole("button", { name: /^주문번호 \d+ · AAA/ }).click();
         await page.getByText("대조 결과: 접수됨").waitFor();
         // The existing views still render.
         await page.locator("#navigation").getByRole("button", { name: "내 포트폴리오" }).click();

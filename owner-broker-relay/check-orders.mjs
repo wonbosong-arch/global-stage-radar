@@ -14,7 +14,7 @@ let now = NOW, quoteAge = 30;
 const kst = at => { const d = new Date(at + 9 * 3600000).toISOString(); return { korea_date: d.slice(0, 10).replaceAll("-", ""), korea_hour: d.slice(11, 19).replaceAll(":", "") }; };
 const live = { ...base, ORDER_MODE: "live", ORDER_TOKEN: ORDER };
 const writes = [];
-let marketState = "004", sendMode = "ok", price = "100";
+let marketState = "004", sendMode = "ok", price = "100", closes = "0600", row77 = {}, hoursCalls = 0, closeAfter = Infinity;
 const todayRow = { oder_date: "20261222", oder_no: 77, orgl_oder_no: 0, ovrs_stck_symb_iscd: "AAA", iscd: "AAA.OQ", ovrs_exch_vndr_idno: "0537",
   seln_byov_clcd: "2", aspr_type_code: "2", odqt: 5, ovrs_stck_oder_prc: "99", cntg_qty: 2, ncnt_qty: 3, oder_able_qty: 3, oder_rctf_cncl_cls_code: "0",
   ovrs_stck_oder_stat_cls_code: "0", oder_exec_ymdh: "2026-12-22 23:40:00" };
@@ -28,8 +28,8 @@ globalThis.fetch = async (url, options) => {
     if (sendMode === "drop") throw new TypeError("connection reset after send");
     return Response.json({ rsp_cd: "0001", data: { oder_no: 1000 + writes.length, warn_cls_code: "0" } });
   }
-  if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: marketState } });
-  if (u.pathname.endsWith("/today")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [todayRow] });
+  if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: ++hoursCalls > closeAfter ? "012" : marketState, mrkt_begn_time: "2330", mrkt_fin_time: closes } });
+  if (u.pathname.endsWith("/today")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ ...todayRow, ...row77 }] });
   if (u.pathname.endsWith("/trades/minutes")) return Response.json({ rsp_cd: "0000", data: price ? [{ ...kst(now - quoteAge * 1000), prpr: price }, { ...kst(now - 900000), prpr: "50" }] : [] });
   if (u.pathname.endsWith("/estimate")) return Response.json({ rsp_cd: "5766", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "1000" }] });
   return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ ovrs_stck_symb_iscd: "AAA", ovrs_exch_vndr_idno: "0537", rmnd_clcd: "1", seln_able_dqty: "4.0000000000" }] });
@@ -72,6 +72,27 @@ try {
   [, out] = await call("/v1/orders/submit", buy, live, ORDER);
   assert.match(out.reason, /정규장 시간/);
   now = NOW;
+  // The broker's own close (early close included) and unreadable hours refuse.
+  now = NOW + 3 * 3600000;
+  for (const [value, pattern] of [["0200", /조기 폐장/], ["0000", /마감 시각을 확인하지/], ["", /마감 시각을 확인하지/]]) {
+    closes = value;
+    [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+    assert.match(out.reason, pattern);
+  }
+  closes = "0600"; now = NOW;
+  // The session is read again right before the write: a market that closed meanwhile gets nothing.
+  hoursCalls = 0; closeAfter = 1;
+  [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+  assert.match(out.reason, /정규장\(004\)이 아닙니다/);
+  assert.equal(hoursCalls, 2); closeAfter = Infinity;
+  // Cancel: US orders only, and never held back by the new-order caps.
+  const cancel = { action: "cancel", date: "20261222", orderNo: "77", qty: 3, limit: "99" };
+  row77 = { ovrs_exch_vndr_idno: "0401" };
+  [, out] = await call("/v1/orders/submit", cancel, live, ORDER);
+  assert.match(out.reason, /미국 주식 주문만/);
+  row77 = {};
+  [, out] = await call("/v1/orders/check", cancel, { ...live, ORDER_MAX_QTY: "1", ORDER_MAX_USD: "1" });
+  assert.deepEqual(out.reasons, []);
   // Quote time: a 15-minute delayed or missing quote is never sent.
   [, out] = await call("/v1/orders/check", buy, base);
   assert.deepEqual([out.info.quoteAgeSeconds, out.info.quoteAt], [30, new Date(NOW - 30000).toISOString()]);

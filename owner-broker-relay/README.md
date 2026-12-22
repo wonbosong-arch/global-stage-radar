@@ -37,7 +37,8 @@ reconnects by itself every 12 hours. Without those secrets the connect page stil
 - `GET /v1/orders/today` and `POST /v1/orders/check` use the read token and write nothing.
 - `POST /v1/orders/submit` needs `ORDER_MODE="live"` and `ORDER_TOKEN` (32+ characters, not the
   read token). Before the single write it requires market state `004` inside New York
-  09:30–16:00 on a weekday (cancel included), a newest one-minute trade
+  09:30–16:00 on a weekday and inside the broker's own begin and end times (cancel included; read again
+  right before the write; cancel is US-only and exempt from the new-order caps), a newest one-minute trade
   (`trades/minutes`, `dely_rltm_cls_code=0`) no older than 180 s and a limit within 10% of it,
   orderable cash or sellable quantity, per-order caps (`ORDER_MAX_USD` 5000, `ORDER_MAX_QTY`
   1000 by default) and, for modify/cancel, the order in today's list. A missing or delayed

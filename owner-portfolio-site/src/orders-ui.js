@@ -84,7 +84,7 @@
   function limitsCard() {
     const card = app.div("pf-card");
     card.append(app.el("h2", "주문 상한"));
-    if (!store.data.limits) card.append(app.notice("상한을 저장하기 전에는 주문을 보낼 수 없습니다. 중계 서버에도 별도 상한(기본 5,000 USD·1,000주)이 있습니다."));
+    if (!store.data.limits) card.append(app.notice("상한을 저장하기 전에는 주문을 보낼 수 없습니다. 취소는 가능합니다. 중계 서버에도 별도 상한(기본 5,000 USD·1,000주)이 있습니다."));
     const row = app.div("pf-form-row");
     for (const [key, label] of [["maxOrderUsd", "1건 금액(USD)"], ["maxOrderQty", "1건 수량(주)"], ["dailyCount", "하루 건수"], ["dailyUsd", "하루 금액(USD)"]]) {
       const wrap = app.el("label", label, { class: "pf-field" }), input = app.el("input", null, { "aria-label": label, inputmode: "decimal", autocomplete: "off" });
@@ -254,12 +254,14 @@
       card.append(app.notice("결과가 확인되지 않은 주문이 있어 새 주문을 막았습니다. '증권사 내역과 대조'로 실제 상태를 확인하세요."));
     const c = store.compare;
     if (c) {
-      if (c.outcome === "none") card.append(app.notice("당일 주문 내역에서 일치하는 주문을 찾지 못했습니다. 메리츠 앱에서도 없는지 확인한 뒤 누르세요."),
-        actionButton("내역에 없음 · 메리츠 앱에서도 확인함", () => reconcile(c.id, { notFound: true })));
+      if (c.outcome === "none") card.append(app.notice(c.earlier
+        ? "지난 거래일에 보낸 주문이라 당일 내역으로는 확인할 수 없습니다. 메리츠 앱의 주문 내역에서 없는지 확인한 뒤 누르세요."
+        : "당일 주문 내역에서 일치하는 주문을 찾지 못했습니다. 메리츠 앱에서도 없는지 확인한 뒤 누르세요."),
+        actionButton(c.earlier ? "지난 주문 내역에도 없음 · 확인함" : "내역에 없음 · 메리츠 앱에서도 확인함", () => reconcile(c.id, { notFound: true, checkedHistory: c.earlier })));
       else {
-        card.append(app.notice("비슷한 주문이 있습니다. 메리츠 앱과 비교해 이 제출에 해당하는 주문을 고르세요."));
-        for (const row of c.candidates) card.append(actionButton("주문번호 " + row.orderNo + " · " + row.symbol + " " + row.qty + "주 · " + row.time, () => reconcile(c.id, { orderNo: row.orderNo })));
-        if (c.canDismiss) card.append(actionButton("모두 이 제출이 아님 · 메리츠 앱에서도 확인함", () => reconcile(c.id, { notFound: true })));
+        card.append(app.notice("비슷한 주문이 있습니다. 메리츠 앱과 비교해 이 제출에 해당하는 주문을 고르세요. 해당하는 주문이 없으면 잠금을 풀 수 없으니 메리츠 앱에서 확인하세요."));
+        for (const row of c.candidates) card.append(actionButton("주문번호 " + row.orderNo + " · " + row.symbol + " " + row.qty + "주 · " + row.date + " " + row.time,
+          () => reconcile(c.id, { orderNo: row.orderNo, date: row.date })));
       }
     }
     return card;
