@@ -282,6 +282,8 @@
     if (store.message) node.append(app.el("p", store.message, { class: "pf-status", role: "status" }));
     if (store.busy) node.append(app.el("p", store.busy === "submit" ? "주문을 전송하는 중입니다." : "처리 중입니다.", { role: "status" }));
     node.append(planForm(), ...[planCard(), previewCard(), changeCard(), todayCard(), attemptsCard(), limitsCard()].filter(Boolean));
+    // The reply redraws the screen; a value typed meanwhile would be lost.
+    if (store.busy) for (const field of node.querySelectorAll("input, select")) field.disabled = true;
     return node;
   }
 

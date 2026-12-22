@@ -243,11 +243,13 @@ try {
   if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
     const { chromium } = require("playwright");
     reset(); today.length = 0; now = Date.parse("2026-12-22T15:00:00Z");
+    let planHold = null;
     const server = createServer(async (incoming, outgoing) => {
       const headers = { ...incoming.headers, "oai-authenticated-user-email": owner };
       const options = { method: incoming.method, headers };
       if (!["GET", "HEAD"].includes(incoming.method)) { options.body = Readable.toWeb(incoming); options.duplex = "half"; }
       const result = await site.fetch(new Request(local + incoming.url, options), env);
+      if (incoming.url === "/api/orders/plan" && planHold) await planHold;
       outgoing.writeHead(result.status, Object.fromEntries(result.headers));
       if (result.body) Readable.fromWeb(result.body).pipe(outgoing); else outgoing.end();
     });
@@ -266,7 +268,13 @@ try {
         await page.getByLabel("지정가(USD)").fill("101.5");
         await page.getByLabel("총 수량(주)").fill("7");
         await page.getByLabel("분할 횟수").fill("2");
+        let release;
+        planHold = new Promise(done => { release = done; });
         await page.getByRole("button", { name: "계획 만들기" }).click();
+        // The reply redraws the screen, so nothing can be typed into it while the request is running.
+        assert.equal(await page.getByLabel("1건 수량(주)").isDisabled(), true);
+        assert.equal(await page.getByLabel("티커").isDisabled(), true);
+        release(); planHold = null;
         const count = writes.length;
         await page.getByText("상한을 저장하기 전에는 주문을 보낼 수 없습니다.").waitFor();
         for (const [label, value] of [["1건 금액(USD)", "2000"], ["1건 수량(주)", "100"], ["하루 건수", "20"], ["하루 금액(USD)", "20000"]]) await page.getByLabel(label).fill(value);
