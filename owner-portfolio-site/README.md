@@ -64,7 +64,9 @@ the relay's `/v1/snapshot`, server to server, and never calls Meritz. Settings h
 `MERITZ_RELAY_URL` (the relay's https origin) and `MERITZ_RELAY_TOKEN` (the same value as
 the relay's `RELAY_TOKEN`, at least 32 characters). Redirects are not followed; the relay
 reply is type-checked and reduced to the panel's fields. Without a relay session the panel
-says to connect on the relay. Order transmission is not open.
+says to connect on the relay. Orders are a separate view (`메리츠 주문`, `src/orders.mjs`),
+locked unless both this Site and the relay are armed: see
+[order-development](order-development/README.md).
 
 USD total (owner request 2026-12-21): `메리츠 해외계좌 평가액(USD)` = current cash in every
 currency + holdings valuation, each converted to USD; estimated cash and orderable amounts
