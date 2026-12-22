@@ -3,7 +3,30 @@
 // Site is at most one Meritz write; nothing here retries, schedules or repeats it. Reads and checks use the read token.
 const orderMarkets = Object.freeze({ NYSE: { code: "0321", quote: "NY" }, NASDAQ: { code: "0537", quote: "OQ" }, AMEX: { code: "0066", quote: "AX" } });
 const orderPriceBand = 0.1;
-const orderMaxQty = 1000;
+// Newest one-minute trade must be this recent: older means delayed data or no trading, and nothing is sent.
+const orderQuoteMaxAgeSeconds = 180;
+const orderMaxQty = env => { const n = Number(env.ORDER_MAX_QTY); return Number.isSafeInteger(n) && n > 0 ? n : 1000; };
+const orderNow = env => typeof env.RELAY_CLOCK === "function" ? env.RELAY_CLOCK() : Date.now();
+function orderInSession(at) {
+  const part = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", weekday: "short",
+    hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(at)).map(x => [x.type, x.value]));
+  const minutes = Number(part.hour) * 60 + Number(part.minute);
+  return !["Sat", "Sun"].includes(part.weekday) && minutes >= 570 && minutes < 960;
+}
+// The quote endpoint has no timestamp; the one-minute trade list carries a Korea date and time with each price.
+async function orderQuote(session, env, market, symbol) {
+  const body = await orderGet(session, "/market/v1/overseas/trades/minutes",
+    { mrkt_div_code: "OV", mrkt_cls_code: orderMarkets[market].quote, iscd: symbol, dely_rltm_cls_code: "0" }, ["0000"]);
+  let latest = null;
+  for (const row of Array.isArray(body.data) ? body.data : []) {
+    const d = /^(\d{4})(\d{2})(\d{2})$/.exec(String(row.korea_date ?? "")), t = /^(\d{2})(\d{2})(\d{2})$/.exec(String(row.korea_hour ?? ""));
+    const price = meritzNumber(row.prpr);
+    if (!d || !t || !(price > 0)) continue;
+    const at = Date.parse(d[1] + "-" + d[2] + "-" + d[3] + "T" + t[1] + ":" + t[2] + ":" + t[3] + "+09:00");
+    if (Number.isFinite(at) && (!latest || at > latest.at)) latest = { at, price };
+  }
+  return latest && { ...latest, age: Math.round((orderNow(env) - latest.at) / 1000) };
+}
 const orderMaxUsd = env => { const n = Number(env.ORDER_MAX_USD); return n > 0 && Number.isFinite(n) ? n : 5000; };
 const orderToken = env => {
   const value = typeof env.ORDER_TOKEN === "string" ? env.ORDER_TOKEN.trim() : "";
@@ -62,11 +85,13 @@ function orderIntent(input) {
 // Server-side checks immediately before a write (and for the preview). Every failure is a reason; none is guessed.
 async function orderCheck(session, env, intent) {
   const reasons = [], info = {};
-  if (intent.qty > orderMaxQty) reasons.push("1건 수량 상한 " + orderMaxQty + "주를 넘습니다.");
-  if (intent.action !== "cancel" && Number(intent.limit) * intent.qty > orderMaxUsd(env)) reasons.push("1건 금액 상한 " + orderMaxUsd(env) + " USD를 넘습니다.");
+  if (intent.qty > orderMaxQty(env)) reasons.push("중계 서버 1건 수량 상한 " + orderMaxQty(env) + "주를 넘습니다.");
+  if (intent.action !== "cancel" && Number(intent.limit) * intent.qty > orderMaxUsd(env)) reasons.push("중계 서버 1건 금액 상한 " + orderMaxUsd(env) + " USD를 넘습니다.");
   const hours = await orderGet(session, "/reference/v1/overseas/market-hours", { ovrs_stck_mrkt_tr_cls_code: "01" }, ["0000", "5766"]);
   info.marketState = String(hours.data?.ovrs_mkop_cls_code ?? "");
-  if (!info.marketState || info.marketState === "012") reasons.push("메리츠 기준 미국 시장이 열려 있지 않습니다.");
+  // Explicit: only the broker's regular-session code, inside New York regular hours.
+  if (info.marketState !== "004") reasons.push("메리츠 장 상태가 정규장(004)이 아닙니다 (상태 " + (info.marketState || "없음") + ").");
+  if (!orderInSession(orderNow(env))) reasons.push("뉴욕 정규장 시간(09:30~16:00)이 아닙니다.");
   let { action, market, symbol } = intent;
   const today = await orderToday(session);
   if (action === "modify" || action === "cancel") {
@@ -82,11 +107,15 @@ async function orderCheck(session, env, intent) {
     if (action === "cancel") return { reasons, info };
     if (!market) { reasons.push("미국 주식 주문만 정정합니다."); return { reasons, info }; }
   }
-  const quote = await orderGet(session, "/market/v1/overseas/prices",
-    { mrkt_div_code: "OV", mrkt_cls_code: orderMarkets[market].quote, iscd: symbol, dely_rltm_cls_code: "0" }, ["0000"]);
-  info.price = meritzNumber(quote.data?.prpr);
-  if (!(info.price > 0)) reasons.push("현재가를 확인하지 못했습니다. 티커와 거래소를 확인하세요.");
-  else if (Math.abs(Number(intent.limit) / info.price - 1) > orderPriceBand) reasons.push("지정가가 현재가 " + info.price + " USD에서 10% 넘게 벗어났습니다.");
+  const quote = await orderQuote(session, env, market, symbol);
+  if (!quote) reasons.push("현재가와 시세 시각을 확인하지 못했습니다. 티커와 거래소를 확인하세요.");
+  else {
+    info.price = quote.price;
+    info.quoteAt = new Date(quote.at).toISOString();
+    info.quoteAgeSeconds = quote.age;
+    if (quote.age > orderQuoteMaxAgeSeconds || quote.age < -90) reasons.push("시세가 " + quote.age + "초 전 것입니다. 지연 시세이거나 거래가 없어 보내지 않습니다.");
+    else if (Math.abs(Number(intent.limit) / quote.price - 1) > orderPriceBand) reasons.push("지정가가 현재가 " + quote.price + " USD에서 10% 넘게 벗어났습니다.");
+  }
   if (action === "buy") {
     const buying = await orderGet(session, "/trading/v1/overseas/orders/estimate", { intg_marg_iqry_yn: "N" }, ["5766", "5820"]);
     const usd = Array.isArray(buying.data) ? buying.data.find(x => x.crcd === "USD") : null;

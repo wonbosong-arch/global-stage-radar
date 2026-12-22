@@ -2,10 +2,11 @@
 (() => {
   let app = null;
   const form = { side: "buy", market: "NASDAQ", symbol: "", limit: "", qty: "", weight: "", count: "1", interval: "5" };
-  const store = { loaded: false, loading: false, data: null, today: null, preview: null, change: null, equity: null, busy: "", error: "", message: "" };
+  const store = { loaded: false, loading: false, data: null, today: null, preview: null, change: null, equity: null, busy: "", error: "", message: "", compare: null };
+  const limits = { maxOrderUsd: "", maxOrderQty: "", dailyCount: "", dailyUsd: "" };
   const sideNames = { buy: "매수", sell: "매도", modify: "정정", cancel: "취소" };
   const stateNames = { pending: "전송 중", accepted: "접수됨", unknown: "결과 불명 · 확인 필요", rejected: "거절/해제", blocked: "전송 안 함",
-    confirmation_required: "경고 확인 필요(미접수)" };
+    confirmation_required: "경고 확인 필요(미접수)", not_found: "내역에 없음(확인함)" };
   const marketNames = { "0321": "NYSE", "0537": "NASDAQ", "0066": "AMEX" };
   const money = value => typeof value === "number" && Number.isFinite(value)
     ? new Intl.NumberFormat("ko", { maximumFractionDigits: 4 }).format(value) + " USD" : "—";
@@ -30,7 +31,10 @@
     catch (error) { store.error = error.message; }
     finally { store.busy = ""; app.render(); }
   }
-  const loadState = async () => { store.data = await request("/api/orders"); store.loaded = true; };
+  const loadState = async () => {
+    store.data = await request("/api/orders"); store.loaded = true;
+    for (const key of Object.keys(limits)) if (!limits[key] && store.data.limits) limits[key] = String(store.data.limits[key]);
+  };
   const loadToday = async () => { store.today = await request("/api/orders/today"); };
 
   const createPlan = () => run("plan", async () => {
@@ -66,7 +70,33 @@
     }
     await loadToday().catch(() => {});
   });
-  const resolve = id => run("resolve", async () => { store.data = await request("/api/orders/resolve", { id }); });
+  const reconcile = (id, extra) => run("reconcile", async () => {
+    const data = await request("/api/orders/reconcile", { id, ...extra });
+    store.data = data;
+    store.compare = data.outcome === "choose" || data.outcome === "none" ? data : null;
+    if (!store.compare) store.message = "대조 결과: " + (stateNames[data.outcome] || data.outcome);
+  });
+  const saveLimits = () => run("limits", async () => {
+    store.preview = null;
+    store.data = await request("/api/orders/limits", Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])));
+    store.message = "주문 상한을 저장했습니다.";
+  });
+  function limitsCard() {
+    const card = app.div("pf-card");
+    card.append(app.el("h2", "주문 상한"));
+    if (!store.data.limits) card.append(app.notice("상한을 저장하기 전에는 주문을 보낼 수 없습니다. 중계 서버에도 별도 상한(기본 5,000 USD·1,000주)이 있습니다."));
+    const row = app.div("pf-form-row");
+    for (const [key, label] of [["maxOrderUsd", "1건 금액(USD)"], ["maxOrderQty", "1건 수량(주)"], ["dailyCount", "하루 건수"], ["dailyUsd", "하루 금액(USD)"]]) {
+      const wrap = app.el("label", label, { class: "pf-field" }), input = app.el("input", null, { "aria-label": label, inputmode: "decimal", autocomplete: "off" });
+      input.value = limits[key];
+      input.addEventListener("input", () => { limits[key] = input.value; });
+      wrap.append(input);
+      row.append(wrap);
+    }
+    row.append(actionButton("상한 저장", saveLimits));
+    card.append(row);
+    return card;
+  }
 
   function field(label, key, attrs) {
     const wrap = app.el("label", label, { class: "pf-field" });
@@ -148,7 +178,9 @@
         + " · " + o.qty + "주" + (o.action === "cancel" ? "" : " · 지정가 " + o.limit + " USD · 예상 " + money(o.qty * Number(o.limit)))
         + (o.orderNo ? " · 원주문 " + o.orderNo : "")));
       const facts = [];
+      if (info.marketState) facts.push("장 상태 " + (info.marketState === "004" ? "정규장(004)" : info.marketState));
       if (info.price) facts.push("현재가 " + money(info.price));
+      if (info.quoteAt) facts.push("시세 시각 " + clock(info.quoteAt) + " (" + info.quoteAgeSeconds + "초 전)");
       if (typeof info.orderable === "number") facts.push("주문가능 " + money(info.orderable));
       if (typeof info.sellable === "number") facts.push("매도가능 " + info.sellable + "주");
       if (info.openSame) facts.push("같은 종목·방향 미체결 " + info.openSame + "건 있음");
@@ -215,11 +247,21 @@
       const stuck = ["unknown", "confirmation_required", "pending"].includes(x.state);
       return [clock(x.at), sideNames[x.intent.action] + " " + (x.intent.symbol || "원주문 " + x.intent.orderNo), x.intent.qty + "주",
         stateNames[x.state] + (x.message ? " · " + x.message : ""), x.orderId || "—",
-        stuck ? actionButton("메리츠에서 확인함 · 잠금 해제", () => resolve(x.id)) : ""];
+        stuck ? actionButton("증권사 내역과 대조", () => reconcile(x.id)) : ""];
     });
     card.append(table(["시각", "주문", "수량", "결과", "주문번호", ""], rows, "제출 기록"));
     if (list.some(x => ["unknown", "confirmation_required", "pending"].includes(x.state)))
-      card.append(app.notice("결과가 확인되지 않은 주문이 있어 새 주문을 막았습니다. 당일 주문 내역이나 메리츠 앱에서 확인한 뒤 잠금을 해제하세요."));
+      card.append(app.notice("결과가 확인되지 않은 주문이 있어 새 주문을 막았습니다. '증권사 내역과 대조'로 실제 상태를 확인하세요."));
+    const c = store.compare;
+    if (c) {
+      if (c.outcome === "none") card.append(app.notice("당일 주문 내역에서 일치하는 주문을 찾지 못했습니다. 메리츠 앱에서도 없는지 확인한 뒤 누르세요."),
+        actionButton("내역에 없음 · 메리츠 앱에서도 확인함", () => reconcile(c.id, { notFound: true })));
+      else {
+        card.append(app.notice("비슷한 주문이 있습니다. 메리츠 앱과 비교해 이 제출에 해당하는 주문을 고르세요."));
+        for (const row of c.candidates) card.append(actionButton("주문번호 " + row.orderNo + " · " + row.symbol + " " + row.qty + "주 · " + row.time, () => reconcile(c.id, { orderNo: row.orderNo })));
+        if (c.canDismiss) card.append(actionButton("모두 이 제출이 아님 · 메리츠 앱에서도 확인함", () => reconcile(c.id, { notFound: true })));
+      }
+    }
     return card;
   }
   function view() {
@@ -239,7 +281,7 @@
     if (store.error) node.append(app.notice(store.error));
     if (store.message) node.append(app.el("p", store.message, { class: "pf-status", role: "status" }));
     if (store.busy) node.append(app.el("p", store.busy === "submit" ? "주문을 전송하는 중입니다." : "처리 중입니다.", { role: "status" }));
-    node.append(planForm(), ...[planCard(), previewCard(), changeCard(), todayCard(), attemptsCard()].filter(Boolean));
+    node.append(planForm(), ...[planCard(), previewCard(), changeCard(), todayCard(), attemptsCard(), limitsCard()].filter(Boolean));
     return node;
   }
 

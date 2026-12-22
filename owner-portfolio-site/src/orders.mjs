@@ -2,7 +2,8 @@
 // preview (server checks, 45 s one-time id) -> submit. No timer, job or retry calls submit. Plans and every attempt are
 // kept in D1, so a double click, a second tab or a restart cannot send the same slice twice. Sending needs both this
 // Site's MERITZ_ORDER_TOKEN and the relay's ORDER_MODE="live"; either one missing keeps orders locked.
-const orderDailyCount = 20, orderDailyUsd = 20000;
+// Limits are the owner's own settings (saved on the order screen). Nothing can be sent until they are saved.
+const orderLimitKeys = Object.freeze({ maxOrderUsd: 1000000, maxOrderQty: 100000, dailyCount: 200, dailyUsd: 10000000 });
 const orderRelayTimeoutMs = 30000;
 const orderUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const orderClock = env => typeof env.MERITZ_CLOCK === "function" ? env.MERITZ_CLOCK() : Date.now();
@@ -40,18 +41,34 @@ function orderBuild(intent) {
   else prepareMeritzChange({ action: intent.action, date: intent.date, orderNo: intent.orderNo, qty: intent.qty, remaining: intent.qty, limit: intent.limit });
   return intent;
 }
-// Daily cap over everything that was or may have been sent today (New York date), including this attempt.
-async function orderOverDailyCap(env) {
+async function orderLimits(env) {
+  const row = await env.DB.prepare("SELECT body FROM meritz_order_limits WHERE id = 1").first();
+  return row ? JSON.parse(row.body) : null;
+}
+// Per-order caps, then the daily cap over everything that was or may have been sent today (New York date).
+// `pending` says whether this attempt is already in the ledger.
+async function orderLimitReason(env, intent, pending) {
+  const limits = await orderLimits(env);
+  if (!limits) return "주문 상한을 먼저 저장하세요.";
+  if (intent.action === "cancel") return null;
+  const amount = intent.qty * Number(intent.limit);
+  if (intent.qty > limits.maxOrderQty) return "1건 수량 상한 " + limits.maxOrderQty + "주를 넘습니다.";
+  if (amount > limits.maxOrderUsd) return "1건 금액 상한 " + limits.maxOrderUsd + " USD를 넘습니다.";
+  if (intent.action === "modify") return null;
   const today = orderSession(orderClock(env)).date;
   const { results } = await env.DB.prepare("SELECT request_json, attempted_at FROM meritz_order_intents WHERE attempted_at IS NOT NULL "
     + "AND state IN ('pending','accepted','unknown','confirmation_required')").all();
-  let count = 0, usd = 0;
+  let count = pending ? 0 : 1, usd = pending ? 0 : amount;
   for (const row of results) {
-    const intent = JSON.parse(row.request_json);
-    if ((intent.action !== "buy" && intent.action !== "sell") || orderSession(row.attempted_at).date !== today) continue;
-    count += 1; usd += intent.qty * Number(intent.limit);
+    const other = JSON.parse(row.request_json);
+    if ((other.action !== "buy" && other.action !== "sell") || orderSession(row.attempted_at).date !== today) continue;
+    count += 1; usd += other.qty * Number(other.limit);
   }
-  return count > orderDailyCount || usd > orderDailyUsd;
+  return count > limits.dailyCount || usd > limits.dailyUsd ? "하루 상한(" + limits.dailyCount + "건, " + limits.dailyUsd + " USD)을 넘습니다." : null;
+}
+// Any unused confirmation stops being usable (new plan, new limits).
+async function orderVoidPrepared(env, why) {
+  await env.DB.prepare("UPDATE meritz_order_intents SET state='blocked', expires=0, message=? WHERE owner='owner' AND state='prepared'").bind(why).run();
 }
 function orderService(env, request) {
   return createOrderSubmitService({ db: env.DB, enabled: Boolean(orderSecret(env)), now: () => orderClock(env), build: orderBuild,
@@ -60,7 +77,9 @@ function orderService(env, request) {
     receive: async intent => {
       const at = orderClock(env);
       if (intent.notBefore && (at < intent.notBefore || at >= intent.notAfter)) return { blocked: true, reason: "이 회차의 제출 시간이 지났습니다." };
-      if (await orderOverDailyCap(env)) return { blocked: true, reason: "하루 상한(" + orderDailyCount + "건, " + orderDailyUsd + " USD)을 넘습니다." };
+      if (intent.planId && (await orderPlan(env))?.id !== intent.planId) return { blocked: true, reason: "계획이 바뀌어 이전 확인은 무효입니다." };
+      const over = await orderLimitReason(env, intent, true);
+      if (over) return { blocked: true, reason: over };
       const { status, body } = await orderRelay(env, "/v1/orders/submit", orderFields(intent), orderSecret(env));
       if (status === 401) return { blocked: true, reason: "중계 서버가 주문 토큰을 거부했습니다." };
       if (body?.sent === false) return { blocked: true, reason: body.reason };
@@ -74,14 +93,14 @@ async function orderPlan(env) {
 }
 async function orderAttempts(env) {
   const { results } = await env.DB.prepare("SELECT id, execution_key, expires, attempted_at, request_json, state, broker_order_id, message "
-    + "FROM meritz_order_intents WHERE state <> 'prepared' ORDER BY attempted_at DESC LIMIT 50").all();
+    + "FROM meritz_order_intents WHERE state <> 'prepared' AND attempted_at IS NOT NULL ORDER BY attempted_at DESC LIMIT 50").all();
   return results.map(row => ({ id: row.id, key: row.execution_key, at: row.attempted_at, state: row.state,
     orderId: row.broker_order_id, message: row.message, intent: orderFields(JSON.parse(row.request_json)) }));
 }
 async function orderState(env) {
   const at = orderClock(env);
   return { status: "ok", configured: meritzConfiguration(env), armed: Boolean(orderSecret(env)), now: new Date(at).toISOString(),
-    marketOpen: orderSession(at).open, limits: { dailyCount: orderDailyCount, dailyUsd: orderDailyUsd },
+    marketOpen: orderSession(at).open, limits: await orderLimits(env),
     plan: await orderPlan(env), attempts: await orderAttempts(env) };
 }
 function orderNewPlan(input, at) {
@@ -111,7 +130,7 @@ async function orderIntentFor(env, input) {
   const plan = await orderPlan(env);
   const slice = plan?.id === input.planId ? plan.slices.find(x => x.index === input.index) : null;
   if (!slice) throw new HttpError(409, "계획이 바뀌었습니다. 새로고침하세요.");
-  const intent = { action: plan.side, market: plan.market, symbol: plan.symbol, qty: slice.qty, limit: plan.limit };
+  const intent = { action: plan.side, market: plan.market, symbol: plan.symbol, qty: slice.qty, limit: plan.limit, planId: plan.id };
   if (slice.at) {
     const at = orderClock(env), next = plan.slices.find(x => x.index === slice.index + 1);
     intent.notBefore = Date.parse(slice.at);
@@ -120,6 +139,54 @@ async function orderIntentFor(env, input) {
     if (at >= intent.notAfter) throw new HttpError(409, "지나간 회차는 건너뜁니다. 몰아서 내지 않습니다.");
   }
   return { key: plan.id + ":" + slice.index, intent };
+}
+// Compares an unsettled attempt with the broker's own list and keeps what the broker says. It never sends anything.
+const orderUnsettled = ["unknown", "confirmation_required", "pending"];
+const orderRowTime = row => Date.parse(String(row.time ?? "").replace(" ", "T") + "+09:00");
+// The time zone of the broker's receipt time is not verified, so it only decides what may be linked by itself,
+// never whether a matching order exists.
+const orderNear = (row, at) => { const time = orderRowTime(row); return !Number.isFinite(time) || (time >= at - 120000 && time <= at + 600000); };
+function orderMatches(intent, row) {
+  const price = () => Math.abs(Number(row.price) - Number(intent.limit)) < 1e-6;
+  if (intent.action === "cancel") return row.kind === "2" && row.originalNo === intent.orderNo && row.qty === intent.qty;
+  if (intent.action === "modify") return row.kind === "1" && row.originalNo === intent.orderNo && row.qty === intent.qty && price();
+  return row.kind === "0" && row.symbol === intent.symbol && row.side === intent.action && row.qty === intent.qty && price()
+    && row.market === { NYSE: "0321", NASDAQ: "0537", AMEX: "0066" }[intent.market];
+}
+async function orderReconcile(env, input) {
+  const attempt = await env.DB.prepare("SELECT id, state, attempted_at, request_json FROM meritz_order_intents WHERE id=? AND owner='owner'").bind(String(input.id)).first();
+  // A request still in flight is left alone for a minute.
+  if (!attempt || !orderUnsettled.includes(attempt.state) || (attempt.state === "pending" && orderClock(env) - attempt.attempted_at < 60000))
+    throw new HttpError(409, "대조할 수 있는 상태가 아닙니다. 전송 중이면 1분 뒤 다시 시도하세요.");
+  let reply;
+  try { reply = await orderRelay(env, "/v1/orders/today", null, env.MERITZ_RELAY_TOKEN.trim()); }
+  catch { throw new HttpError(502, "주문 내역을 조회하지 못해 상태를 바꾸지 않았습니다."); }
+  if (reply.body?.status !== "ok" || !Array.isArray(reply.body.orders)) throw new HttpError(502, "주문 내역을 조회하지 못해 상태를 바꾸지 않았습니다.");
+  const intent = JSON.parse(attempt.request_json);
+  // Order numbers may repeat on another day.
+  const { results } = await env.DB.prepare("SELECT broker_order_id FROM meritz_order_intents WHERE broker_order_id IS NOT NULL AND attempted_at > ?")
+    .bind(attempt.attempted_at - 43200000).all();
+  const claimed = new Set(results.map(x => x.broker_order_id));
+  const candidates = reply.body.orders.filter(row => !claimed.has(row.orderNo) && orderMatches(intent, row));
+  const near = candidates.filter(row => orderNear(row, attempt.attempted_at));
+  const save = async (state, orderId, message) => {
+    await env.DB.prepare("UPDATE meritz_order_intents SET state=?, broker_order_id=?, message=? WHERE id=? AND owner='owner' AND state=?")
+      .bind(state, orderId, message, attempt.id, attempt.state).run();
+    return json({ outcome: state, ...(await orderState(env)) });
+  };
+  // Link by itself only a single match with a readable time; anything less certain is the owner's choice.
+  const chosen = input.orderNo ? candidates.find(row => row.orderNo === String(input.orderNo))
+    : near.length === 1 && Number.isFinite(orderRowTime(near[0])) ? near[0] : null;
+  if (chosen) {
+    const refused = ["1", "2"].includes(chosen.status);
+    return save(refused ? "rejected" : "accepted", chosen.orderNo, "증권사 내역 대조: " + (refused ? "거부 " + chosen.rejected
+      : "체결 " + chosen.filled + " / 미체결 " + chosen.remaining + " (상태 " + chosen.status + ")"));
+  }
+  if (!near.length && input.notFound === true) {
+    if (orderClock(env) - attempt.attempted_at < 60000) throw new HttpError(409, "보낸 지 1분이 지난 뒤에 확인하세요.");
+    return save("not_found", null, "증권사 당일 내역에 없음 · 소유자가 메리츠 앱에서 확인");
+  }
+  return json({ outcome: candidates.length ? "choose" : "none", id: attempt.id, candidates, canDismiss: !near.length, ...(await orderState(env)) });
 }
 async function orderPost(request, env, action) {
   // State-changing requests only from this Site's own page.
@@ -136,16 +203,24 @@ async function orderPost(request, env, action) {
   if (action === "plan") {
     const plan = orderNewPlan(input, orderClock(env));
     await env.DB.prepare("INSERT INTO meritz_order_plans(id, created, body) VALUES (?, ?, ?)").bind(plan.id, orderClock(env), JSON.stringify(plan)).run();
+    await orderVoidPrepared(env, "계획이 바뀌었습니다.");
     return json(await orderState(env));
   }
-  if (action === "resolve") {
-    // The owner checked the Meritz order list; this only unblocks further orders and never sends anything.
-    const done = await env.DB.prepare("UPDATE meritz_order_intents SET state='rejected', message='소유자 확인 후 잠금 해제' WHERE id=? AND owner='owner' "
-      + "AND (state IN ('unknown','confirmation_required') OR (state='pending' AND attempted_at<?))").bind(String(input.id), orderClock(env) - 60000).run();
-    if (done.meta?.changes !== 1) throw new HttpError(409, "해제할 수 있는 상태가 아닙니다. 전송 중이면 1분 뒤 다시 시도하세요.");
+  if (action === "limits") {
+    const limits = {};
+    for (const [key, max] of Object.entries(orderLimitKeys)) {
+      const value = input[key];
+      if (!(typeof value === "number" && value > 0 && value <= max && (key.endsWith("Usd") || Number.isSafeInteger(value))))
+        throw new HttpError(400, "상한은 0보다 큰 숫자여야 합니다.");
+      limits[key] = value;
+    }
+    await env.DB.prepare("INSERT INTO meritz_order_limits(id, body, updated) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated = excluded.updated")
+      .bind(JSON.stringify(limits), orderClock(env)).run();
+    await orderVoidPrepared(env, "상한이 바뀌었습니다.");
     return json(await orderState(env));
   }
   if (!meritzConfiguration(env)) throw new HttpError(503, "메리츠 중계 서버 설정이 필요합니다.");
+  if (action === "reconcile") return orderReconcile(env, input);
   if (action === "prepare") {
     const { key, intent } = await orderIntentFor(env, input);
     const taken = await env.DB.prepare("SELECT state FROM meritz_order_intents WHERE owner='owner' AND execution_key=?").bind(key).first();
@@ -155,7 +230,9 @@ async function orderPost(request, env, action) {
     catch { throw new HttpError(502, "메리츠 중계 서버에 연결하지 못해 확인하지 않았습니다."); }
     if (checked.body?.status !== "ok") return json({ state: "blocked", reasons: [checked.body?.reason ?? "중계 서버의 주문 확인에 실패했습니다."] });
     const info = checked.body.info, preview = orderFields(intent);
-    if (checked.body.reasons.length) return json({ state: "blocked", reasons: checked.body.reasons, info, preview });
+    const over = await orderLimitReason(env, intent, false);
+    const reasons = [...checked.body.reasons, ...(over ? [over] : [])];
+    if (reasons.length) return json({ state: "blocked", reasons, info, preview });
     if (!orderSecret(env) || !checked.body.live) return json({ state: "locked", info, preview });
     const prepared = await orderService(env, request).prepare({ owner: "owner", executionKey: key, intent });
     if (prepared.state !== "prepared") return json({ state: prepared.state, reasons: ["확인을 새로 만들 수 없습니다. 잠시 뒤 다시 시도하세요."] });

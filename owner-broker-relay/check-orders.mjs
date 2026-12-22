@@ -8,6 +8,10 @@ const READ = "read-token-0123456789abcdefghijklmnopqrstu", ORDER = "order-token-
 const map = new Map();
 const kv = { get: async k => map.get(k) ?? null, put: async (k, v) => { map.set(k, v); }, delete: async k => { map.delete(k); } };
 const base = { RELAY_TOKEN: READ, SESSIONS: kv, MERITZ_APP_KEY: "fake-key", MERITZ_APP_SECRET: "fake-secret" };
+const NOW = Date.parse("2026-12-22T15:00:00Z"); // Tuesday 10:00 New York, 00:00 Wednesday Korea
+base.RELAY_CLOCK = () => now;
+let now = NOW, quoteAge = 30;
+const kst = at => { const d = new Date(at + 9 * 3600000).toISOString(); return { korea_date: d.slice(0, 10).replaceAll("-", ""), korea_hour: d.slice(11, 19).replaceAll(":", "") }; };
 const live = { ...base, ORDER_MODE: "live", ORDER_TOKEN: ORDER };
 const writes = [];
 let marketState = "004", sendMode = "ok", price = "100";
@@ -26,7 +30,7 @@ globalThis.fetch = async (url, options) => {
   }
   if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: marketState } });
   if (u.pathname.endsWith("/today")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [todayRow] });
-  if (u.pathname.endsWith("/prices")) return Response.json({ rsp_cd: "0000", data: { prpr: price } });
+  if (u.pathname.endsWith("/trades/minutes")) return Response.json({ rsp_cd: "0000", data: price ? [{ ...kst(now - quoteAge * 1000), prpr: price }, { ...kst(now - 900000), prpr: "50" }] : [] });
   if (u.pathname.endsWith("/estimate")) return Response.json({ rsp_cd: "5766", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "1000" }] });
   return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ ovrs_stck_symb_iscd: "AAA", ovrs_exch_vndr_idno: "0537", rmnd_clcd: "1", seln_able_dqty: "4.0000000000" }] });
 };
@@ -57,10 +61,27 @@ try {
     [, out] = await call("/v1/orders/submit", { ...buy, ...change }, live, ORDER);
     assert.equal(out.sent, false); assert.match(out.reason, pattern);
   }
-  marketState = "012";
-  [, out] = await call("/v1/orders/submit", buy, live, ORDER);
-  assert.match(out.reason, /시장이 열려 있지/);
+  // Only the broker's regular-session code, and only inside New York hours.
+  for (const state of ["012", "002", ""]) {
+    marketState = state;
+    [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+    assert.match(out.reason, /정규장\(004\)이 아닙니다/);
+  }
   marketState = "004";
+  now = Date.parse("2026-12-22T21:00:00Z");
+  [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+  assert.match(out.reason, /정규장 시간/);
+  now = NOW;
+  // Quote time: a 15-minute delayed or missing quote is never sent.
+  [, out] = await call("/v1/orders/check", buy, base);
+  assert.deepEqual([out.info.quoteAgeSeconds, out.info.quoteAt], [30, new Date(NOW - 30000).toISOString()]);
+  quoteAge = 900;
+  [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+  assert.match(out.reason, /900초 전/);
+  quoteAge = 30; price = "";
+  [, out] = await call("/v1/orders/submit", buy, live, ORDER);
+  assert.match(out.reason, /시세 시각을 확인하지 못했습니다/);
+  price = "100";
   for (const bad of [{ ...buy, qty: 1.5 }, { ...buy, symbol: "a a" }, { ...buy, market: "TSE" }, { ...buy, action: "short" }, { ...buy, limit: 101 }])
     assert.equal((await call("/v1/orders/submit", bad, live, ORDER))[0], 400);
   assert.equal(writes.length, 0);
