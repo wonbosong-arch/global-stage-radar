@@ -18,6 +18,9 @@ function orderInSession(at) {
 async function orderMarketReasons(session, env, info) {
   const hours = await orderGet(session, "/reference/v1/overseas/market-hours", { ovrs_stck_mrkt_tr_cls_code: "01" }, ["0000", "5766"]);
   info.marketState = String(hours.data?.ovrs_mkop_cls_code ?? "");
+  // Raw broker values (Korea HHMM), returned so they can be compared with the real session.
+  info.marketBegins = String(hours.data?.mrkt_begn_time ?? "");
+  info.marketEnds = String(hours.data?.mrkt_fin_time ?? "");
   const reasons = [], now = orderNow(env);
   if (info.marketState !== "004") reasons.push("메리츠 장 상태가 정규장(004)이 아닙니다 (상태 " + (info.marketState || "없음") + ").");
   if (!orderInSession(now)) reasons.push("뉴욕 정규장 시간(09:30~16:00)이 아닙니다.");
