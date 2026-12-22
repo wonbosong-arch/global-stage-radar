@@ -18,7 +18,7 @@ from us_etf_subindustry_review import find_etf_alternative, verified_specialist_
 from stage_engine import relative_return_difference, volume_confirmation
 from us_kis_evidence_readiness import assess_candidates
 from us_listing_events import (
-    apply_listing_transfers, drop_carried_closes, reviewed_listing_end, trim_reused_history,
+    apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end, trim_reused_history,
 )
 from us_research_chart_identity import REVIEWED_ADR_CHART_SIZE_SOURCES, reviewed_chart_identity
 from us_research_chart_review import chart_price_review
@@ -168,7 +168,11 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         prices[column] = pd.to_numeric(prices[column], errors="coerce")
     # Conflicting duplicates within an input still fail the replay validator.
     prices = prices.drop_duplicates(PRICE_COLS)
+    unverified_transfers = pending_transfers(us, prices)
+    latest_saved = prices.groupby("symbol").date.max()
     prices = trim_reused_history(drop_carried_closes(prices, us.symbol))
+    # The provider's last rows only repeated an old close: there is no valid quote for those days.
+    carried_quotes = set(latest_saved.index[latest_saved.gt(prices.groupby("symbol").date.max().reindex(latest_saved.index))])
     replay = OfflineStageReplay(
         prices, as_of, required_session=scheduled_session_date("NAS", now) if completed_week else None,
     )
@@ -187,6 +191,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         )
         if listing_end:
             reasons.insert(0, listing_end.status)
+        if symbol in unverified_transfers:
+            reasons.insert(0, "listing_transfer_unverified")
         master_rows = groups.get(symbol, master.iloc[:0])
         cap, cap_source = size_screen(row, master_rows, supplements.get(symbol))
         size_pass = pd.notna(cap) and cap >= 1e9
@@ -242,6 +248,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
                           if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
             "previous_listing": row["previous_listing"],
+            "listing_transfer_pending": symbol in unverified_transfers, "quote_carried": symbol in carried_quotes,
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],
             "suggested_sector_benchmark": mapping["sector_benchmark"],
             "verified_specialist_etf": verified_specialist_etf(packet, market_cap_usd=cap, has_price=not daily.empty),

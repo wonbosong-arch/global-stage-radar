@@ -23,8 +23,9 @@ DATA = ROOT / "data"
 STATUS = DATA / "us_listing_status.json"
 EVIDENCE = DATA / "us_listing_evidence.json"
 DIRECTORY_URL = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt"
-# KIS serves NYSE Texas, NYSE Arca, Cboe and TXSE listings through its AMS route.
-VENUES = {"Q": "NAS", "N": "NYS"}
+# KIS routes confirmed by collected candidates that trade there: NYSE American (A), NYSE Arca (P),
+# Cboe BZX (Z) and TXSE (F) listings come through AMS. Any other code has no route and is never guessed.
+VENUES = {"Q": "NAS", "N": "NYS", "A": "AMS", "P": "AMS", "Z": "AMS", "F": "AMS"}
 MIN_DIRECTORY_ROWS = 8000
 MAX_DIRECTORY_AGE = timedelta(days=5)
 CONFIRM_SESSIONS = 3
@@ -60,7 +61,7 @@ def parse_directory(text, now):
         except KeyError:
             raise DirectoryError("directory_format_changed") from None
         counts[venue] += 1
-        listed[symbol] = {"venue": VENUES.get(venue, "AMS"), "name": name,
+        listed[symbol] = {"venue": VENUES.get(venue, ""), "directory_venue": venue, "name": name,
                           "common": not NON_COMMON.search(name.upper())}
     if len(listed) < MIN_DIRECTORY_ROWS or min(counts["Q"], counts["N"]) < 1000:
         raise DirectoryError("directory_incomplete")
@@ -95,6 +96,15 @@ def unrelated_names(first, second):
     """No shared word once spacing and punctuation differences (Macy's, BorgWarner) are ignored."""
     a, b = issuer_tokens(first), issuer_tokens(second)
     return bool(a and b) and "".join(a)[:4] != "".join(b)[:4] and not set(a) & set(b)
+
+
+def reviewed_transfer(proof, entry):
+    """Official evidence of a venue change for exactly this directory security (name, class and venue)."""
+    return bool(entry["common"] and entry["venue"] and proof.get("reason") == "exchange_transfer"
+                and str(proof.get("source_url", "")).startswith("https://") and proof.get("effective_date")
+                and proof.get("directory_name") == entry["name"]
+                and proof.get("directory_venue") == entry["directory_venue"]
+                and proof.get("successor") == f"{entry['venue']}:{proof['listing'].split(':', 1)[1]}")
 
 
 def find_listed(listed, symbol):
@@ -158,6 +168,14 @@ def compare(registry, listed, prices, previous, evidence, today):
                 note(row, "listed_name_differs", directory_name=entry["name"])
             continue
         if entry:
+            if saved and saved["status"] == "listing_transferred" and not reviewed_transfer(proof, entry):
+                saved = None
+            if not entry["venue"]:
+                if saved:
+                    events[listing] = saved
+                note(row, "unsupported_exchange", directory_venue=entry["directory_venue"],
+                     directory_name=entry["name"], last_trade_date=last, sessions=missed)
+                continue
             if not entry["common"] or not same_issuer(row.name, entry["name"]):
                 if saved:
                     events[listing] = saved
@@ -166,12 +184,16 @@ def compare(registry, listed, prices, previous, evidence, today):
                 continue
             if saved:
                 events[listing] = saved
-            elif missed:
+            elif missed and reviewed_transfer(proof, entry):
                 events[listing] = {
                     "name": row.name, "status": "listing_transferred", "reason": "exchange_transfer",
-                    "effective_date": proof.get("effective_date") or first, "last_trade_date": last,
+                    "effective_date": proof["effective_date"], "last_trade_date": last,
                     "successor": f"{entry['venue']}:{row.symbol}", "successor_name": entry["name"],
-                    "source_url": proof.get("source_url") or DIRECTORY_URL, "detected_on": today}
+                    "source_url": proof["source_url"], "detected_on": today}
+            elif missed:
+                # A matching name and price is not proof of the same share class.
+                note(row, "transfer_evidence_required", directory_name=entry["name"], venue=entry["venue"],
+                     last_trade_date=last, sessions=missed)
             else:
                 note(row, "venue_changed_but_old_route_trades", venue=entry["venue"])
             continue
@@ -236,9 +258,9 @@ def build_status(data, listed, created, now):
         "counts": counts, "exception_counts": dict(Counter(item["reason"] for item in exceptions)),
         "new_events": added, "removed_events": sorted(set(before) - set(events)),
         "events": dict(sorted(events.items())),
-        # Same shape as the price-collection status, read by RS Rating to close memberships.
-        "listing_exclusions": {listing.split(":", 1)[1]: {key: event[key] for key in
-                               ("status", "effective_date", "source_url", "successor")}
+        # Read by RS Rating to close memberships: exchange, ticker and name identify the ended security.
+        "listing_exclusions": {listing: {key: event[key] for key in
+                               ("name", "status", "effective_date", "source_url", "successor")}
                                for listing, event in sorted(events.items())},
         "reused_tickers": evidence.get("reused_tickers", {}),
         "exceptions": exceptions,

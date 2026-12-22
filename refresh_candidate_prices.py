@@ -14,7 +14,7 @@ from kis_auth import KISError, RESERVATION_SECONDS, TokenStoreError
 from kis_provider import KISOverseasPrices
 from kis_domestic_provider import KISDomesticPrices
 from market_data import completed_bar_cutoff_date, scheduled_session_date
-from us_listing_events import apply_listing_transfers, drop_carried_closes
+from us_listing_events import apply_listing_transfers, transfer_confirmed
 from candidate_refresh_state import (
     collection_plan, classify_failure, publish_snapshot, read_collection_status,
     update_symbol_state, validate_prices,
@@ -121,17 +121,12 @@ def merge_listing_transfer_history(
 def transferred_listing_bars(bars, previous, symbol, effective):
     """New-venue bars from the transfer on, once they continue the saved price of the same security.
 
-    The saved pre-transfer history is never replaced. A break in the price level means the new
-    route may be another security, so nothing is saved.
+    The saved pre-transfer history is never replaced. Without a real trade there, or with a break in
+    the price level, the new route is unverified and nothing is saved.
     """
     current = bars[bars["date"].ge(effective)].sort_values("date")
     prior = previous[previous["symbol"].eq(symbol) & previous["date"].lt(effective)]
-    prior = drop_carried_closes(prior, [symbol]).sort_values("date")
-    if current.empty or prior.empty:
-        return current
-    overlap = current["date"].iloc[0] <= (pd.Timestamp(prior["date"].iloc[-1]) + pd.Timedelta(days=10)).strftime("%Y-%m-%d")
-    ratio = float(current["close"].iloc[0]) / float(prior["close"].iloc[-1])
-    if not overlap or not 0.6 < ratio < 1.6:
+    if not current.empty and not transfer_confirmed(pd.concat([prior, current], ignore_index=True), symbol, effective):
         raise ListingTransferMismatch(f"{symbol} new-venue bars do not continue the saved history")
     return current
 

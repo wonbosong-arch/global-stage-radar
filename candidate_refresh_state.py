@@ -80,6 +80,7 @@ def collection_plan(candidates, previous, status, now):
         )
         if listing_end:
             entry["listing_end"] = {
+                "exchange": str(row.exchange).strip().upper(), "name": listing_end.name,
                 "status": listing_end.status, "effective_date": listing_end.effective.isoformat(),
                 "source_url": listing_end.source_url, "successor": listing_end.successor,
             }

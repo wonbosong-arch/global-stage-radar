@@ -724,12 +724,19 @@ async function pivotAlerts(request, env, url) {
       + "ORDER BY l.asset_id").bind(alertOwner).all();
     const catalog = await data(env);
     const rows = new Map(catalog.rows.map(row => [row.id, row]));
-    const assets = [];
+    const assets = [], blocked = [];
     for (const level of levels.results) {
       const row = rows.get(level.asset_id);
       // NAS/NYS/AMS identify US listings even when the catalog omits the trading currency.
       // Preserve rejection of any explicitly different currency.
       if (!row || !["NAS", "NYS", "AMS"].includes(row.exchange) || (row.currency != null && row.currency !== "USD")) continue;
+      // No alert on an unverified new venue or on repeated closes without a trade; the star and its level stay saved.
+      const block = row.listing_transfer_pending === true ? "listing_transfer_unverified"
+        : row.quote_carried === true ? "no_valid_recent_quote" : null;
+      if (block) {
+        blocked.push({ asset_id: row.id, reason: block });
+        continue;
+      }
       let bars = [];
       if (row.price_available) {
         try {
@@ -741,7 +748,7 @@ async function pivotAlerts(request, env, url) {
       assets.push({ ...level, id: row.id, symbol: row.symbol, exchange: row.exchange, name: row.display_name ?? row.name ?? null,
         last_daily_date: row.last_daily_date ?? null, bars });
     }
-    return json({ snapshot_id: catalog.snapshot_id, as_of: catalog.as_of ?? null, assets });
+    return json({ snapshot_id: catalog.snapshot_id, as_of: catalog.as_of ?? null, assets, blocked });
   }
   if (request.method === "POST" && ["claim", "release", "sent"].includes(route)) {
     const { key } = await parseJson(request, 1024);

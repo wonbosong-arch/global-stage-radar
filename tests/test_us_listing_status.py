@@ -40,7 +40,15 @@ def registry(*rows):
 
 def listed(**extra):
     entries = {f"M{number}": ("NYS", f"Market {number}, Inc. Common Stock") for number in range(5)} | extra
-    return {symbol: {"venue": venue, "name": name, "common": True} for symbol, (venue, name) in entries.items()}
+    codes = {"NAS": "Q", "NYS": "N", "AMS": "F", "": "V"}
+    return {symbol: {"venue": venue, "directory_venue": codes[venue], "name": name, "common": True}
+            for symbol, (venue, name) in entries.items()}
+
+
+def transfer_evidence(**changes):
+    return {"events": [{"listing": "NYS:GM", "name": "GENERAL MOTORS CO", "reason": "exchange_transfer",
+                        "effective_date": "2026-11-17", "successor": "NAS:GM", "source_url": "https://www.sec.gov/gm",
+                        "directory_name": "General Motors Company - Common Stock", "directory_venue": "Q", **changes}]}
 
 
 def run(rows, prices, directory, previous=None, evidence=None):
@@ -87,14 +95,33 @@ def test_pending_merger_that_still_trades_is_untouched():
 
 def test_same_stock_at_another_venue_is_a_transfer_and_another_issuer_is_not():
     row, prices = ("GM", "NYS", "GENERAL MOTORS CO"), [bars("GM", "2026-11-16")]
-    found, _, _ = run([row], prices, listed(GM=("NAS", "General Motors Company - Common Stock")))
+    moved = listed(GM=("NAS", "General Motors Company - Common Stock"))
+    found, _, _ = run([row], prices, moved, evidence=transfer_evidence())
     assert found["NYS:GM"]["status"] == "listing_transferred" and found["NYS:GM"]["successor"] == "NAS:GM"
     assert found["NYS:GM"]["effective_date"] == "2026-11-17"
     # The event survives once new-venue closes replace the carried rows.
-    again, _, _ = run([row], [bars("GM")], listed(GM=("NAS", "General Motors Company - Common Stock")), previous=found)
+    again, _, _ = run([row], [bars("GM")], moved, previous=found, evidence=transfer_evidence())
     assert again == found
+    # Same name, matching price and stopped trading are not enough without the official notice of this security.
+    for evidence in (None, transfer_evidence(directory_name="General Motors Company - Class B Common Stock"),
+                     transfer_evidence(directory_venue="F"), transfer_evidence(successor="AMS:GM"),
+                     transfer_evidence(source_url="")):
+        for previous in (None, found):
+            unproven, notes, _ = run([row], prices, moved, previous=previous, evidence=evidence)
+            assert not unproven and reasons(notes) == {"NYS:GM": "transfer_evidence_required"}
     found, notes, _ = run([row], prices, listed(GM=("NAS", "Gamma Minerals Ltd. - Ordinary Shares")))
     assert not found and reasons(notes) == {"NYS:GM": "other_venue_identity_review"}
+
+
+def test_exchange_without_a_confirmed_kis_route_is_never_mapped():
+    codes = {"A": "AMS", "P": "AMS", "Z": "AMS", "F": "AMS", "Q": "NAS", "N": "NYS", "V": "", "M": "", "X": ""}
+    text = directory_text().splitlines()
+    extra = [f"Y|ZZ{code}|Zeta {code} Common Stock|{code}| |N|100|N||ZZ{code}|ZZ{code}|N" for code in codes]
+    parsed, _ = check.parse_directory("\n".join([*text[:-1], *extra, text[-1]]), NOW)
+    assert {code: parsed[f"ZZ{code}"]["venue"] for code in codes} == codes
+    found, notes, _ = run([("GM", "NYS", "GENERAL MOTORS CO")], [bars("GM", "2026-11-16")],
+                          listed(GM=("", "General Motors Company - Common Stock")), evidence=transfer_evidence())
+    assert not found and reasons(notes) == {"NYS:GM": "unsupported_exchange"}
 
 
 def test_ticker_change_is_found_by_the_same_name_under_a_new_symbol():
@@ -199,6 +226,46 @@ def test_new_venue_bars_extend_history_only_when_the_price_continues():
     assert added.date.min() == "2026-11-17" and added.volume.gt(0).all()
     with pytest.raises(ListingTransferMismatch):
         transferred_listing_bars(bars("GM", close=5.0), saved, "GM", "2026-11-17")
+    with pytest.raises(ListingTransferMismatch):  # the new route also only repeats the old close
+        transferred_listing_bars(bars("GM", "2026-11-16"), saved, "GM", "2026-11-17")
+
+
+def test_transfer_stays_locked_until_a_real_trade_continues_the_history(tmp_path, monkeypatch):
+    from provisional_candidate_stage import build_provisional_stage_report
+
+    save(tmp_path, monkeypatch, transfer())
+    source = pd.DataFrame([dict(symbol="GM", exchange="NYS", name="GENERAL MOTORS CO", asset_type="stock"),
+                           dict(symbol="AAA", exchange="NYS", name="HALTED INC", asset_type="stock")])
+    moved = events.apply_listing_transfers(source, date(2026, 12, 22))
+    halted = bars("AAA", "2026-12-18")
+    carried, traded = bars("GM", "2026-11-16"), bars("GM")
+    broken = traded.copy()
+    broken.loc[broken.date.ge("2026-11-17"), ["open", "high", "low", "close"]] *= 3
+    late = traded[~traded.date.between("2026-11-17", "2026-12-04")]
+    for prices, pending in ((carried, {"GM"}), (broken, {"GM"}), (late, {"GM"}), (traded, set())):
+        frame = pd.concat([prices, halted], ignore_index=True)
+        # A halted stock is never treated as an unverified transfer.
+        assert events.pending_transfers(moved, frame) == pending
+        report = build_provisional_stage_report(source, frame, as_of_date="2026-12-21").set_index("symbol")
+        assert (report.data_status["GM"] == "listing_transfer_unverified") == bool(pending)
+        assert not (pending and report.stage2_candidate["GM"])
+
+
+def test_kis_transfer_check_reports_the_route_without_prices(tmp_path, monkeypatch):
+    from us_listing_transfer_kis_check import check as kis_check
+
+    save(tmp_path, monkeypatch, {**transfer(), **transfer("HLT", "HILTON", "NAS")})
+
+    class Client:
+        def daily_bars(self, symbol, exchange, **_):
+            assert exchange == "NAS"
+            return bars(symbol) if symbol == "GM" else bars(symbol, "2026-11-16")
+
+    saved = pd.concat([bars("GM", "2026-11-16"), bars("HLT", "2026-11-16")], ignore_index=True)
+    results = kis_check(Client(), saved, events.saved_listing_status()[0], NOW)
+    assert [(item["new_listing"], item["status"]) for item in results] == [
+        ("NAS:GM", "continues_saved_history"), ("NAS:HLT", "ListingTransferMismatch")]
+    assert "close" not in json.dumps(results)
 
 
 def test_reused_ticker_keeps_only_the_current_security(tmp_path, monkeypatch):
@@ -265,4 +332,6 @@ def test_saved_status_covers_the_reported_listings():
         assert saved[listing]["status"] == "listing_ended" and evidence[listing]["source_url"].startswith("https://")
     for symbol in ("GM", "HLT"):
         assert saved[f"NYS:{symbol}"]["successor"] == f"NAS:{symbol}"
+    transfers = {listing for listing, event in saved.items() if event["status"] == "listing_transferred"}
+    assert transfers == {"NYS:GM", "NYS:HLT", "NYS:CFR"} and all(evidence[item]["directory_name"] for item in transfers)
     assert "NAS:CCC" not in saved

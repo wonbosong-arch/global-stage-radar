@@ -2123,6 +2123,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (row.listing_status) {
     details.push("기존 상장 거래 종료 " + date(row.listing_end_date)
       + (row.listing_successor ? " · 관련 종목 " + row.listing_successor.split(":").at(-1) : ""));
+  } else if (row.listing_transfer_pending) {
+    details.push("거래소 이전 · 새 거래소 시세 확인 전까지 판정·알림 보류");
   } else if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
   if (isNewEntry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("신규 진입");
   if (isReentry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("재진입");

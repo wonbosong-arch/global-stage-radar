@@ -120,6 +120,29 @@ def apply_listing_transfers(candidates, session_date):
     return result.drop(index=drop)
 
 
+def transfer_confirmed(prices, symbol, effective):
+    """True once the new venue has a real trade that continues the saved history of the security.
+
+    Stage, RS Rating and alerts stay locked until then (docs/us-listing-status.md).
+    """
+    real = drop_carried_closes(prices[prices.symbol.eq(symbol)], [symbol])
+    real = real.assign(date=pd.to_datetime(real.date))
+    real = real[real.volume.gt(0) & real.close.gt(0)].sort_values("date")
+    start = pd.Timestamp(effective)
+    before, after = real[real.date.lt(start)], real[real.date.ge(start)]
+    if before.empty or after.empty:
+        return False
+    gap = after.date.iloc[0] - before.date.iloc[-1]
+    return bool(gap <= pd.Timedelta(days=10) and 0.6 < after.close.iloc[0] / before.close.iloc[-1] < 1.6)
+
+
+def pending_transfers(candidates, prices):
+    """Symbols routed to a new venue whose quotes there are not confirmed yet."""
+    moved = candidates[candidates.transfer_effective.ne("")]
+    return {str(symbol).strip().upper() for symbol, effective in zip(moved.symbol, moved.transfer_effective)
+            if not transfer_confirmed(prices, str(symbol).strip().upper(), effective)}
+
+
 def drop_carried_closes(prices, symbols):
     """Remove the trailing sessions of `symbols` that only repeat the last close without volume.
 

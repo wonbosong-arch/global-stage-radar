@@ -65,7 +65,7 @@ FIELDS = (
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "broker_tradable", "index_membership", "rs_basis",
-    "previous_listing", "listing_status", "listing_end_date", "listing_end_reason", "listing_successor",
+    "previous_listing", "listing_transfer_pending", "quote_carried", "listing_status", "listing_end_date", "listing_end_reason", "listing_successor",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
@@ -792,6 +792,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         "us_research_rows": len(research),
         "us_listings_ended": len(ended_rows),
         "us_listings_transferred": sum(bool(row["previous_listing"]) for row in research_rows),
+        "us_listing_transfers_pending": sum(row["listing_transfer_pending"] is True for row in research_rows),
         "us_research_histories": int(research.price_available.sum()),
         "us_research_stage_comparable": len(candidate),
         "japan_research_histories": int(japan.price_available.sum()),
