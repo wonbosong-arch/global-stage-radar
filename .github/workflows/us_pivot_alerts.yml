@@ -53,7 +53,7 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node automation/us-pivot-alerts.mjs check
+        run: node automation/us-pivot-alerts.mjs check "$RUNNER_TEMP/session.json"
 
   watch:
     if: >-

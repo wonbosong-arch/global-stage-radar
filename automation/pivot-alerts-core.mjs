@@ -31,7 +31,7 @@ export function parseFrame(raw) {
   for (let index = 0; index < count && (index + 1) * TICK_COLUMNS.length <= fields.length; index++) {
     const record = Object.fromEntries(TICK_COLUMNS.map((name, column) => [name, fields[index * TICK_COLUMNS.length + column]]));
     ticks.push({
-      key: record.RSYM, symbol: record.SYMB, xymd: record.XYMD, kymd: record.KYMD, khms: record.KHMS,
+      key: record.RSYM, symbol: record.SYMB, xymd: record.XYMD, xhms: record.XHMS, kymd: record.KYMD, khms: record.KHMS,
       last: Number(record.LAST), evol: Number(record.EVOL), tvol: Number(record.TVOL), tamt: Number(record.TAMT),
       mtyp: String(record.MTYP ?? "").trim(),
     });
@@ -50,13 +50,94 @@ export function compactDate(isoDate) {
   return isoDate.replaceAll("-", "");
 }
 
+// Why a record cannot trigger an alert, in a fixed order; empty means it can.
+export function tickIssues(tick, session, now) {
+  const at = tickTime(tick), issues = [];
+  if (tick.mtyp !== "1") issues.push("not_regular");
+  if (tick.xymd !== compactDate(session.date)) issues.push("other_date");
+  if (!finite(tick.last) || tick.last <= 0) issues.push("price");
+  if (!finite(tick.evol) || tick.evol <= 0) issues.push("volume");
+  if (at === null) issues.push("time");
+  else {
+    if (at < Date.parse(session.open) || at >= Date.parse(session.close)) issues.push("outside_session");
+    if (now - at > MAX_TICK_AGE_MS) issues.push("stale");
+    if (at - now > MAX_CLOCK_SKEW_MS) issues.push("future");
+  }
+  return issues;
+}
+
 // A trade that can trigger an alert: regular session of today's New York date, inside the session window,
 // a positive price and volume, and received within 30 seconds of the trade.
 export function validTick(tick, session, now) {
-  const at = tickTime(tick);
-  return tick.mtyp === "1" && tick.xymd === compactDate(session.date) && finite(tick.last) && tick.last > 0
-    && finite(tick.evol) && tick.evol > 0 && at !== null && at >= Date.parse(session.open) && at < Date.parse(session.close)
-    && now - at <= MAX_TICK_AGE_MS && at - now <= MAX_CLOCK_SKEW_MS;
+  return tickIssues(tick, session, now).length === 0;
+}
+
+// What a record may do to today's turnover: "add" a fresh regular trade or the fresh pre-market baseline,
+// mark a "gap" for a regular trade that had to be rejected, or be ignored (null).
+export function turnoverUse(tick, issues) {
+  if (!issues.length) return "add";
+  if (issues.includes("other_date")) return null;
+  if (tick.mtyp === "2") return issues.every(issue => issue === "not_regular" || issue === "outside_session") ? "add" : null;
+  if (tick.mtyp !== "1") return null;
+  return issues.some(issue => ["price", "time", "stale", "future"].includes(issue)) ? "gap" : null;
+}
+
+const LAG_BUCKETS = [["future", -MAX_CLOCK_SKEW_MS], ["0-5s", 5_000], ["5-30s", MAX_TICK_AGE_MS], ["30-60s", 60_000],
+  ["1-10m", 600_000], ["10-20m", 1_200_000], ["20m+", Infinity]];
+
+// Aggregate reception counts for the public log: no symbol, price, pivot or raw record is kept.
+export class Diagnostics {
+  constructor(session) {
+    this.session = session;
+    // UTC minus New York local time, taken from the 09:30 open so daylight saving follows the calendar.
+    this.offset = session.open ? Date.parse(session.open) - Date.parse(session.date + "T09:30:00Z") : null;
+    this.phases = new Map();
+  }
+
+  phase(now) {
+    return now < Date.parse(this.session.open) ? "pre" : now < Date.parse(this.session.close) ? "regular" : "post";
+  }
+
+  add(tick, issues, now) {
+    const name = this.phase(now);
+    let stats = this.phases.get(name);
+    if (!stats) {
+      stats = { records: 0, valid: 0, mtyp: {}, issues: {}, lags: [], buckets: {}, et: { match: 0, differ: 0, unread: 0 },
+        keys: new Set(), validKeys: new Set() };
+      this.phases.set(name, stats);
+    }
+    stats.records++;
+    stats.keys.add(tick.key);
+    const mtyp = /^[0-9A-Za-z]{0,2}$/.test(tick.mtyp) ? tick.mtyp || "blank" : "other";
+    stats.mtyp[mtyp] = (stats.mtyp[mtyp] ?? 0) + 1;
+    for (const issue of issues) stats.issues[issue] = (stats.issues[issue] ?? 0) + 1;
+    if (!issues.length) {
+      stats.valid++;
+      stats.validKeys.add(tick.key);
+    }
+    const at = tickTime(tick);
+    if (at === null) return;
+    const lag = now - at;
+    stats.lags.push(lag);
+    const bucket = LAG_BUCKETS.find(([, limit]) => lag < limit || (limit > 0 && lag === limit))[0];
+    stats.buckets[bucket] = (stats.buckets[bucket] ?? 0) + 1;
+    // Korean and New York date-time fields of one trade must name the same instant.
+    const local = tickTime({ kymd: tick.xymd, khms: tick.xhms });     // parsed as if it were KST
+    if (local === null || this.offset === null) stats.et.unread++;
+    else stats.et[Math.abs(at - (local + 9 * 3_600_000 + this.offset)) <= 1000 ? "match" : "differ"]++;
+  }
+
+  summary() {
+    const result = {};
+    for (const [name, stats] of this.phases) {
+      const lags = [...stats.lags].sort((left, right) => left - right);
+      const at = share => lags.length ? Math.round(lags[Math.min(lags.length - 1, Math.floor(lags.length * share))] / 100) / 10 : null;
+      result[name] = { records: stats.records, valid: stats.valid, symbols: stats.keys.size, validSymbols: stats.validKeys.size,
+        mtyp: stats.mtyp, rejected: stats.issues, lag: stats.buckets,
+        lagSec: { min: at(0), p50: at(0.5), p90: at(0.9), p99: at(0.99) }, kstVsEt: stats.et };
+    }
+    return result;
+  }
 }
 
 export function inBand(price, pivot) {
@@ -168,6 +249,12 @@ export class TurnoverTracker {
       if (!agrees) this.providerBad = true;
       if (this.base && this.base.provider_ok !== false) this.base.provider_ok = agrees && !this.providerBad;
     }
+  }
+
+  // A rejected regular trade: the sum of trades no longer covers the session.
+  gap() {
+    if (this.seenRegular) this.sumValid = false;
+    else this.connectedBeforeOpen = false;
   }
 
   providerValue() {
