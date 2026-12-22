@@ -6,7 +6,7 @@ import {prepareMeritzOrder,decodeMeritzOrderReply} from './meritz-order-adapter.
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sliceRx=/^[0-9a-f-]{36}:[0-9]{1,3}$/i;
 
-export function createOrderSubmitService({db,receive,verifyOwnerClick,preflight,enabled=false,now=Date.now,random=()=>crypto.randomUUID()}){
+export function createOrderSubmitService({db,receive,verifyOwnerClick,preflight,enabled=false,now=Date.now,random=()=>crypto.randomUUID(),build=prepareMeritzOrder}){
   // The flag is an exact deployment config result, never a browser parameter.
   if(!enabled)return {prepare:async()=>({state:'disabled'}),submit:async()=>({state:'disabled'})};
   if(!db?.prepare||typeof receive!=='function'||typeof verifyOwnerClick!=='function'||typeof preflight!=='function')
@@ -14,13 +14,14 @@ export function createOrderSubmitService({db,receive,verifyOwnerClick,preflight,
   async function prepare({owner,executionKey,intent}){
     if(typeof owner!=='string'||!owner||!sliceRx.test(executionKey))return {state:'invalid'};
     let request;
-    try{request=prepareMeritzOrder(intent);}catch{return {state:'invalid'};}
+    try{request=build(intent);}catch{return {state:'invalid'};}
     const id=random(), expires=now()+45_000;
-    // One row per logical slice. No second preview can reauthorize a sent or ambiguous slice.
+    // One row per logical slice. No second preview can reauthorize a sent or ambiguous slice; only a preview that
+    // expired unused, or one stopped before anything was sent ('blocked'), may be replaced.
     const inserted=await db.prepare(
-      "INSERT INTO meritz_order_intents(id, owner, execution_key, expires, request_json, state) VALUES(?,?,?,?,?,'prepared') ON CONFLICT(owner, execution_key) DO NOTHING"
-    ).bind(id,owner,executionKey,expires,JSON.stringify(request)).run();
-    return inserted.meta?.changes===1?{state:'prepared',id,expires,preview:request.body}:{state:'existing'};
+      "INSERT INTO meritz_order_intents(id, owner, execution_key, expires, request_json, state) VALUES(?,?,?,?,?,'prepared') ON CONFLICT(owner, execution_key) DO UPDATE SET id=excluded.id, expires=excluded.expires, attempted_at=NULL, request_json=excluded.request_json, state='prepared', broker_order_id=NULL, message=NULL WHERE meritz_order_intents.state='blocked' OR (meritz_order_intents.state='prepared' AND meritz_order_intents.expires<=?)"
+    ).bind(id,owner,executionKey,expires,JSON.stringify(request),now()).run();
+    return inserted.meta?.changes===1?{state:'prepared',id,expires,preview:request.body??request}:{state:'existing'};
   }
   async function submit({owner,id,event}){
     if(typeof owner!=='string'||!owner||typeof id!=='string'||!uuid.test(id))return {state:'invalid'};
@@ -35,13 +36,18 @@ export function createOrderSubmitService({db,receive,verifyOwnerClick,preflight,
     try{
       const request=JSON.parse(claimed.request_json);
       if(!await preflight({owner,id,request}))result={state:'blocked',orderId:null};
-      else result=decodeMeritzOrderReply(await receive(request));
+      else{
+        const reply=await receive(request);
+        // The transport says nothing was written (lock, or a server check failed).
+        result=reply?.blocked?{state:'blocked',orderId:null,message:String(reply.reason??'').slice(0,300)}:decodeMeritzOrderReply(reply);
+        if(result.state==='unknown'&&typeof reply?.rsp_msg==='string')result={...result,message:reply.rsp_msg.slice(0,300)};
+      }
     }catch{
       // An interrupted transport is never assumed not sent.
     }
     try{
-      await db.prepare("UPDATE meritz_order_intents SET state=?, broker_order_id=? WHERE id=? AND owner=? AND state='pending'")
-        .bind(result.state,result.orderId,id,owner).run();
+      await db.prepare("UPDATE meritz_order_intents SET state=?, broker_order_id=?, message=? WHERE id=? AND owner=? AND state='pending'")
+        .bind(result.state,result.orderId,result.message??null,id,owner).run();
     }catch{return {state:'unknown',orderId:null};}
     return result;
   }

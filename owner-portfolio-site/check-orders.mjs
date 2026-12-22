@@ -1,0 +1,231 @@
+// 메리츠 주문: the private Site + the real relay build + a fictional Meritz gateway (no real call, no account).
+// Run after both builds. Set RADAR_PORTFOLIO_BROWSER=0 to skip the browser part.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
+import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+
+const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-site/dist/server/index.js")));
+const { default: relay } = await import(pathToFileURL(resolve("owner-broker-relay/dist/worker.js")));
+const require = createRequire(import.meta.url);
+const owner = "self@example.invalid";
+const READ = "read-token-0123456789abcdefghijklmnopqrstu", ORDER = "order-token-0123456789abcdefghijklmnopqrs";
+const db = new DatabaseSync(":memory:");
+for (const file of ["0000_owner_portfolio.sql", "0001_meritz_fx.sql", "0002_meritz_orders.sql"])
+  db.exec((await readFile("owner-portfolio-site/drizzle/" + file, "utf8")).replaceAll("--> statement-breakpoint", ""));
+const d1 = statement => { const q = db.prepare(statement); const b = (...a) => ({ first: async () => q.get(...a) ?? null,
+  all: async () => ({ results: q.all(...a) }), run: async () => ({ meta: { changes: Number(q.run(...a).changes) } }) }); return { ...b(), bind: b }; };
+const map = new Map();
+const relayEnv = { RELAY_TOKEN: READ, ORDER_TOKEN: ORDER, ORDER_MODE: "live", MERITZ_APP_KEY: "fake-key", MERITZ_APP_SECRET: "fake-secret",
+  SESSIONS: { get: async k => map.get(k) ?? null, put: async (k, v) => { map.set(k, v); }, delete: async k => { map.delete(k); } } };
+let now = Date.parse("2026-12-22T15:00:00Z"); // Tuesday 10:00 New York
+let sendMode = "ok", relayDown = false;
+const writes = [], today = [];
+const real = globalThis.fetch;
+const gateway = async (url, options) => {
+  const u = new URL(url);
+  if (u.hostname === "127.0.0.1") return real(url, options);
+  assert.equal(u.origin, "https://openapi.imeritz.com:9443");
+  if (u.pathname === "/oauth2/token") return Response.json({ access_token: "fake-token", expires_in: "3600" });
+  if (options.method === "POST") {
+    const body = JSON.parse(options.body);
+    writes.push({ path: u.pathname, body });
+    if (sendMode === "drop") throw new TypeError("lost reply");
+    const orderNo = 100 + writes.length;
+    if (body.ovrs_stck_symb_iscd) today.push({ oder_date: "20261222", oder_no: orderNo, ovrs_stck_symb_iscd: body.ovrs_stck_symb_iscd, ovrs_exch_vndr_idno: body.ovrs_exch_vndr_idno,
+      seln_byov_clcd: u.pathname.endsWith("/buy") ? "2" : "1", aspr_type_code: "2", odqt: body.odqt, ovrs_stck_oder_prc: String(body.ovrs_stck_oder_prc),
+      cntg_qty: 1, ncnt_qty: body.odqt - 1, oder_able_qty: body.odqt - 1, oder_rctf_cncl_cls_code: "0", ovrs_stck_oder_stat_cls_code: "0" });
+    return Response.json({ rsp_cd: "0001", data: { oder_no: orderNo, warn_cls_code: "0" } });
+  }
+  if (u.pathname.endsWith("/market-hours")) return Response.json({ rsp_cd: "5766", data: { ovrs_mkop_cls_code: "004" } });
+  if (u.pathname.endsWith("/today")) return Response.json({ rsp_cd: today.length ? "5766" : "5820", tr_cont: "0", data: today });
+  if (u.pathname.endsWith("/prices")) return Response.json({ rsp_cd: "0000", data: { prpr: "100" } });
+  if (u.pathname.endsWith("/estimate")) return Response.json({ rsp_cd: "5766", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "50000" }] });
+  if (u.pathname.endsWith("/currencies")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", frcr_amt: "10000", estm_frcr_amt: "10000" }] });
+  return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [] });
+};
+globalThis.fetch = gateway;
+const env = { RADAR_OWNER_EMAIL: owner, DB: { prepare: d1 }, MERITZ_RELAY_URL: "https://relay.example.invalid", MERITZ_RELAY_TOKEN: READ,
+  MERITZ_ORDER_TOKEN: ORDER, MERITZ_CLOCK: () => now, MERITZ_RELAY_FETCH: async (url, options) => {
+    if (relayDown && String(url).endsWith("/submit")) { await relay.fetch(new Request(url, options), relayEnv); throw new TypeError("reply lost"); }
+    return relay.fetch(new Request(url, { method: options.method, headers: options.headers, body: options.body }), relayEnv);
+  } };
+const origin = "https://portfolio.example.invalid";
+const call = async (path, body, { e = env, email = owner, headers = { Origin: origin }, method } = {}) => {
+  const r = await site.fetch(new Request(origin + path, { method: method ?? (body ? "POST" : "GET"), headers: { ...(email ? { "oai-authenticated-user-email": email } : {}),
+    ...(body ? { "Content-Type": "application/json", ...headers } : {}) }, body: body ? JSON.stringify(body) : undefined }), e);
+  return [r.status, await r.json().catch(() => null)];
+};
+const plan = { side: "buy", market: "NASDAQ", symbol: "AAA", limit: "101.5", qty: 5, count: 1, intervalMinutes: 5 };
+const reset = () => db.exec("DELETE FROM meritz_order_intents; DELETE FROM meritz_order_plans");
+try {
+  // Owner only, own origin only.
+  for (const [email, code] of [[null, 401], ["other@example.invalid", 404]]) {
+    assert.equal((await call("/api/orders", null, { email }))[0], code);
+    assert.equal((await call("/api/orders/submit", { id: "x", confirm: true }, { email }))[0], code);
+  }
+  for (const headers of [{}, { Origin: "https://evil.example.invalid" }, { Origin: origin, "Sec-Fetch-Site": "cross-site" }, { Origin: origin, "Content-Type": "text/plain" }])
+    assert.equal((await call("/api/orders/plan", plan, { headers }))[0], 403);
+  assert.equal((await call("/api/orders/plan", { ...plan, qty: 1.5 }))[0], 400);
+
+  // Single order: preview never sends; two concurrent clicks send once.
+  let [, state] = await call("/api/orders/plan", plan);
+  const planId = state.plan.id;
+  let [, p] = await call("/api/orders/prepare", { planId, index: 1 });
+  assert.equal(p.state, "prepared"); assert.equal(writes.length, 0);
+  assert.equal((await call("/api/orders/submit", { id: p.id }))[0], 400);
+  const both = await Promise.all([1, 2].map(() => call("/api/orders/submit", { id: p.id, confirm: true })));
+  assert.deepEqual(both.map(x => x[1].result.state).sort(), ["accepted", "already_used_or_expired"]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].body.ovrs_stck_oder_prc, 101.5);
+  assert.equal((await call("/api/orders/prepare", { planId, index: 1 }))[1].state, "existing");
+  // Submit ignores anything but the stored id: no free-form order.
+  assert.equal((await call("/api/orders/submit", { id: crypto.randomUUID(), confirm: true, qty: 999 }))[1].result.state, "already_used_or_expired");
+
+  // Expired preview does not send; a fresh preview may replace it.
+  reset(); [, state] = await call("/api/orders/plan", plan);
+  [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
+  now += 46000;
+  assert.equal((await call("/api/orders/submit", { id: p.id, confirm: true }))[1].result.state, "already_used_or_expired");
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }))[1].state, "prepared");
+  assert.equal(writes.length, 1);
+
+  // Locks: no order token on the Site, or the relay not live → check only, nothing stored or sent.
+  reset(); [, state] = await call("/api/orders/plan", plan);
+  const locked = { ...env, MERITZ_ORDER_TOKEN: undefined };
+  assert.equal((await call("/api/orders", null, { e: locked }))[1].armed, false);
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }, { e: locked }))[1].state, "locked");
+  relayEnv.ORDER_MODE = undefined;
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }))[1].state, "locked");
+  relayEnv.ORDER_MODE = "live";
+  [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
+  relayEnv.ORDER_MODE = undefined;
+  assert.equal((await call("/api/orders/submit", { id: p.id, confirm: true }))[1].result.state, "blocked", "relay lock at submit time");
+  relayEnv.ORDER_MODE = "live";
+  assert.equal(writes.length, 1);
+
+  // Equal slices: due window, no catching up, no carry-over.
+  reset(); now = Date.parse("2026-12-22T15:00:00Z");
+  assert.equal((await call("/api/orders/plan", { ...plan, qty: 10, count: 3, intervalMinutes: 500 }))[0], 400);
+  [, state] = await call("/api/orders/plan", { ...plan, qty: 10, count: 3, intervalMinutes: 10 });
+  assert.deepEqual(state.plan.slices.map(x => x.qty), [4, 3, 3]);
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 2 }))[0], 409);
+  now += 21 * 60000;
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }))[0], 409);
+  assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 2 }))[0], 409);
+  [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 3 });
+  assert.equal(p.preview.qty, 3);
+  assert.equal((await call("/api/orders/submit", { id: p.id, confirm: true }))[1].result.state, "accepted");
+  assert.equal(writes.length, 2); assert.equal(writes[1].body.odqt, 3);
+  now = Date.parse("2026-12-22T21:30:00Z");
+  assert.equal((await call("/api/orders/plan", { ...plan, count: 2 }))[0], 409, "no slice plan outside the session");
+
+  // Today's fills, modify and cancel.
+  now = Date.parse("2026-12-22T15:40:00Z");
+  let [, list] = await call("/api/orders/today");
+  const open = list.orders.at(-1);
+  assert.deepEqual([open.filled, open.remaining], [1, 2]);
+  [, p] = await call("/api/orders/prepare", { key: crypto.randomUUID(), change: { action: "modify", date: open.date, orderNo: open.orderNo, qty: 2, limit: "100" } });
+  assert.equal(p.state, "prepared");
+  assert.equal((await call("/api/orders/submit", { id: p.id, confirm: true }))[1].result.state, "accepted");
+  assert.equal(writes[2].path, "/trading/v1/overseas/orders/modify");
+  [, p] = await call("/api/orders/prepare", { key: crypto.randomUUID(), change: { action: "cancel", date: open.date, orderNo: open.orderNo, qty: 2, limit: "100" } });
+  await call("/api/orders/submit", { id: p.id, confirm: true });
+  assert.equal(writes[3].path, "/trading/v1/overseas/orders/cancel");
+
+  // Lost reply after the broker may have received it: unknown, blocks everything until the owner resolves it.
+  for (const drop of ["broker", "relay"]) {
+    reset(); if (drop === "broker") sendMode = "drop"; else relayDown = true;
+    [, state] = await call("/api/orders/plan", plan);
+    [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
+    let count = writes.length;
+    let [, out] = await call("/api/orders/submit", { id: p.id, confirm: true });
+    assert.equal(out.result.state, "unknown", drop);
+    assert.equal(writes.length, count + 1);
+    sendMode = "ok"; relayDown = false;
+    assert.equal((await call("/api/orders/prepare", { planId: state.plan.id, index: 1 }))[1].state, "existing");
+    const [, next] = await call("/api/orders/plan", plan);
+    const [, q] = await call("/api/orders/prepare", { planId: next.plan.id, index: 1 });
+    assert.equal((await call("/api/orders/submit", { id: q.id, confirm: true }))[1].result.state, "already_used_or_expired", "blocked while unresolved");
+    assert.equal(writes.length, count + 1);
+    [, state] = await call("/api/orders/resolve", { id: p.id });
+    assert.equal(state.attempts.find(x => x.id === p.id).state, "rejected");
+    assert.equal((await call("/api/orders/submit", { id: q.id, confirm: true }))[1].result.state, "accepted");
+  }
+
+  // Daily cap.
+  reset();
+  const insert = db.prepare("INSERT INTO meritz_order_intents(id, owner, execution_key, expires, attempted_at, request_json, state) VALUES (?,'owner',?,0,?,?,'accepted')");
+  for (let i = 0; i < 20; i++) insert.run(crypto.randomUUID(), "k" + i, now, JSON.stringify({ action: "buy", qty: 1, limit: "1" }));
+  [, state] = await call("/api/orders/plan", plan);
+  [, p] = await call("/api/orders/prepare", { planId: state.plan.id, index: 1 });
+  const before = writes.length;
+  const [, capped] = await call("/api/orders/submit", { id: p.id, confirm: true });
+  assert.equal(capped.result.state, "blocked"); assert.match(capped.result.message, /하루 상한/);
+  assert.equal(writes.length, before);
+  const js = await (await site.fetch(new Request(origin + "/app.js", { headers: { "oai-authenticated-user-email": owner } }), env)).text();
+  assert.doesNotMatch(js, /MERITZ_|order-token|oauth2\/token|setInterval/);
+  console.log("Meritz orders passed: owner/origin gate, preview never sends, one send per confirmation, locks, equal slices, fills, modify/cancel, unknown blocks, daily cap.");
+
+  if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
+    const { chromium } = require("playwright");
+    reset(); today.length = 0; now = Date.parse("2026-12-22T15:00:00Z");
+    const server = createServer(async (incoming, outgoing) => {
+      const headers = { ...incoming.headers, "oai-authenticated-user-email": owner };
+      const options = { method: incoming.method, headers };
+      if (!["GET", "HEAD"].includes(incoming.method)) { options.body = Readable.toWeb(incoming); options.duplex = "half"; }
+      const result = await site.fetch(new Request(local + incoming.url, options), env);
+      outgoing.writeHead(result.status, Object.fromEntries(result.headers));
+      if (result.body) Readable.fromWeb(result.body).pipe(outgoing); else outgoing.end();
+    });
+    await new Promise(done => server.listen(0, "127.0.0.1", done));
+    const local = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({ args: ["--no-sandbox"] });
+    try {
+      for (const width of [1440, 390]) {
+        reset(); today.length = 0;
+        const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+        const failures = [];
+        page.on("pageerror", error => failures.push(error.message));
+        await page.goto(local + "/?view=meritz");
+        await page.getByRole("heading", { name: "지정가 주문 만들기" }).waitFor();
+        await page.getByLabel("티커").fill("aaa");
+        await page.getByLabel("지정가(USD)").fill("101.5");
+        await page.getByLabel("총 수량(주)").fill("7");
+        await page.getByLabel("분할 횟수").fill("2");
+        await page.getByRole("button", { name: "계획 만들기" }).click();
+        const count = writes.length;
+        await page.getByRole("button", { name: "1회차 확인" }).click();
+        await page.getByRole("heading", { name: "주문 확인" }).waitFor();
+        await page.getByText("매수 · AAA · NASDAQ · 4주 · 지정가 101.5 USD · 예상 406 USD").waitFor();
+        assert.equal(writes.length, count, "preview sends nothing");
+        if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/orders-preview-" + width + ".png", fullPage: true });
+        await page.getByRole("button", { name: "실제 주문 제출" }).dblclick();
+        await page.getByText(/주문이 접수됐습니다\. 주문번호/).waitFor();
+        assert.equal(writes.length, count + 1, "double click sends once");
+        assert.equal(await page.getByRole("button", { name: "실제 주문 제출" }).count(), 0);
+        await page.getByRole("table", { name: "분할 주문 계획" }).getByText(/접수됨 · 체결 1 \/ 미체결 3/).waitFor();
+        assert.equal(await page.getByRole("button", { name: "2회차 확인" }).isDisabled(), true, "next slice not due");
+        const orders = page.getByRole("table", { name: "당일 주문" });
+        await orders.getByRole("button", { name: "취소" }).click();
+        await page.getByRole("button", { name: "취소 확인" }).click();
+        await page.getByRole("button", { name: "실제 주문 제출" }).click();
+        await page.getByText(/주문이 접수됐습니다/).waitFor();
+        assert.equal(writes.at(-1).path, "/trading/v1/overseas/orders/cancel");
+        if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/orders-" + width + ".png", fullPage: true });
+        // The existing views still render.
+        await page.locator("#navigation").getByRole("button", { name: "내 포트폴리오" }).click();
+        await page.getByRole("heading", { name: "메리츠 해외주식 · 읽기 전용" }).waitFor();
+        await page.locator("#navigation").getByRole("button", { name: "주문 관리" }).click();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "no page-wide sideways scroll");
+        assert.deepEqual(failures, []);
+        await page.context().close();
+      }
+      console.log("Meritz orders browser checks passed (1440 and 390 px).");
+    } finally { await browser.close(); server.close(); }
+  }
+} finally { globalThis.fetch = real; }

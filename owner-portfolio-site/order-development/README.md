@@ -1,6 +1,20 @@
 # 비공개 메리츠 주문 관리: 실주문·등분 연동
 
-이 디렉터리는 #437 이후 구현용이다. 현재 상태: 등분 계획, 공식 API 요청/응답 변환, 일회성 제출을 통제하는 서버 모듈과 저장소 스키마를 구현. 테스트는 가짜 메리츠 응답과 로컬 SQLite를 사용. 운영 Site/Worker에는 연결되지 않으며 실제 주문은 발생하지 않는다. 포트폴리오 USD 환산/자동 환율 작업은 별도다.
+이 디렉터리의 모듈은 비공개 Site의 `메리츠 주문` 화면과 중계 서버 주문 경로에 연결됐다(빌드가 파일을 그대로 포함). 운영에는 아직 배포하지 않았고, 기본값은 실주문 잠금이다. 실계좌 주문으로 검증한 적은 없다.
+
+연결된 것: 지정가 단건·고정 등분, 당일 주문·체결 조회, 정정·취소, 일회용 45초 확인, D1 원자적 중복 방지, 결과 불명 시 잠금과 소유자 해제, 하루 20건·20,000 USD 및 1건 5,000 USD·1,000주 상한.
+아직 안 된 것: 증권사 지정가 TWAP(구분 36) 화면, 경고(warn) 확인 후 재전송(경고가 오면 미접수로 표시하고 메리츠 앱에서 처리), 조기 폐장 달력(제출 시 메리츠 장 상태로만 차단), 계좌의 주문 권한 확인.
+
+### 배포할 때 필요한 설정 (소유자가 직접 입력)
+
+| 위치 | 이름 | 값 |
+|---|---|---|
+| Cloudflare Worker | `ORDER_TOKEN` (Secret) | 32자 이상, `RELAY_TOKEN`과 다른 문구 |
+| Cloudflare Worker | `ORDER_MODE` | 실주문을 열 때만 `live` |
+| Cloudflare Worker | `ORDER_MAX_USD` (선택) | 1건 금액 상한, 기본 5000 |
+| Sites | `MERITZ_ORDER_TOKEN` (Secret) | Worker의 `ORDER_TOKEN`과 같은 값 |
+
+하나라도 없으면 잠금 상태다. 즉시 잠그려면 `ORDER_MODE`를 지운다. D1 마이그레이션 `0002_meritz_orders.sql`이 필요하다.
 
 ## 완성 범위
 
@@ -13,11 +27,11 @@
 
 ## 검증
 
-1. Node 24에서 `node --test owner-portfolio-site/order-development/check-*.mjs`로 실행. 등분 수량·조기 폐장·경고·응답 불명·주문번호 대조와 원자적 중복 방지를 검증한다.
+1. Node 24에서 `node --test owner-portfolio-site/order-development/check-*.mjs`로 실행. 연동 검사는 두 빌드 뒤 `node owner-broker-relay/check-orders.mjs`, `node owner-portfolio-site/check-orders.mjs`(브라우저 1440·390 px 포함). 등분 수량·조기 폐장·경고·응답 불명·주문번호 대조와 원자적 중복 방지를 검증한다.
 2. 연동 시 가짜 브로커로 단건·등분 정상, 인증 없는 직접 요청, 동시 탭/다중 클릭, 접수 후 타임아웃, 부분체결, 경고, 장 종료, 정정·취소, 조회 스냅샷 불일치 및 재시작 복구를 확인한다. 실계좌를 QA에 쓰지 않는다.
 3. 테스트베드 및 계정 권한 확인 전에는 운영 주문을 막는다. 사용자가 첫 실제 제출을 직접 진행할 때에도 자동 주문과 자동 재전송은 켜지 않는다. 공유 GSR과 환율 PR은 변경하거나 배포하지 않는다.
 
 
 ## 운영 소스 기준
 
-메리츠 중계 코드 기준은 `08357c91110b86b14b223ef106b5587a629c87f2`의 [owner-broker-relay](https://github.com/wonbosong-arch/global-stage-radar/tree/08357c91110b86b14b223ef106b5587a629c87f2/owner-broker-relay)이다. 잔고 조회와 Secret 기반 자동 토큰 갱신은 그대로 둔다. 브라우저에서 발주하는 화면, 서버 간 전송 및 운영 권한 연결은 이 초안에서 아직 연결하지 않았다. 검증되지 않은 요청 헤더에 거래 권한을 부여하지 않는다.
+메리츠 중계 코드 기준은 `08357c91110b86b14b223ef106b5587a629c87f2`의 [owner-broker-relay](https://github.com/wonbosong-arch/global-stage-radar/tree/08357c91110b86b14b223ef106b5587a629c87f2/owner-broker-relay)이다. 위 커밋은 주문 기능을 붙이기 전 배포본이다. 잔고 조회와 Secret 기반 자동 토큰 갱신은 그대로 두고, 주문 경로(`owner-broker-relay/src/orders.mjs`)를 별도 토큰과 잠금 뒤에 추가했다. 중계 서버를 다시 배포하기 전까지 운영에는 주문 경로가 없다.

@@ -135,6 +135,9 @@ async function relay(request, env) {
     }
   }
 
+  // ---- Order routes (orders.mjs): their own token rules; writes locked unless ORDER_MODE is "live".
+  if (url.pathname.startsWith("/v1/orders/")) return orderRoute(request, env, url, expected);
+
   // ---- Site route: bearer token, GET only.
   const header = request.headers.get("authorization") || "";
   const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
