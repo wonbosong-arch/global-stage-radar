@@ -26,6 +26,9 @@ const notice = text => console.log("::notice::" + text);
 const warning = text => console.log("::warning::" + text);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
 
+// Provider answer text can echo a subscription key, so the public log keeps only its short answer code.
+const answerCode = message => /^[A-Z]{4}\d{4}$/.test(message.body?.msg_cd ?? "") ? message.body.msg_cd : "unknown code";
+
 async function approvalKey() {
   const response = await fetch(KIS_REST + "/oauth2/Approval", {
     method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -104,7 +107,7 @@ function probe(key, session) {
         const message = JSON.parse(text);
         if (message.header?.tr_id === "PINGPONG") socket.send(text);
         else if (message.body?.rt_cd === "0") answers.ok++;
-        else if (message.body?.rt_cd) answers.refused.push(String(message.body.msg1 ?? "").trim());
+        else if (message.body?.rt_cd) answers.refused.push(answerCode(message));
         return;
       }
       for (const tick of parseFrame(text)) stats.add(tick, tickIssues(tick, session, now), now);
@@ -241,7 +244,7 @@ export class Watcher {
       else if (message.body?.rt_cd === "0") this.feed.accepted++;
       else if (message.body?.rt_cd) {
         this.feed.refused++;
-        warning("KIS subscription answer: " + String(message.body.msg1 ?? "").trim());
+        warning("KIS subscription refused: " + answerCode(message));
       }
       return;
     }

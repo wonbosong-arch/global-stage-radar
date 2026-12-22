@@ -383,3 +383,17 @@ test("the sample shares the watcher's connection only within the KIS limit, and 
   assert.equal(probeAllowed(session, open + 3_600_000), false);
   assert.equal(probeAllowed(session, Date.parse(session.close) + 3_600_000), true);
 });
+
+test("a refused subscription logs its answer code, never the provider text", () => {
+  const watcher = new Watcher(session, fakeSite([]).call, async () => true);
+  const realLog = console.log, logged = [];
+  console.log = text => logged.push(text);
+  try {
+    for (const msg_cd of ["OPSP0008", "DNASRBRK"]) {
+      watcher.receive(JSON.stringify({ header: { tr_id: "HDFSCNT0" }, body: { rt_cd: "1", msg_cd, msg1: "refused DNASRBRK" } }));
+    }
+  } finally {
+    console.log = realLog;
+  }
+  assert.deepEqual(logged, ["::warning::KIS subscription refused: OPSP0008", "::warning::KIS subscription refused: unknown code"]);
+});
