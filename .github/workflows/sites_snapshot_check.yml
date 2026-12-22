@@ -42,6 +42,3 @@ jobs:
           node owner-broker-relay/build.mjs
           node owner-broker-relay/check.mjs
           node owner-portfolio-site/check-meritz.mjs
-          node owner-broker-relay/check-orders.mjs
-          node owner-portfolio-site/check-orders.mjs
-          node --test owner-portfolio-site/order-development/check-*.mjs

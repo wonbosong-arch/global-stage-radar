@@ -3,8 +3,8 @@
 A small Cloudflare Worker (`gsr-meritz-relay`) in the owner's own Cloudflare account, on the
 free plan (Workers + one KV namespace; no paid setting). It answers the private portfolio Site
 ([owner-portfolio-site](../owner-portfolio-site/README.md)) with a read-only snapshot: overseas
-holdings, foreign cash and overseas orderable amount. US limit orders are locked by default
-(see Order routes); no FX or reserved-order route (`build.mjs` refuses one).
+holdings, foreign cash and overseas orderable amount. No order, amend, cancel or FX route;
+`build.mjs` refuses to build if one appears.
 
 Owner decisions (2026-12-20): the Meritz App Key and Secret are never stored in Sites, Git,
 GitHub secrets or chat. First they were used only for a session the owner connects; later the
@@ -31,14 +31,6 @@ reconnects by itself every 12 hours. Without those secrets the connect page stil
   token or a wrong one is 401, other paths 404, other methods 405, no session `unconfigured`.
   A missing or short `RELAY_TOKEN` (under 32 characters) or missing KV makes everything 503.
   No CORS, `no-store`, no logging.
-
-## Order routes (`src/orders.mjs`, owner request 2026-12-22)
-
-- `GET /v1/orders/today` and `POST /v1/orders/check` use the read token and write nothing.
-- `POST /v1/orders/submit` needs `ORDER_MODE="live"` and `ORDER_TOKEN` (32+ characters, not the
-  read token). Before the single write it checks market state, price within 10%, orderable
-  cash or sellable quantity, per-order caps and, for modify/cancel, the order in today's list.
-  Nothing retries or schedules a write. Locked when either setting is missing.
 
 ## Settings
 

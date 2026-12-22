@@ -4,7 +4,7 @@
   const main = document.getElementById("main");
   const nav = document.getElementById("navigation");
   const params = new URLSearchParams(location.search);
-  const views = { portfolio: { chosen: null }, orders: { chosen: null }, meritz: { chosen: null } };
+  const views = { portfolio: { chosen: null }, orders: { chosen: null } };
   let active = Object.hasOwn(views, params.get("view")) ? params.get("view") : "portfolio";
   views[active].chosen = params.get("id");
 

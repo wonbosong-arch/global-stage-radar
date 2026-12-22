@@ -212,7 +212,6 @@ async function handler(request, env) {
   if (url.pathname === "/api/watchlist") return watchlist(request, env);
   if (url.pathname === "/api/meritz" || url.pathname === "/api/meritz/status")
     return meritzHandler(request, env, url.pathname.endsWith("/status"));
-  if (url.pathname === "/api/orders" || url.pathname.startsWith("/api/orders/")) return ordersHandler(request, env, url.pathname.slice("/api/orders/".length));
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");

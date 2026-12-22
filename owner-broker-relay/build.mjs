@@ -5,12 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const root = new URL("./", import.meta.url);
 const read = file => readFile(new URL("src/" + file, root), "utf8");
-// PR #438's order adapter is included as is (wrapped so its names stay private).
-const adapter = (await readFile(new URL("../owner-portfolio-site/order-development/meritz-order-adapter.mjs", root), "utf8")).replace(/^export /gm, "");
-const source = await read("meritz.mjs") + "\nconst { prepareMeritzOrder, prepareMeritzChange } = (() => {\n" + adapter
-  + "\nreturn { prepareMeritzOrder, prepareMeritzChange };\n})();\n" + await read("orders.mjs") + "\n" + await read("worker.mjs");
-if (/\/forex\/v1\/exchanges"|reserved-orders/.test(source)) throw new Error("FX or reserved-order route in the relay");
-if (!source.includes('env.ORDER_MODE === "live"')) throw new Error("order lock missing");
+const source = await read("meritz.mjs") + "\n" + await read("worker.mjs");
+if (/\/trading\/v1\/(overseas\/)?orders\/(buy|sell|modify|cancel)|\/forex\/v1\/exchanges"/.test(source)) throw new Error("order or FX route in the relay");
 await mkdir(new URL("dist/", root), { recursive: true });
 await writeFile(new URL("dist/worker.js", root), source);
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("dist/worker.js", root))], { stdio: "inherit" });
