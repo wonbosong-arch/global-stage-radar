@@ -93,7 +93,8 @@ unchanged.
   `관심 목록만` or `MTT 신규 충족만` checkbox (2026-12-12 simplification); a
   favorites flag never filters screener rows. The star and the favorites menu
   are unchanged.
-- `13주 RS 최고` checkbox (off by default): keeps stocks whose latest completed
+- `RS` checkbox (13-week RS Line high; on by default for study candidates,
+  off for the other discovery types until chosen): keeps stocks whose latest completed
   weekly bar's RS Line is the highest (ties included) of the 13 completed weekly
   bars ending with it. The RS Line is the chart's: stock close over the market
   benchmark close (`rsBenchmarks`, local currency) of the week's last saved
@@ -104,8 +105,10 @@ unchanged.
   failure). `sites/mtt.py` computes it per stock with the MTT step as result
   field `rh` (`d` week end, `h` true/false/null, `r` reason), so the list is
   filtered without loading charts. It crosses MTT, `신규`, Stage, market and
-  discovery type; off leaves results and order unchanged. The state is kept in
-  the URL (`rsHigh13=1`). RS Rating is not used.
+  discovery type; off leaves results and order unchanged. A choice made by the
+  user applies to every discovery type and is kept in the URL (`rsHigh13=1`/`0`).
+  RS Rating is not used. Only stocks can match, so other asset types appear
+  only with `RS` off.
 - The list has no MTT column. `RS Rating` follows `26주 수익률` and is reached
   by horizontal scroll (the default visible columns end at the 26-week
   return). It shows the confirmed RS Rating of the row's latest daily bar,

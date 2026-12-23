@@ -243,7 +243,7 @@ tracking ledger and the company-analysis automation keep their meaning.
   week, and no earlier completed week of the same base was a candidate. The
   previous week must be observable and not a candidate of this base. A new
   base of an old listing is new.
-- `reentry` (badge `재진입`, excluded by `신규`): the same base was a
+- `reentry` (badge `재진입` beside the chart's Stage, excluded by `신규`): the same base was a
   candidate earlier, the previous completed week was an observable
   non-candidate, and it qualifies again.
 - `continued`: the same base qualified in both of the last two completed

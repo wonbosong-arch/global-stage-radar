@@ -86,6 +86,7 @@ const candidateGroups = [["", "전체"], ["markets", "국가 및 원자재"], ["
 const candidateModes = [["all", "전체"], ["confirmed", "돌파 확인"], ["watch", "돌파 대기"], ["study", "스터디 후보"]];
 // Minervini Trend Template (docs/mtt.md): independent of Stage, individual stocks only, screener menu only.
 const mttLevels = [["", "MTT 미적용"], ["relaxed", "MTT 완화 충족"], ["formal", "MTT 정식 충족"]];
+const rsHighHint = "완료 주봉 기준 최근 13주 RS Line 최고 (RS Rating과 별개)";
 const mttBadges = { formal: "MTT 정식", relaxed: "MTT 완화", none: "MTT 미충족", pending: "MTT 보류" };
 const mttPending = { stale_price: "최신 종가 없음", price_error: "가격 데이터 오류", price_history: "가격 이력 부족",
   rs_history: "RS Rating 산출 이력 부족", rs_unconfirmed: "RS Rating 미확정", missing: "판정 자료 없음",
@@ -101,10 +102,10 @@ const views = Object.fromEntries([...Object.keys(title), "search"].map(key => [k
   market: "", sector: "", scope: "", stage: "", query: "", fresh: false, favorite: false, listPage: 0,
   limit: "", order: "ret26_pct", ascending: false, display: "list", period: "weekly", scale: "", page: 0,
   chosen: null, scroll: [0, 0], route: null, assetGroup: "", chartScales: {}, candidateMode: "confirmed",
-  mtt: "", rsHigh13: false,
+  mtt: "", rsHigh13: null,
 }]));
 views.stocks.market = us;
-// Stage 2 candidates open on study candidates, new entries only; users can change both.
+// Stage 2 candidates open on study candidates, new entries and 13-week RS high only; users can change all three.
 views.stage2.candidateMode = "study";
 views.stage2.fresh = true;
 try {
@@ -173,7 +174,7 @@ function readLocation(params) {
     state.assetGroup = candidateGroups.some(([key]) => key === group) ? group : "";
     const mtt = params.get("mtt");
     state.mtt = mttLevels.some(([key]) => key && key === mtt) ? mtt : "";
-    state.rsHigh13 = params.get("rsHigh13") === "1";
+    state.rsHigh13 = { 1: true, 0: false }[params.get("rsHigh13")] ?? null;
     return;
   }
   if (params.has("market")) state.market = params.get("market");
@@ -246,7 +247,7 @@ function locationState(replace = false) {
   if (active === "stage2" && views.stage2.assetGroup) url.searchParams.set("assetGroup", views.stage2.assetGroup);
   if (active === "stage2") url.searchParams.set("candidateMode", views.stage2.candidateMode);
   if (active === "stage2" && views.stage2.mtt) url.searchParams.set("mtt", views.stage2.mtt);
-  if (active === "stage2" && views.stage2.rsHigh13) url.searchParams.set("rsHigh13", "1");
+  if (active === "stage2" && views.stage2.rsHigh13 !== null) url.searchParams.set("rsHigh13", views.stage2.rsHigh13 ? "1" : "0");
   if (views[active].route) url.searchParams.set("benchmark", views[active].route);
   if (views[active].sector) url.searchParams.set("sector", views[active].sector);
   if (active === "stocks" && views.stocks.sectorRoute && views.stocks.sector) url.searchParams.set("linked", "1");
@@ -673,9 +674,6 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
           click(rows[index + offset], { focus: true });
         });
         td.append(name);
-        if (key === "name" && view === "stage2" && isReentry(row, views.stage2.candidateMode)) {
-          td.append(el("span", "재진입", { class: "new-entry reentry-entry", "aria-label": "재진입" }));
-        }
       } else if (key === "entry") {
         if (value) td.append(el("span", "N", { class: "new-entry", "aria-label": "신규 진입" }));
       } else if (key === "rs_rating") {
@@ -1482,6 +1480,11 @@ function mttMatches(row, level) {
   return level === "formal" ? status === "formal" : status === "formal" || status === "relaxed";
 }
 
+// The owner's choice wins; until one is made the RS condition is on for study candidates only.
+function rsHigh13On() {
+  return views.stage2.rsHigh13 ?? views.stage2.candidateMode === "study";
+}
+
 // 13-week RS Line high of the latest completed weekly bar (computed with the MTT step, docs/mtt.md). Unknown
 // (short history, stale or outdated result, no benchmark) and non-stock rows never match.
 function rsHigh13Matches(row) {
@@ -1539,7 +1542,7 @@ function listPage() {
     && (active !== "search" || !state.scope || row.scope === state.scope)
     && (!state.stage || (isStage2 && !isStudy && !isAll ? normalizedStage(row.stage_label) : row.stage_label) === state.stage)
     && (!isStage2 || !state.mtt || mttMatches(row, state.mtt))
-    && (!isStage2 || !state.rsHigh13 || rsHigh13Matches(row))
+    && (!isStage2 || !rsHigh13On() || rsHigh13Matches(row))
     && (!state.fresh || isNewEntry(row, isStage2 ? state.candidateMode : "confirmed"))
     && (isStage2 || !state.favorite || favorites.has(row.id));
   const filtered = rows.filter(row => inScope(row)
@@ -1671,10 +1674,13 @@ function listPage() {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
     checks.append(check(isStage2 ? "신규" : isPension ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
     if (isStage2) {
-      checks.append(check("13주 RS 최고", state.rsHigh13, value => {
+      const rs = check("RS", rsHigh13On(), value => {
         update("rsHigh13", value);
         locationState(true);
-      }));
+      });
+      rs.title = rsHighHint;
+      rs.firstElementChild.setAttribute("aria-description", rsHighHint);
+      checks.append(rs);
     }
     // The screener has no favorites-only filter (favorites keep their own menu and the star).
     if (!isStage2) checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
@@ -2044,6 +2050,10 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   heading.append(el("h2", label));
   for (const field of fields) heading.append(el("span", field));
   heading.append(el("strong", stage));
+  if (active === "stage2" && !shared && isReentry(row, views.stage2.candidateMode)) {
+    heading.append(el("strong", "재진입", { class: "reentry-entry" }));
+    heading.title += " · 재진입";
+  }
   if (active === "stage2" && !shared) heading.append(...mttBadge(row));
   head.append(favoriteButton(row));
   if (picker) head.append(picker);
@@ -2127,7 +2137,6 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     details.push("거래소 이전 · 새 거래소 시세 확인 전까지 판정·알림 보류");
   } else if (row.data_stale) details.push("이전 가격 · 최신 거래일 미반영");
   if (isNewEntry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("신규 진입");
-  if (isReentry(row, active === "stage2" ? views.stage2.candidateMode : "confirmed")) details.push("재진입");
   if (row.stage2_rs_new_qualification && !row.data_stale) details.push("RS 조건 신규 충족");
   if (row.benchmark_data_stale || row.benchmark_data_missing) details.push("비교 기준 데이터 확인 필요");
   if (category(row) === "sectors" && (row.scope === "japan-research" || row.scope === "china-research") && benchmark) {
