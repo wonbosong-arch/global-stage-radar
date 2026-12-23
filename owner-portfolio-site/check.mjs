@@ -606,13 +606,17 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         currencies: [{ currency: "USD", cash: 1234.5, estimated: 1300, cash_usd: 1234.5 }, { currency: "JPY", cash: 16000, estimated: 17000, cash_usd: 100 }],
         buying_power: [{ currency: "USD", amount: 987.65 }], fx: fxInfo(),
         usd: { cash: 1334.5, holdings: 2156, total: 3490.5, partial: false, excluded_currencies: [], excluded_holdings: [] } } };
-      await page.route("**/api/meritz", route => route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) }));
+      await page.route("**/api/meritz", async route => {
+        // Slow enough that the read on open and the one after a click are both seen loading.
+        await new Promise(done => setTimeout(done, 150));
+        await route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) });
+      });
       await page.goto(origin + "/?view=records");
       await page.getByRole("heading", { name: "기록", exact: true }).waitFor();
       const meritz = page.locator(".pf-card").filter({ has: page.getByRole("heading", { name: "메리츠 해외주식 · 읽기 전용" }) });
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText(/^조회 \d/).waitFor();
-      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      await meritz.getByText("잔고를 불러오는 중입니다.").waitFor({ state: "detached" });
       await meritz.getByText("참고(합계 미포함): 달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD)" }).getByText("3,490.50 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "예수금 소계" }).getByText("1,334.50 USD").waitFor();
@@ -647,7 +651,7 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText("메리츠 서버에 연결하지 못했습니다. 이전 조회값을 표시합니다.").waitFor();
       await meritz.getByText(/^이전 조회 \d/).waitFor();
-      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      await meritz.getByText("잔고를 불러오는 중입니다.").waitFor({ state: "detached" });
       if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-meritz-" + width + ".png", fullPage: true });
       await page.unroute("**/api/meritz");
       assert.deepEqual(failures, [], "no page error after Meritz reads");
