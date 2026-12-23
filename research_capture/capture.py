@@ -43,8 +43,8 @@ def get(client, path, tr_id, params, tr_cont=""):
     raise RuntimeError(last)
 
 
-def daily(client, symbol, exchange, modp):
-    rows, cursor, pages = {}, "", 0
+def daily(client, symbol, exchange, modp, start=""):
+    rows, cursor, pages = {}, start, 0
     while pages < 200:
         payload, _ = get(client, DAILY_PATH, DAILY_TR_ID, {
             "AUTH": "", "EXCD": exchange, "SYMB": symbol, "GUBN": "0", "BYMD": cursor, "MODP": modp})
@@ -100,21 +100,18 @@ def period_rights(client, symbol):
 def main():
     client = KISOverseasPrices()
     out = {"captured_at": datetime.utcnow().isoformat(timespec="seconds") + "Z", "symbols": {}}
-    for symbol in SYMBOLS:
-        item = out["symbols"][symbol] = {}
-        for exchange in ("AMS", "NAS", "NYS"):
-            raw, pages = daily(client, symbol, exchange, "0")
-            if raw:
-                break
-        item["exchange"], item["raw"] = exchange, raw
-        item["adjusted"], _ = daily(client, symbol, exchange, "1")
-        item["ice"], ice_errors = ice_rights(client, symbol)
-        item["period"], period_errors = [], []
-        item["errors"] = {"ice": ice_errors, "period": period_errors}
-        span = f"{raw[0]['xymd']}..{raw[-1]['xymd']}" if raw else "-"
-        print(f"{symbol} {exchange} raw={len(raw)} adj={len(item['adjusted'])} pages={pages} {span} "
-              f"ice={len(item['ice'])} period={len(item['period'])} errors={ice_errors[:2]} {period_errors[:2]}",
-              flush=True)
+    for symbol, start in (("TLT", "20160201"), ("IEF", "20170801")):
+        for exchange in ("AMS", "NYS"):
+            item = out["symbols"][f"{symbol}_{exchange}"] = {}
+            for key, modp in (("raw", "0"), ("adjusted", "1")):
+                try:
+                    item[key], _ = daily(client, symbol, exchange, modp, start)
+                except RuntimeError as exc:
+                    item[key] = []
+                    print(symbol, exchange, modp, exc)
+            raw = item["raw"]
+            span = f"{raw[0]['xymd']}..{raw[-1]['xymd']}" if raw else "-"
+            print(f"{symbol} {exchange} raw={len(raw)} adj={len(item['adjusted'])} {span}", flush=True)
     target = Path(sys.argv[1])
     target.write_bytes(seal(out, (Path(__file__).parent / "recipient.pem").read_bytes()))
 
