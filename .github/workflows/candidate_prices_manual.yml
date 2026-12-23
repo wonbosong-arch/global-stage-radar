@@ -39,8 +39,8 @@ concurrency:
 jobs:
   refresh-candidates:
     runs-on: ubuntu-latest
-    # A full scheduled pass needs about 94 minutes at the observed 380 symbols/15 min.
-    timeout-minutes: ${{ inputs.scheduled_at != '' && 120 || 30 }}
+    # A full scheduled pass needs about 65 minutes, plus about 35 for the regular-session close check.
+    timeout-minutes: ${{ inputs.scheduled_at != '' && 150 || 30 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -67,6 +67,12 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_sector_benchmark_prices.py
+      - name: Check US listings against the official exchange directory
+        # Uses saved prices and one public file. A failure keeps the last result and never blocks collection.
+        if: steps.scheduled_collection.outputs.skip != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python us_listing_status.py
       - name: Fetch pending candidate history into isolated snapshot
         if: steps.scheduled_collection.outputs.skip != 'true'
         id: refresh
@@ -74,7 +80,7 @@ jobs:
           # Leave 15 minutes for setup, benchmark requests and publishing.
           # Manual/discovery-triggered runs keep their existing short budgets.
           CANDIDATE_SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
-          CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '6300' || inputs.refresh_budget_seconds || '900' }}
+          CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '8100' || inputs.refresh_budget_seconds || '900' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
@@ -103,7 +109,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for file in data/candidate_daily_prices.csv data/candidate_daily_prices_status.json data/sector_benchmark_candidate_prices.csv data/sector_benchmark_candidate_prices_status.json; do
+          for file in data/candidate_daily_prices.csv data/candidate_daily_prices_status.json data/sector_benchmark_candidate_prices.csv data/sector_benchmark_candidate_prices_status.json data/us_listing_status.json; do
             if [ -f "$file" ]; then git add "$file"; fi
           done
           if git diff --cached --quiet; then

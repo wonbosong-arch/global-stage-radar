@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 from candidate_refresh_state import read_collection_status
+from us_listing_events import ENDED_STATUSES
 
 
 PRICE_HISTORY_EXCEPTION_EVIDENCE = {
@@ -466,7 +467,7 @@ def main() -> int:
     listing_outcomes = {
         symbol: event["status"]
         for symbol, event in listing_exclusions.items()
-        if isinstance(event, dict) and event.get("status") in {"listing_ended", "listing_transferred"}
+        if isinstance(event, dict) and event.get("status") in ENDED_STATUSES
     } if isinstance(listing_exclusions, dict) else {}
     error_symbols = {
         str(item.get("symbol", "")).strip().upper()

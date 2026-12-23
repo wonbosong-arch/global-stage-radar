@@ -90,6 +90,8 @@ CSV templates are in `data/`. Price history should include each stock and the be
   refreshed. A temporarily failed or truncated eligibility source must not remove
   normal listings in bulk; keep the last verified list. Removed listings are not
   replaced by new additions without approval.
+- Ended, renamed and transferred US listings, and repeated closes without trading, follow
+  [US listing status](docs/us-listing-status.md).
 - Preserve previously saved data and original observation dates. Flag retained
   history as stale when the expected completed session is missing and withhold
   new Stage-2 signals. See [Sites publication and recovery](sites/README.md#data-flow).
@@ -134,7 +136,7 @@ information; they do not gate storage, sharing or display (owner decision 2026-1
 
 | KST | 요일 | 수집 대상 | Cloudflare Cron (UTC) |
 | --- | --- | --- | --- |
-| 07:00 | 월~토 | 미국 운영 유니버스 (KIS). 국내 ETF는 포함하지 않는다. 운영 수집 단계가 종료되면 미국 연구 종목 전체 가격을 순차 수집한다. | `0 22 * * 0-5` |
+| 07:00 | 월~토 | 미국 운영 유니버스 (KIS). 국내 ETF는 포함하지 않는다. 시간외 거래 중이므로 [정규장 종가를 재확인](docs/us-regular-close.md)한다. 운영 수집 단계가 종료되면 미국 연구 종목 전체 가격을 순차 수집한다. | `0 22 * * 0-5` |
 | 오전 가격 수집 후 | 월 | KIS 주간 신규 종목 발굴 → 새로 발굴된 종목의 KIS 시가총액(`market_caps.yml`, `new` 모드) | 07:00 워크플로에 포함 |
 | 09:30 | 일 | 미국·일본·중국 본토·홍콩 전체 종목의 KIS 시가총액 개별 조회를 단일 워크플로에서 순차 수집 (약 3시간, 비공개 저장본, `market_caps.yml`). 중단되면 같은 `scheduled_at`으로 이어서 수집한다 | `30 0 * * 0` |
 | 09:15 | 매일 | BTC·ETH 전일 UTC 완성 일봉 (Coinbase) | `15 0 * * *` |

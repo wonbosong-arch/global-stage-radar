@@ -78,7 +78,10 @@ confirmed actual records (never estimates). The chart overlay is described under
   (`from` = that snapshot date; the first run's listings have no start).
 - **Verified removal** (a closed period needs one of):
   1. `listing_exclusions` in the saved US collection status files (listing
-     ended or transferred, with effective date and source URL);
+     ended or transferred, with effective date and source URL). Only the ended
+     exchange and ticker is removed; an older ticker-only record that fits several
+     listings removes none. A transferred stock is included at its new venue from the
+     transfer date once its quotes there are confirmed (docs/us-listing-status.md);
   2. a reviewed `exclude` event in
      [`data/rs_rating_universe_events.json`](../data/rs_rating_universe_events.json);
   3. the **verified member list** of the market's stock roster. The snapshot
