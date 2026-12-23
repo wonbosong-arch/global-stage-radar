@@ -53,6 +53,25 @@ assert.deepEqual(core.positions(state).list.map(item => [item.symbol, item.qty])
 assert.deepEqual(core.cashBalances(state).map(item => item.amount), [77]);
 assert.throws(() => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [{ key: "A", symbol: "A", currency: "USD", qty: -1 }], cash: [], fx: {} } }));
 
+// ---------- Matching holdings to GSR rows that often state no currency (issue #456) ----------
+const watch = (symbol, exchange, extra = {}) => ({ asset_id: "us-research/" + exchange + ":" + symbol, symbol, name: "가상 " + symbol, currency: null, exchange,
+  close: 99, last_daily_date: "2026-12-22", data_stale: false, level: null, ...extra });
+const matchRows = [watch("NASQ", "NAS"), watch("NYSQ", "NYS"), watch("AMSQ", "AMS"), watch("TOKQ", "TSE"), watch("HKGQ", "HKS"), watch("SHAQ", "SHS"),
+  watch("SZNQ", "SZS"), watch("SEOQ", "KRX"), watch("SAID", "NAS", { currency: "USD" }), watch("OTHR", "NAS", { currency: "EUR" }), watch("UNKN", "XXX"),
+  watch("TWIN", "NAS"), watch("TWIN", "NAS", { asset_id: "us-etf/NAS:TWIN" }), watch("DUAL", "NAS"), watch("DUAL", "NYS")]
+  .map(row => ({ ...row, id: row.asset_id, currency: core.watchCurrency(row) }));
+const match = (symbol, code = "USD", market, assetId = null) => core.matchWatch({ symbol, currency: code, market, asset_id: assetId }, matchRows);
+for (const [symbol, code] of [["NASQ", "USD"], ["NYSQ", "USD"], ["AMSQ", "USD"], ["TOKQ", "JPY"], ["HKGQ", "HKD"], ["SHAQ", "CNY"], ["SZNQ", "CNY"], ["SEOQ", "KRW"], ["SAID", "USD"]])
+  assert.equal(match(symbol, code).row?.symbol, symbol, symbol);
+assert.deepEqual([match("OTHR").reason, match("UNKN").reason, match("TWIN").reason, match("DUAL").reason, match("NONE").reason],
+  ["mismatch", "mismatch", "ambiguous", "ambiguous", "absent"], "a stated other currency, an unknown code, two candidates and no candidate stay unlinked");
+assert.equal(match("NASQ", "JPY").row, null);
+assert.equal(match("DUAL", "USD", "0321").row.exchange, "NYS", "the confirmed Meritz market code picks the venue");
+assert.equal(match("NASQ", "USD", "0321").reason, "mismatch");
+assert.equal(match("NASQ", "USD", "9999").row.exchange, "NAS", "an unconfirmed market code is not guessed at");
+assert.equal(match("TWIN", "USD", undefined, "us-etf/NAS:TWIN").row.id, "us-etf/NAS:TWIN", "a saved link is kept");
+assert.ok(core.watchHeld({ data_stale: true }) && core.watchHeld({ hold: "transfer" }) && !core.watchHeld({ data_stale: false, hold: null }));
+
 // ---------- Page ----------
 if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
   const { chromium } = require("playwright");
@@ -70,9 +89,10 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         return { ...bound(), bind: bound };
       };
       const items = [{ asset_id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 회사", currency: "USD", exchange: "NAS", close: 99, last_daily_date: "2026-12-22", data_stale: false, level: null }];
+      let feeds = [{ asset_id: "us-research/NAS:AAA", from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-11-10", 130], ["2026-12-10", 112]] }];
       const env = { RADAR_OWNER_EMAIL: owner, DB: { prepare }, RADAR_GSR_URL: "https://gsr.example.invalid", RADAR_GSR_BYPASS_TOKEN: "b", RADAR_WATCHLIST_READ_SECRET: "w",
         GSR_FETCH: async url => Response.json({ items: String(url).endsWith("stop-inputs")
-          ? [{ asset_id: "us-research/NAS:AAA", from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-11-10", 130], ["2026-12-10", 112]] }] : items }) };
+          ? feeds : items }) };
       const server = createServer(async (incoming, outgoing) => {
         const options = { method: incoming.method, headers: { ...incoming.headers, "oai-authenticated-user-email": owner } };
         if (incoming.method !== "GET") Object.assign(options, { body: Readable.toWeb(incoming), duplex: "half" });
@@ -157,6 +177,51 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         await page.goto(origin + "/");
         await main.getByText("아직 보유 종목이 없습니다.", { exact: false }).waitFor();
         assert.ok(reads >= 5);
+        // A Meritz USD holding links to a row without a currency: ATR at once, the high only once a date is entered.
+        db.exec("DELETE FROM owner_portfolio");
+        const names = ["NASQ", "NYSQ", "SAID", "OTHR", "TWIN", "UNKN", "HELD", "MOVE", "NONE"];
+        items.splice(0, items.length, watch("NASQ", "NAS"), watch("NYSQ", "NYS"), watch("SAID", "NAS", { currency: "USD" }), watch("OTHR", "NAS", { currency: "EUR" }),
+          watch("TWIN", "NAS"), watch("TWIN", "NAS", { asset_id: "us-etf/NAS:TWIN" }), watch("UNKN", "XXX"), watch("HELD", "NAS", { data_stale: true }),
+          watch("MOVE", "NAS", { hold: "transfer" }));
+        feeds = items.map(item => ({ asset_id: item.asset_id, from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-11-10", 130], ["2026-12-10", 112]] }));
+        reply = { status: 200, body: snapshot(names.map(name => ({ ...holding(name, 10, 80, 100), market: name === "NYSQ" ? "0321" : "0537" }))) };
+        await page.goto(origin + "/");
+        await until(async () => (await saved())?.broker?.holdings.length === names.length, "the new balance is stored");
+        const open = async name => {
+          if (width < 760) {
+            await page.locator(".holding .fold-head").filter({ has: page.getByText(name, { exact: true }) }).click();
+            await page.getByRole("button", { name: "손절 계획 고치기" }).click();
+          } else await page.locator(`[data-k="row-${name}"]`).click();
+          await page.getByRole("heading", { name: name + " 손절 계획" }).waitFor();
+        };
+        const value = label => page.getByLabel(label, { exact: true }).evaluate(node => node.value || node.placeholder);
+        for (const name of ["NASQ", "NYSQ", "SAID"]) {
+          await open(name);
+          await until(async () => await value("ATR(20일)") === "4", name + " ATR fills without a date");
+          assert.equal(await value("매수 이후 고점"), "", name + ": no high without an entry date");
+          await main.getByText("매수일을 적으면 고점을 계산합니다").waitFor();
+        }
+        await open("NASQ");
+        await page.getByLabel("매수일").fill("2026-12-01");
+        await page.getByLabel("매수일").blur();
+        await until(async () => await value("매수 이후 고점") === "112", "high since the entry date");
+        assert.equal(await value("ATR(20일)"), "4");
+        await shot("matched");
+        for (const [date, text] of [["2024-12-31", "저장 이력이 2025-01-02부터라"], ["2026-12-23", "저장 일봉이 2026-12-22까지라"]]) {
+          await page.getByLabel("매수일").fill(date);
+          await page.getByLabel("매수일").blur();
+          await main.getByText(text, { exact: false }).waitFor();
+          assert.equal(await value("매수 이후 고점"), "");
+        }
+        await page.getByLabel("ATR(20일)", { exact: true }).fill("7");
+        await page.getByLabel("매수 이후 고점", { exact: true }).fill("150");
+        assert.deepEqual([await value("ATR(20일)"), await value("매수 이후 고점")], ["7", "150"], "typed values win");
+        for (const [name, text] of [["OTHR", "통화나 거래소가 맞는지 확인되지 않아"], ["TWIN", "후보가 둘 이상"], ["UNKN", "통화나 거래소가 맞는지 확인되지 않아"],
+          ["HELD", "확인이 보류 중이라"], ["MOVE", "확인이 보류 중이라"], ["NONE", "GSR 관심 목록에 없는 종목입니다"]]) {
+          await open(name);
+          await main.getByText(text, { exact: false }).waitFor();
+          assert.equal(await value("ATR(20일)"), "", name + " is not linked");
+        }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
         assert.deepEqual(errors, []);
       } finally {

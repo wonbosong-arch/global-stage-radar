@@ -240,7 +240,7 @@ const rows = [
   { id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 미국", exchange: "NAS", market: "United States", scope: "us-research",
     currency: "USD", price_available: true, close: 100, last_daily_date: "2026-12-18", stage_label: "Stage 2" },
   { id: "japan-research/TSE:BBB", symbol: "BBB", name: "가상 일본", exchange: "TSE", market: "Japan", scope: "japan-research",
-    currency: "JPY", price_available: true, close: 3000, last_daily_date: "2026-12-18", stage_label: "Stage 1" },
+    currency: "JPY", quote_carried: true, price_available: true, close: 3000, last_daily_date: "2026-12-18", stage_label: "Stage 1" },
   { id: "us-research/NAS:CCC", symbol: "CCC", name: "다른 계정 종목", exchange: "NAS", market: "United States", scope: "us-research",
     currency: "USD", price_available: true, close: 50, last_daily_date: "2026-12-18", stage_label: "Stage 3" },
 ];
@@ -287,6 +287,7 @@ const direct = await (await gsrCall("/api/owner-watchlist", { headers: read })).
 const bySymbol = items => Object.fromEntries(items.map(item => [item.symbol, item]));
 assert.deepEqual(direct.items.map(item => item.symbol).sort(), ["AAA", "BBB"], "only the owner's list, never another account's");
 assert.equal(bySymbol(direct.items).AAA.level.pivot, 105);
+assert.deepEqual([bySymbol(direct.items).AAA.hold, bySymbol(direct.items).BBB.hold], [null, "no_quote"], "a carried close is marked so it is not linked by ticker");
 // The other account's pivot (55) as a value: a bare 55 also matches the seconds of a read time.
 assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|"pivot":55\b/);
 // Stop inputs for the private Site's calculator: same secret and refusals, starred assets with saved bars only.

@@ -49,6 +49,14 @@ Site's existing SIWC bypass token; generating a new one replaces the token the G
 publisher uses), `RADAR_WATCHLIST_READ_SECRET` (the same value as the GSR secret of
 that name).
 
+A holding is linked to a starred row by its saved asset ID, otherwise by the only row
+with the same ticker and currency. GSR often leaves the currency empty; then the listed
+exchange code supplies it (NAS, NYS, AMS: USD; TSE: JPY; HKS: HKD; SHS, SZS: CNY;
+KRX: KRW). A stated currency always wins and an unknown code supplies nothing. The
+Meritz market codes 0321, 0537 and 0066 must also match NYS, NAS and AMS. Two
+candidates, a stale price or a `hold` mark leave the holding unlinked, and the stop
+plan says which. ATR fills without an entry date; the high needs one.
+
 `/api/stop-inputs` reads GSR's `/api/owner-watchlist/stop-inputs` the same way for the
 high since entry and ATR(20) of starred holdings. It needs the GSR release that has
 that route; until then, or on any failure, the page falls back to typed values and

@@ -12,6 +12,8 @@ GSR stays the only source of the list; the portfolio Site cannot change it.
 - Scope: GET only (other methods 405). The answer holds only the `owner` account's
   starred asset IDs with their saved close, date, Stage label and confirmed pivot and
   stop; never another account's favorites, and nothing from MCP or the writer routes.
+  `hold` is `ended`, `transfer` or `no_quote` while a listing is over, its venue move
+  is unverified or its close is carried without a trade, otherwise `null`.
   The secret opens no other GSR route: favorites and level writes need a signed-in
   identity, writer routes need the ingest secret.
 - Without the secret, or with a wrong one, the route answers 403. An unset secret

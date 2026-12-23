@@ -109,16 +109,16 @@
   // ---- GSR watchlist (read-only, fetched by this Site's server from GSR): starred assets, saved delayed close and
   // confirmed pivot/stop. GSR stays the only source; nothing here can change it. No live quotes.
   function watchRows() {
-    return (store.watch?.items || []).map(item => ({ id: item.asset_id, symbol: item.symbol, name: item.name, currency: item.currency || "",
-      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, level: item.level, stage: item.stage_label, exchange: item.exchange }));
+    return (store.watch?.items || []).map(item => ({ id: item.asset_id, symbol: item.symbol, name: item.name, currency: core.watchCurrency(item),
+      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, hold: item.hold ?? null, level: item.level,
+      stage: item.stage_label, exchange: item.exchange }));
   }
-  function catalogRow(item) {
-    const rows = watchRows();
-    if (item.asset_id) {
-      const found = rows.find(row => row.id === item.asset_id);
-      if (found) return found;
-    }
-    return rows.find(row => row.symbol === item.symbol && row.currency === item.currency) || null;
+  // Which watchlist row a holding is. Whether its prices may be taken from there is decided in linkOf.
+  const catalogRow = item => core.matchWatch(item, watchRows()).row;
+  function linkOf(position) {
+    const found = core.matchWatch(position, watchRows());
+    if (found.row && found.row.id !== position.asset_id && core.watchHeld(found.row)) return { row: null, reason: "held" };
+    return found;
   }
   function currencyOf(row) {
     return row?.currency || "";
@@ -135,13 +135,12 @@
     return app.notice("GSR 관심종목을 가져오지 못했습니다: " + (watch.error || "원인 미상") + " · 마지막 갱신 " + stamp(watch.last_success_at)
       + (watch.items.length ? " (이전 목록 표시 중, 가격은 오래된 값으로 취급)" : ""));
   }
-  function quoteOf(position, plan) {
+  function quoteOf(position, plan, row) {
     if (plan?.price_override) {
       const age = (Date.now() - Date.parse(plan.price_override.as_of)) / 86400000;
       return { price: plan.price_override.price, date: plan.price_override.as_of.slice(0, 16).replace("T", " "), source: "수동 입력",
         stale: !Number.isFinite(age) || age > core.STALE_DAYS };
     }
-    const row = catalogRow(position);
     if (position.broker && finite(position.last)) {
       const at = store.state.broker?.at, age = (Date.now() - Date.parse(at)) / 86400000;
       return { price: position.last, date: stamp(at), source: "메리츠", stale: !(age < 1), row };
@@ -153,8 +152,8 @@
     const feeds = new Map((store.feed?.items || []).map(item => [item.asset_id, item]));
     const result = new Map();
     for (const position of core.positions(state).list) {
-      const row = catalogRow(position);
-      result.set(position.key, { row, ...quoteOf(position, plans[position.key]), feed: row ? feeds.get(row.id) ?? null : null });
+      const { row, reason } = linkOf(position);
+      result.set(position.key, { ...quoteOf(position, plans[position.key], row), row, link: reason, feed: row ? feeds.get(row.id) ?? null : null });
     }
     return result;
   }
@@ -656,6 +655,24 @@
     return labelled("매수일", field, "", row.entry_auto ? "처음 확인한 날입니다. 다르면 고치세요" : row.entry_date ? "" : "적으면 매수 이후 고점이 자동으로 채워집니다");
   }
 
+  // Why the high or ATR did not fill itself. Nothing is ever filled with a guessed date or price.
+  function linkNote(row) {
+    if (row.quote.row) return "GSR에 이 종목의 저장된 일봉이 없어 고점과 ATR을 자동으로 채우지 않습니다.";
+    if (row.quote.link === "ambiguous") return "GSR 관심 목록에 맞는 후보가 둘 이상이라 자동 연결하지 않았습니다.";
+    if (row.quote.link === "mismatch") return "GSR 관심 목록의 같은 티커와 통화나 거래소가 맞는지 확인되지 않아 자동 연결하지 않았습니다.";
+    if (row.quote.link === "held") return "GSR 시세가 오래되었거나 상장·거래 확인이 보류 중이라 자동 연결하지 않았습니다.";
+    if (watchFailed()) return "GSR 관심 목록을 가져오지 못해 이 종목을 확인할 수 없습니다.";
+    return "GSR 관심 목록에 없는 종목입니다. GSR에서 별표하면 " + (row.broker ? "" : "현재가, ") + "고점, ATR이 자동으로 채워집니다.";
+  }
+  function highMissing(row) {
+    const feed = row.quote.feed;
+    if (!row.entry_date) return "매수일을 적으면 고점을 계산합니다";
+    if (!feed) return "자동 값 없음, 직접 적으세요";
+    if (row.entry_date < feed.from) return "저장 이력이 " + feed.from + "부터라 계산하지 않습니다. 직접 적으세요";
+    if (row.entry_date > feed.date) return "저장 일봉이 " + feed.date + "까지라 매수일 이후 고점이 아직 없습니다";
+    return "자동 값 없음, 직접 적으세요";
+  }
+
   // ---- Stop plan of one holding: tiers 1 to 4, each with its own method, value and quantity. Plans, not broker orders.
   function stopPanel(row, value) {
     const draft = draftOf(row.key), context = row.context, code = row.currency, risk = row.risk;
@@ -672,14 +689,14 @@
     if (row.price !== null) panel.append(scale(row, risk));
 
     if (row.broker) panel.append(entryDate(row));
-    const hint = (auto, own) => own !== null && own.trim() !== "" ? "직접 입력, 지우면 자동" : auto ? auto : "자동 값 없음, 직접 적으세요";
+    const hint = (auto, own, missing) => own !== null && own.trim() !== "" ? "직접 입력, 지우면 자동" : auto ? auto : missing;
     panel.append(box("grid2",
       labelled("매수 이후 고점", live("high", draft.high ?? editText(context.auto_high?.price, code), next => { draft.high = next; },
-        { "aria-label": "매수 이후 고점", placeholder: editText(context.auto_high?.price, code) }), "", hint(context.auto_high ? "자동, " + dayLabel(context.feed_date) + "까지" : "", draft.high)),
+        { "aria-label": "매수 이후 고점", placeholder: editText(context.auto_high?.price, code) }), "", hint(context.auto_high ? "자동, " + dayLabel(context.feed_date) + "까지" : "", draft.high, highMissing(row))),
       labelled("ATR(20일)", live("atr", draft.atr ?? editText(context.auto_atr, code), next => { draft.atr = next; },
-        { "aria-label": "ATR(20일)", placeholder: editText(context.auto_atr, code) }), "", hint(context.auto_atr !== null ? "자동, 고칠 수 있음" : "", draft.atr))));
-    if (!row.quote.feed && store.feed?.status === "ok") panel.append(el("p", "hint", row.quote.row ? "GSR에 이 종목의 저장된 일봉이 없습니다."
-      : "GSR 관심종목에 별표하면 " + (row.broker ? "" : "현재가, ") + "고점, ATR이 자동으로 채워집니다."));
+        { "aria-label": "ATR(20일)", placeholder: editText(context.auto_atr, code) }), "", hint(context.auto_atr !== null ? "자동, 고칠 수 있음" : "", draft.atr,
+          row.quote.feed ? "저장 일봉이 20일 미만이라 자동 값이 없습니다" : "자동 값 없음, 직접 적으세요"))));
+    if (!row.quote.feed && store.feed?.status === "ok") panel.append(el("p", "hint", linkNote(row)));
     if (row.price === null || row.quote.source === "수동 입력" || ui.open.price) {
       panel.append(labelled("현재가 직접 입력", live("price", draft.price, next => { draft.price = next; draft.price_at = null; }, { "aria-label": "현재가 직접 입력" }), "",
         row.broker ? "비우면 메리츠 조회가를 씁니다" : "비우면 GSR 저장 종가를 씁니다"));
@@ -1018,7 +1035,7 @@
     node.append(app.el("p", "기록 시작 시점의 보유 종목입니다. 이후 매수·매도는 거래 탭에 기록하면 보유량과 평균가가 계산됩니다.", { class: "muted" }),
       form([["symbol", "심볼", "text"], ["name", "이름", "text"], ["currency", "통화", "select", currencyOptions], ["qty", "보유량", "number"],
         ["avg_price", "평균 진입가", "number"], ["entry_date", "진입일", "date"], ["lot", "거래단위", "number"]], "초기 보유 추가", values => {
-        const row = watchRows().find(item => item.symbol === values.symbol.toUpperCase() && currencyOf(item) === values.currency);
+        const { row } = linkOf({ symbol: values.symbol.toUpperCase(), currency: values.currency });
         save(next => {
           next.holdings.push({ ...values, id: newId(), symbol: values.symbol.toUpperCase(), lot: values.lot ?? 1, asset_id: row?.id || null });
           next.settings.start_date ||= today();
@@ -1047,7 +1064,7 @@
         ["currency", "통화", "select", currencyOptions], ["qty", "수량", "number"], ["price", "가격", "number"], ["fee", "수수료", "number"],
         ["amount", "금액", "number"], ["amount_usd", "USD 환산", "number"], ["to_currency", "환전 후 통화", "select", currencyOptions],
         ["to_amount", "환전 후 금액", "number"], ["note", "메모", "text"]], "거래 추가", values => {
-        const row = values.symbol ? watchRows().find(item => item.symbol === values.symbol.toUpperCase() && currencyOf(item) === values.currency) : null;
+        const row = values.symbol ? linkOf({ symbol: values.symbol.toUpperCase(), currency: values.currency }).row : null;
         save(next => { next.transactions.push({ ...values, id: newId(), asset_id: row?.id || null, symbol: values.symbol.toUpperCase() }); }, "거래를 추가했습니다.");
       }),
       removable(state.transactions.slice().sort((a, b) => b.date.localeCompare(a.date)), [["date", "날짜"], [item => txNames[item.type], "종류"],
@@ -1158,7 +1175,7 @@
     const row = watchRows().find(item => item.id === id) ?? (held ? catalogRow(held) : null);
     const position = held ?? open.find(item => row && catalogRow(item)?.id === row.id);
     if (row) return { key: row.id, row, symbol: row.symbol, name: row.name, currency: currencyOf(row), position,
-      close: finite(row.close) ? row.close : null, closeDate: row.last_daily_date, stale: row.data_stale === true };
+      close: finite(row.close) ? row.close : null, closeDate: row.last_daily_date, stale: core.watchHeld(row) };
     if (position) return { key: position.key, row: null, symbol: position.symbol, name: position.name, currency: position.currency, position,
       close: state.position_plans[position.key]?.price_override?.price ?? position.last ?? null, closeDate: null, stale: false };
     const ticker = /^ticker:([A-Z][A-Z0-9.]{0,11})$/.exec(id)?.[1];
@@ -1193,7 +1210,7 @@
     if (store.status !== "ready") return [];
     const rows = watchRows();
     for (const position of core.positions(store.state).list) {
-      if (!rows.some(row => row.symbol === position.symbol && row.currency === position.currency)) {
+      if (!catalogRow(position)) {
         rows.push({ id: position.key, symbol: position.symbol, name: position.name, currency: position.currency });
       }
     }

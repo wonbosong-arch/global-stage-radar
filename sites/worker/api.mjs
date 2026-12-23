@@ -703,6 +703,7 @@ async function ownerWatchlist(request, env) {
       currency: row?.currency ?? null, exchange: row?.exchange ?? null, market: row?.market ?? null,
       close: typeof row?.close === "number" ? row.close : null, last_daily_date: row?.last_daily_date ?? null,
       data_stale: row ? row.data_stale === true : null, stage_label: row?.stage_label ?? null,
+      hold: row?.listing_status ? "ended" : row?.listing_transfer_pending === true ? "transfer" : row?.quote_carried === true ? "no_quote" : null,
       level: level && { pivot: level.pivot, stop: level.stop, pivot_date: level.pivot_date, stop_date: level.stop_date,
         pivot_kind: level.pivot_kind, stop_kind: level.stop_kind, ref_date: level.ref_date, ref_close: level.ref_close,
         confirmed_at: level.confirmed_at } };
