@@ -26,6 +26,11 @@ The page shows the starred assets, the saved delayed close and the confirmed piv
 and stop; a new buy's stop defaults to the GSR structural stop. On failure the page
 shows the error and the last successful update; the previous list stays visible
 and its prices count as stale. The page never receives a credential.
+The request never follows a redirect (`redirect: "manual"`): a 3xx answer is a
+failure, so the credentials go to no other address. Failures are told apart as
+`network`, `timeout`, `redirect`, `http` (with the status), `format` or `config`; the
+page shows the reason, and the Worker log records only that kind and the HTTP
+status, never tokens, header values, response bodies or watchlist rows.
 
 Settings: `RADAR_GSR_URL` (GSR Site origin, https), `RADAR_GSR_BYPASS_TOKEN` (the GSR
 Site's existing SIWC bypass token; generating a new one replaces the token the GSR
