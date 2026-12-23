@@ -678,12 +678,16 @@ async function favoriteLevels(request, env, user) {
 // Owner watchlist read (docs/owner-watchlist-read.md): the owner's private portfolio Site reads the owner's starred
 // assets and confirmed levels server to server. Its own secret allows this one GET and nothing else; it carries no
 // identity, so it never reaches favorites writes, other accounts, MCP or the writer routes.
-async function ownerWatchlist(request, env) {
+async function requireWatchlistRead(request, env) {
   const secret = env.RADAR_WATCHLIST_READ_SECRET;
   if (!secret || secret === env.RADAR_INGEST_SECRET || !await bearerMatches(request, secret)) {
     throw new HttpError(403, "관심종목 조회 권한이 필요합니다.");
   }
   if (request.method !== "GET") throw new HttpError(405, "읽기 전용입니다.");
+}
+
+async function ownerWatchlist(request, env) {
+  await requireWatchlistRead(request, env);
   const owner = "owner";
   const [starred, levels, catalog] = await Promise.all([
     env.DB.prepare("SELECT asset_id, added_at FROM favorites WHERE user_id = ? ORDER BY added_at, asset_id").bind(owner).all(),
@@ -705,6 +709,43 @@ async function ownerWatchlist(request, env) {
   });
   return json({ snapshot_id: catalog?.snapshot_id ?? null, latest_daily: catalog?.latest_daily ?? null,
     snapshot_available: catalog !== null, read_at: new Date().toISOString(), items });
+}
+
+// Stop inputs for the same private Site and secret (docs/owner-watchlist-read.md): for each starred asset with saved
+// daily bars, the 20-session simple mean true range and the highs that no later session reached. The highest high since
+// any entry date is the first of those on or after it, so the Site never has to tell GSR what it holds or since when.
+const stopInputBars = 1500;
+function stopInputs(daily) {
+  const bars = (daily ?? []).filter(bar => [bar[2], bar[3], bar[4]].every(Number.isFinite)).slice(-stopInputBars);
+  if (!bars.length) return null;
+  const highs = [];
+  for (const bar of bars) {
+    while (highs.length && highs.at(-1)[1] <= bar[2]) highs.pop();
+    highs.push([String(bar[0]).slice(0, 10), bar[2]]);
+  }
+  const ranges = bars.slice(1).map((bar, index) => Math.max(bar[2], bars[index][4]) - Math.min(bar[3], bars[index][4])).slice(-20);
+  return { from: String(bars[0][0]).slice(0, 10), date: String(bars.at(-1)[0]).slice(0, 10),
+    atr20: ranges.length === 20 ? ranges.reduce((sum, value) => sum + value, 0) / 20 : null, highs };
+}
+
+async function ownerStopInputs(request, env) {
+  await requireWatchlistRead(request, env);
+  const starred = await env.DB.prepare("SELECT asset_id FROM favorites WHERE user_id = ? ORDER BY added_at, asset_id").bind("owner").all();
+  const catalog = await data(env);
+  const rows = new Map(catalog.rows.map(row => [row.id, row]));
+  const items = [];
+  // One bucket at a time: a bucket file holds many assets and is dropped before the next one is read.
+  for (const { asset_id } of starred.results) {
+    if (!rows.get(asset_id)?.price_available) continue;
+    let inputs = null;
+    try {
+      inputs = stopInputs((await history(env, catalog.snapshot_id, asset_id)).daily);
+    } catch {
+      inputs = null;
+    }
+    if (inputs) items.push({ asset_id, ...inputs });
+  }
+  return json({ snapshot_id: catalog.snapshot_id, read_at: new Date().toISOString(), items });
 }
 
 // US pivot-proximity alerts (docs/us-pivot-alerts.md): the unattended watcher reads the owner's starred US assets
@@ -845,6 +886,7 @@ async function handler(request, env) {
   }
   if (url.pathname.startsWith("/api/ingest/pivot-alerts/")) return pivotAlerts(request, env, url);
   if (url.pathname === "/api/owner-watchlist") return ownerWatchlist(request, env);
+  if (url.pathname === "/api/owner-watchlist/stop-inputs") return ownerStopInputs(request, env);
   const { configured, role, user } = await principal(request, env);
   const owner = role === "owner";
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);

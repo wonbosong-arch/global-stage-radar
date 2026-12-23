@@ -269,6 +269,23 @@ const bySymbol = items => Object.fromEntries(items.map(item => [item.symbol, ite
 assert.deepEqual(direct.items.map(item => item.symbol).sort(), ["AAA", "BBB"], "only the owner's list, never another account's");
 assert.equal(bySymbol(direct.items).AAA.level.pivot, 105);
 assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|55/);
+// Stop inputs for the private Site's calculator: same secret and refusals, starred assets with saved bars only.
+const barDay = index => new Date(Date.UTC(2026, 9, 1 + index)).toISOString().slice(0, 10);
+const aaaBars = Array.from({ length: 30 }, (_, i) => [barDay(i), 98, 100 + (i === 10 ? 40 : i === 20 ? 25 : i === 25 ? 25 : 0), 96, 98, 1000]);
+for (const [id, daily] of [["us-research/NAS:AAA", aaaBars], ["us-research/NAS:CCC", aaaBars]]) {
+  objects.set("snapshots/" + snapshotId + "/bars-" + createHash("sha256").update(id).digest("hex").slice(0, 2) + ".json.gz",
+    gzipSync(JSON.stringify({ [id]: { daily, weekly: [] } })));
+}
+assert.equal((await gsrCall("/api/owner-watchlist/stop-inputs")).status, 403);
+assert.equal((await gsrCall("/api/owner-watchlist/stop-inputs", { headers: asOwner })).status, 403, "a sign-in alone is refused");
+assert.equal((await gsrCall("/api/owner-watchlist/stop-inputs", { method: "POST", headers: read, body: "{}" })).status, 405);
+const stopFeed = await (await gsrCall("/api/owner-watchlist/stop-inputs", { headers: read })).json();
+assert.deepEqual(stopFeed.items.map(item => item.asset_id), ["us-research/NAS:AAA"], "BBB has no readable bars, CCC is another account's");
+// Last 20 sessions: 17 ranges of 4 (100 − 96), one of 44 and two of 29; a simple mean, not Wilder.
+near(stopFeed.items[0].atr20, (17 * 4 + 44 + 2 * 29) / 20);
+// Highs no later session reached: 140, then the later of the two equal 125s, then the last session.
+assert.deepEqual(stopFeed.items[0].highs, [[barDay(10), 140], [barDay(25), 125], [barDay(29), 100]]);
+assert.deepEqual([stopFeed.items[0].from, stopFeed.items[0].date], [barDay(0), barDay(29)]);
 console.log("GSR read-only watchlist route passed.");
 
 // ---------- Private Site Worker ----------
