@@ -501,7 +501,7 @@ FFIV,F5 INC,,SPY,,2026-12-22,2026-12-18,70,453.9,397.33983333333333,1.1727186116
 FCNCA,FIRST CITIZENS BANCSHARES INC,,SPY,,2026-12-22,2026-12-18,70,1963.01,2139.6516366666665,0.4904368540969539,-2.802609677612256,,거래량 보통,Stage 1/3,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 ROIV,ROIVANT SCIENCES LTD,,SPY,,2026-12-22,2026-12-18,70,41.68,36.482499999999995,5.817432962230695,34.96153349223666,,거래량 동반 · 추세 보강,Stage 2,True,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 CASY,CASEY S GENERAL STORES INC,,SPY,,2026-12-22,2026-12-18,70,775.7,748.3267133333334,-1.825637299702898,-5.394563260857478,,거래량 보통,Stage 1/3,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
-ECHO,ECHOSTAR CORPORATION,,SPY,,2026-12-22,2026-12-18,26,102.04,,,,,거래량 보통,완료 주봉 35개 미만 · 판정 보류,False,fresh,완료된 주봉 35개 미만: 추세 판정에 필요한 이력 부족,pending_review_not_activated
+ECHO,ECHOSTAR CORPORATION,,SPY,,2026-12-22,2026-12-18,104,102.04,95.48266666666665,-4.5396074249342,-4.181718787838863,,거래량 보통,Stage 1/3,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 CBRS,CEREBRAS SYSTEMS INC,,SPY,,2026-12-22,2026-12-18,32,142.52,169.77533333333335,,-36.92887877693426,,거래량 보통,완료 주봉 35개 미만 · 판정 보류,False,fresh,완료된 주봉 35개 미만: 추세 판정에 필요한 이력 부족,pending_review_not_activated
 VRSK,VERISK ANALYTICS INC,,SPY,,2026-12-22,2026-12-18,70,206.91,189.04627666666664,2.528066695843556,21.719110090910068,,거래량 동반 · 추세 보강,Stage 1+,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 FISV,FISERV INC,,SPY,,2026-12-22,2026-12-18,58,48.97,52.145,-1.0719028647315443,4.668644020757428,,거래량 보통,Stage 4,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
