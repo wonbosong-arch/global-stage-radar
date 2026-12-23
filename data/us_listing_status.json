@@ -1,11 +1,11 @@
 {
  "schema_version": 1,
  "status": "ok",
- "checked_at_utc": "2026-12-23T03:07:51.993125+00:00",
+ "checked_at_utc": "2026-12-23T22:08:47.928530+00:00",
  "directory": {
   "source_url": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
-  "created_at": "2026-12-22T21:32:00-05:00",
-  "securities": 13273
+  "created_at": "2026-12-23T17:02:00-05:00",
+  "securities": 13275
  },
  "counts": {
   "listed": 2344,
@@ -17,8 +17,7 @@
  "exception_counts": {
   "listed_name_differs": 5,
   "listing_end_pending": 1,
-  "other_venue_identity_review": 1,
-  "no_trade_while_listed": 1
+  "other_venue_identity_review": 1
  },
  "new_events": [],
  "removed_events": [],
@@ -541,13 +540,6 @@
    "name": "PERMIAN BASIN ROYALTY TRUST",
    "reason": "listed_name_differs",
    "directory_name": "PBT Land and Minerals, Inc. Class A Common Stock"
-  },
-  {
-   "listing": "NAS:SENEB",
-   "name": "SENECA FOODS",
-   "reason": "no_trade_while_listed",
-   "last_trade_date": "2026-12-21",
-   "sessions": 1
   }
  ]
 }
