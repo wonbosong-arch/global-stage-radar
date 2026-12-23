@@ -160,6 +160,7 @@ const rsBenchmarks = { NAS: "SPY", NYS: "SPY", AMS: "SPY", TSE: "1306", SHS: "51
 const rsSectorUsMarkets = { Global: "ACWI", "United States": "SPY", China: "MCHI", India: "INDA" };
 const rsSectorExchanges = { TSE: "1306", KRX: "069500", SHS: "510300", SZS: "510300", HKS: "02800" };
 const rsInsufficient = "RS Line 1년 이력 부족";
+const rsListingKinds = { ipo: "IPO", spin_off: "분할 상장", new_adr: "신규 ADR" };
 const initial = new URLSearchParams(location.search);
 let active = Object.hasOwn(views, initial.get("view")) ? initial.get("view") : "overview";
 function readLocation(params) {
@@ -1952,8 +1953,9 @@ const isoDay = time => new Date(time).toISOString().slice(0, 10);
 // session is the latest common session one year back (the previous common session when that day is closed).
 // The base does not depend on the visible range. Null where either price is missing (never interpolated);
 // weekly bars use the week's last trading day, weeks older than the saved daily history the two weekly closes.
-// Fewer than one year of common history returns a note instead of values.
-function rsLine(bars, period, own, bench) {
+// Fewer than one year of common history returns a note instead of values, except for a verified new listing
+// (row.rs_listing_date, data/us_new_listings.json) less than a year old: its first trading day is the base.
+function rsLine(bars, period, own, bench, listingDate = null) {
   const price = bar => numeric(bar?.[4]) && bar[4] > 0 ? bar[4] : null;
   const benchmarkDaily = new Map((bench.daily || []).map(bar => [bar[0], price(bar)]));
   const common = (own.daily || []).filter(bar => price(bar) !== null && benchmarkDaily.get(bar[0]))
@@ -1962,10 +1964,13 @@ function rsLine(bars, period, own, bench) {
   const target = new Date(Date.parse(common.at(-1)[0]));
   target.setUTCFullYear(target.getUTCFullYear() - 1);
   const targetDay = target.toISOString().slice(0, 10);
-  const base = common.findLast(([day]) => day <= targetDay);
+  // Under a year since a verified listing: both closes of the listing day are required and nothing may precede it.
+  const listed = Boolean(listingDate) && targetDay < listingDate
+    && own.daily[0][0] === listingDate && common[0][0] === listingDate;
+  const base = listed ? common[0] : common.findLast(([day]) => day <= targetDay);
   // A history that starts after the base day, or only reaches it across a long gap, cannot be indexed.
-  if (!base || Date.parse(targetDay) - Date.parse(base[0]) > 10 * dayMs) return { note: rsInsufficient };
-  return { base: base[0], values: rsLineValues(bars, period, own, bench).map(value => value === null ? null : value / base[1] * 100) };
+  if (!base || (!listed && Date.parse(targetDay) - Date.parse(base[0]) > 10 * dayMs)) return { note: rsInsufficient };
+  return { base: base[0], listed, values: rsLineValues(bars, period, own, bench).map(value => value === null ? null : value / base[1] * 100) };
 }
 
 // Plain ratios per bar (see rsLine).
@@ -2176,9 +2181,11 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       readout.textContent = "선택한 주기의 차트 이력이 없습니다.";
       return;
     }
-    const line = !rsData || rsData.note ? rsData : rsLine(bars, state.period, rsData.own, rsData.bench);
+    const line = !rsData || rsData.note ? rsData : rsLine(bars, state.period, rsData.own, rsData.bench,
+      category(row) === "stocks" ? row.rs_listing_date : null);
     const rs = !rsData ? null : line.note ? { values: null, note: line.note }
-      : { values: line.values, base: line.base, symbol: rsData.symbol };
+      : { values: line.values, base: line.base, symbol: rsData.symbol,
+        listing: line.listed ? { kind: rsListingKinds[row.rs_listing_kind] ?? "신규 상장", source: row.rs_listing_source } : null };
     plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs, levelLines);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
@@ -2300,6 +2307,9 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
   if (rsValues) {
     const baseAt = rows.findIndex(bar => bar[0] === rs.base);
     canvas.dataset.rsBase = rs.base;
+    if (rs.listing) {
+      output.title = "RS Line 기준: 상장일 " + rs.base + " 종가 = 100 (" + rs.listing.kind + ") · 근거 " + rs.listing.source;
+    }
     if (baseAt >= 0) canvas.dataset.rsBaseValue = String(rsValues[baseAt]);
   }
   function renderPlot() {
@@ -2506,7 +2516,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const index = indexFor.get(bar);
     const rsPoint = rsValues?.[index] ?? null;
     const rsText = !rs ? "" : !rsValues ? " · " + rs.note
-      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint));
+      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint))
+        + (rs.listing ? " (상장일 " + rs.base + "=100 · " + rs.listing.kind + ")" : "");
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +

@@ -731,6 +731,59 @@ async function assertRsOverlay(page, requests, width) {
   assert.equal(await page.locator(".readout", { hasText: /RS Line/ }).count(), 0);
 }
 
+// New listing under a year old (docs/rs-rating.md): 100 on its verified first trading day, only when that day is also
+// the first saved bar; after a year, or without a verified day, the one-year rule is unchanged.
+async function assertRsNewListing(page) {
+  const listed = new Date(latestDay - 249 * 86400000).toISOString().slice(0, 10);  // ST002's first bar
+  const ratio = bar => (101 + bar - 150) / ((101 + bar) * (1 + .002 * bar));  // ST002 bar n is benchmark bar n + 150
+  const value = new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(100 * ratio(latestBar) / ratio(150));
+  const canvas = page.locator(".split .chart canvas");
+  const readout = page.locator(".split .readout");
+  const selected = page.locator('tr[aria-selected="true"] .asset-name');
+  let dates = {};
+  const route = async handler => {
+    const response = await handler.fetch();
+    const body = await response.json();
+    for (const row of body.rows) {
+      if (dates[row.symbol]) Object.assign(row, { rs_listing_date: dates[row.symbol], rs_listing_kind: "ipo",
+        rs_listing_source: "https://exchange.example/listing" });
+    }
+    await handler.fulfill({ response, json: body });
+  };
+  const open = async symbol => {
+    await page.reload();
+    await page.getByRole("switch", { name: "RS", exact: true }).waitFor();
+    await page.locator("tbody .asset-name").first().focus();
+    for (let step = 0; step < 5 && await selected.textContent() !== symbol; step++) await page.keyboard.press("ArrowDown");
+    await selected.filter({ hasText: symbol }).waitFor();
+  };
+  await page.route("**/api/catalog", route);
+  await page.getByRole("switch", { name: "RS", exact: true }).click();
+  dates = { ST002: listed };
+  await open("ST002");
+  const suffix = "RS Line " + value + " (상장일 " + listed + "=100 · IPO)";
+  await readout.filter({ hasText: suffix }).waitFor();
+  assert.equal(await canvas.getAttribute("data-rs-base"), listed);
+  assert.match(await readout.getAttribute("title"), /상장일 .* 종가 = 100 \(IPO\) · 근거 https:\/\/exchange\.example/);
+  await page.getByRole("button", { name: "일봉", exact: true }).click();
+  await readout.filter({ hasText: suffix }).waitFor();
+  assert.equal(await canvas.getAttribute("data-rs-base-value"), "100", "The listing day is exactly 100");
+  await page.getByRole("button", { name: "주봉", exact: true }).click();
+  // A day that is not the first saved bar (another security, partial history) is not used.
+  dates = { ST002: new Date(latestDay - 248 * 86400000).toISOString().slice(0, 10) };
+  await open("ST002");
+  await readout.filter({ hasText: "RS Line 1년 이력 부족" }).waitFor();
+  // Listed more than a year ago: the rolling one-year base.
+  dates = { ST001: new Date(latestDay - 399 * 86400000).toISOString().slice(0, 10) };
+  await open("ST001");
+  await readout.filter({ hasText: /RS Line [\d.,]+$/ }).waitFor();
+  assert.equal(await canvas.getAttribute("data-rs-base"), "2025-01-22");
+  await page.unroute("**/api/catalog", route);
+  await page.getByRole("switch", { name: "RS", exact: true }).click();
+  await page.reload();
+  await page.getByRole("switch", { name: "RS", checked: false }).waitFor();
+}
+
 // MA ▾: per-period multi-select shared by all charts, applied at once with the menu left open, kept across reloads.
 // Every row is one line: checkbox 14px | period | swatch 24px in fixed columns, centred, 28px high.
 async function assertMaRows(list) {
@@ -1397,6 +1450,7 @@ try {
       assert.equal(await page.locator('tr[aria-selected="true"] .asset-name').textContent(), "ST001");
       await assertChartCap(page, ["시가총액 $2.1B"]);
       await assertRsOverlay(page, rsRequests, width);
+      await assertRsNewListing(page);
       await assertMaMenu(page);
       await page.getByRole("button", { name: "일봉", exact: true }).click();
       // Daily opens on log by default; an explicit linear choice survives period switches and reloads.

@@ -61,7 +61,7 @@ FIELDS = (
     "stage2_rs_new_qualification", "stage_weeks", "ret26_pct", "ret1y_pct", "rs_market_pct",
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
-    "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "return1w",
+    "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "rs_listing_date", "rs_listing_kind", "rs_listing_source", "return1w",
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "broker_tradable", "index_membership", "rs_basis",
@@ -195,6 +195,24 @@ def listing_check_status(data):
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"::warning::US listing check status unreadable ({type(error).__name__})")
         return None
+
+
+def mark_new_listings(rows, data):
+    """Attach the reviewed first trading day (data/us_new_listings.json) used as the RS Line base.
+
+    Only an entry whose day is also the first saved daily bar applies, so a reused
+    ticker, a partial history or another security never takes a listing base.
+    """
+    path = data / "us_new_listings.json"
+    listings = json.loads(path.read_text(encoding="utf-8"))["listings"] if path.exists() else {}
+    for column in ("rs_listing_date", "rs_listing_kind", "rs_listing_source"):
+        rows[column] = None
+    for index, row in rows.iterrows():
+        item = listings.get(f"{row.get('exchange')}:{row.symbol}")
+        if item and pd.notna(row.first_daily_date) and row.first_daily_date == pd.Timestamp(item["first_trade_date"]):
+            rows.loc[index, ["rs_listing_date", "rs_listing_kind", "rs_listing_source"]] = [
+                item["first_trade_date"], item["kind"], item["source_url"]]
+    return rows
 
 
 def forming_week_high(daily, last_week):
@@ -667,7 +685,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     operating_histories = {
         symbol: (daily, weekly.get(symbol)) for symbol, daily in prices.groupby("symbol", sort=False)
     }
-    operating = add_histories(buckets, "operating", analysis_metrics(operating), operating_histories)
+    operating = mark_new_listings(add_histories(buckets, "operating", analysis_metrics(operating), operating_histories), data)
 
     raw, receipt = classification if classification is not None else (None, None)
     if completed_market and receipt and datetime.fromisoformat(receipt["approved_at_utc"]) > now:
@@ -685,7 +703,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         symbol: (daily, None if completed_market else research_chart_weekly(daily, as_of)[0])
         for symbol, daily in history.groupby("symbol", sort=False)
     }
-    research = add_histories(buckets, "us-research", research, research_histories)
+    research = mark_new_listings(add_histories(buckets, "us-research", research, research_histories), data)
     research["scope"] = "us-research"
     ended_rows = [] if completed_market else ended_listing_rows(buckets, report, history, research_histories, now)
 
