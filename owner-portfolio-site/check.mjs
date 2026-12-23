@@ -287,7 +287,8 @@ const direct = await (await gsrCall("/api/owner-watchlist", { headers: read })).
 const bySymbol = items => Object.fromEntries(items.map(item => [item.symbol, item]));
 assert.deepEqual(direct.items.map(item => item.symbol).sort(), ["AAA", "BBB"], "only the owner's list, never another account's");
 assert.equal(bySymbol(direct.items).AAA.level.pivot, 105);
-assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|55/);
+// The other account's pivot (55) as a value: a bare 55 also matches the seconds of a read time.
+assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|"pivot":55\b/);
 // Stop inputs for the private Site's calculator: same secret and refusals, starred assets with saved bars only.
 const barDay = index => new Date(Date.UTC(2026, 9, 1 + index)).toISOString().slice(0, 10);
 const aaaBars = Array.from({ length: 30 }, (_, i) => [barDay(i), 98, 100 + (i === 10 ? 40 : i === 20 ? 25 : i === 25 ? 25 : 0), 96, 98, 1000]);

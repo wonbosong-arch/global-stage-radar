@@ -110,6 +110,8 @@
 .today,.limits { display:flex; flex-direction:column; gap:10px; } .limits { padding-bottom:16px; } .row-actions { display:flex; gap:6px; justify-content:flex-end; } .order-side .t td { vertical-align:middle; }
 .today-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); } .today-row small { display:block; }
 
+.sync { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; } .sync .notice { flex:1 1 320px; } .page > .sync + .summary { margin-top:-12px; }
+
 /* Records */
 label > input[type="checkbox"]:last-child { margin:0 0 0 8px; }
 .pf-status { padding:10px 16px; border-radius:8px; background:var(--blue-soft); font-size:15px; }

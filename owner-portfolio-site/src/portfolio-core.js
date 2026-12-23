@@ -165,6 +165,21 @@ const portfolioCore = (() => {
     }
     return result;
   }
+  // The last good Meritz balance (owner decision 2026-12-23: Meritz is the reference, read on every open). Holdings, cash
+  // and exchange rates only; no account number or identifier is ever in it.
+  function cleanBroker(value) {
+    if (!value) return null;
+    const holdings = list(value.holdings, "holdings").map(item => ({ key: text(item?.key, 100) || fail("메리츠 종목을 확인하세요."), symbol: text(item.symbol, 40).toUpperCase(),
+      currency: currency(item.currency), market: text(item.market, 6), qty: num(item.qty, "메리츠 보유량", { min: 0, exclusiveMin: true }),
+      avg_price: positive(item.avg_price) ? item.avg_price : null, last: positive(item.last) ? item.last : null }));
+    if (new Set(holdings.map(item => item.key)).size !== holdings.length) fail("메리츠 종목이 중복되었습니다.");
+    return { at: text(value.at, 30), holdings, cash: list(value.cash, "cash").map(item => ({ currency: currency(item?.currency), amount: num(item.amount, "메리츠 현금") })),
+      fx: cleanFx(value.fx), skipped: Array.isArray(value.skipped) ? value.skipped.slice(0, 50).map(item => text(item, 60)) : [] };
+  }
+  function cleanEntry(item) {
+    return { entry_date: day(item?.entry_date, "매수일", true), auto: item?.auto === true, gone: day(item?.gone, "매도 확인일", true),
+      gone_avg: positive(item?.gone_avg) ? item.gone_avg : null };
+  }
   function plainObject(value, name) {
     if (value === undefined || value === null) return {};
     if (typeof value !== "object" || Array.isArray(value)) fail(name + " 형식을 확인하세요.");
@@ -180,7 +195,7 @@ const portfolioCore = (() => {
   }
 
   function emptyState() {
-    return { schema: SCHEMA, settings: { start_date: null, include_interest: false, fx: {} }, cash: [], holdings: [],
+    return { schema: SCHEMA, settings: { start_date: null, include_interest: false, broker_sync: true, fx: {} }, broker: null, broker_entries: {}, cash: [], holdings: [],
       transactions: [], flows: [], adjustments: [], valuations: [], manual_extremes: { peak: null, trough: null },
       position_plans: {}, order_plans: {} };
   }
@@ -193,7 +208,8 @@ const portfolioCore = (() => {
     const state = {
       schema: SCHEMA,
       settings: { start_date: day(settings.start_date, "기록 시작일", true), include_interest: settings.include_interest === true,
-        fx: cleanFx(settings.fx) },
+        broker_sync: settings.broker_sync !== false, fx: cleanFx(settings.fx) },
+      broker: cleanBroker(value.broker), broker_entries: cleanMap(value.broker_entries, "메리츠 매수일", cleanEntry),
       cash: list(value.cash, "cash").map(item => ({ currency: currency(item?.currency), amount: num(item.amount, "현금") })),
       holdings: list(value.holdings, "holdings").map(cleanHolding),
       transactions: list(value.transactions, "transactions").map(cleanTransaction),
@@ -214,8 +230,66 @@ const portfolioCore = (() => {
     return state;
   }
 
+  // ---- Meritz balance as the reference. Until the first good read, or with the setting off, the typed ledger is used.
+  const brokerOn = state => Boolean(state.broker) && state.settings.broker_sync;
+  const ratesOf = state => brokerOn(state) ? { ...state.settings.fx, ...state.broker.fx } : state.settings.fx;
+  const brokerKey = (symbol, code) => (symbol + (code === "USD" ? "" : "." + code)).replace(/[^A-Za-z0-9._:/-]/g, "-");
+
+  // Takes over a snapshot (/api/meritz). Stop plans and entry dates stay with their holding. dateOf(currency) is today's
+  // date in that market: a holding first seen after the first read gets it as its entry date, marked automatic. One that
+  // was sold and comes back on a later day is a new position: a new entry date and no old stop plan. The same average
+  // price as before means it was only missing from a reply, so everything is kept.
+  function applyBroker(state, snapshot, dateOf) {
+    const next = JSON.parse(JSON.stringify(state));
+    const first = !state.broker, merged = new Map(), skipped = [];
+    for (const item of snapshot.holdings) {
+      if (!positive(item.qty)) continue;
+      const symbol = text(item.symbol, 40).toUpperCase();
+      if (!CURRENCIES.includes(item.currency)) { skipped.push(symbol + " (" + item.currency + ")"); continue; }
+      const key = brokerKey(symbol, item.currency), known = merged.get(key);
+      // Meritz can list one stock in several rows (kinds of balance): add them up at the weighted average price.
+      if (known) {
+        known.avg_price = positive(known.avg_price) && positive(item.average) ? (known.avg_price * known.qty + item.average * item.qty) / (known.qty + item.qty) : null;
+        known.qty += item.qty;
+        known.last ??= positive(item.last) ? item.last : null;
+      } else merged.set(key, { key, symbol, currency: item.currency, market: item.market ?? "", qty: item.qty, avg_price: positive(item.average) ? item.average : null, last: positive(item.last) ? item.last : null });
+    }
+    const cash = [];
+    for (const item of snapshot.currencies) {
+      if (CURRENCIES.includes(item.currency)) cash.push({ currency: item.currency, amount: item.cash });
+      else if (item.cash !== 0) skipped.push(item.currency + " 현금");
+    }
+    const fx = Object.fromEntries((snapshot.fx?.rates ?? []).map(item => [item.currency, { rate: item.rate, as_of: item.stale ? item.date : snapshot.fetched_at }]));
+    next.broker = { at: snapshot.fetched_at, holdings: [...merged.values()], cash, fx, skipped };
+    const entries = next.broker_entries ??= {};
+    for (const [key, entry] of Object.entries(entries)) if (!merged.has(key) && !entry.gone) {
+      entry.gone = dateOf("USD");
+      entry.gone_avg = state.broker?.holdings.find(item => item.key === key)?.avg_price ?? null;
+    }
+    for (const item of merged.values()) {
+      const entry = entries[item.key], date = dateOf(item.currency);
+      if (!entry) {
+        // The first read cannot know when a holding was bought; one already in the typed ledger keeps its date and plan.
+        const typed = first ? positions(state).list.find(position => position.symbol === item.symbol && position.currency === item.currency) : null;
+        entries[item.key] = { entry_date: first ? typed?.entry_date ?? null : date, auto: !first, gone: null };
+        if (typed && next.position_plans[typed.key] && !next.position_plans[item.key]) next.position_plans[item.key] = next.position_plans[typed.key];
+      } else if (entry.gone && entry.gone < date && !(positive(entry.gone_avg) && entry.gone_avg === item.avg_price)) {
+        entries[item.key] = { entry_date: date, auto: true, gone: null };
+        delete next.position_plans[item.key];
+      } else entry.gone = entry.gone_avg = null;
+    }
+    // Keep the sold ones only as long as there is room.
+    const old = Object.entries(entries).filter(([, entry]) => entry.gone).sort((a, b) => a[1].gone.localeCompare(b[1].gone));
+    for (const [key] of old.slice(0, Math.max(0, Object.keys(entries).length - LIMITS.plans))) delete entries[key];
+    return next;
+  }
+
   // ---- Positions and cash: the initial holdings plus every recorded trade; cash adds external moves and corrections.
   function positions(state) {
+    if (brokerOn(state)) {
+      return { list: state.broker.holdings.map(item => ({ ...item, asset_id: null, name: "", lot: 1, broker: true, entry_auto: state.broker_entries[item.key]?.auto === true,
+        entry_date: state.broker_entries[item.key]?.entry_date ?? null })), errors: state.broker.skipped.map(item => item + "은(는) 지원하지 않는 통화라 빠져 있습니다.") };
+    }
     const result = new Map();
     const errors = [];
     for (const holding of state.holdings) {
@@ -244,6 +318,7 @@ const portfolioCore = (() => {
   }
 
   function cashBalances(state) {
+    if (brokerOn(state)) return state.broker.cash.filter(item => item.amount !== 0);
     const cash = new Map(state.cash.map(item => [item.currency, item.amount]));
     const add = (code, amount) => cash.set(code, (cash.get(code) || 0) + amount);
     for (const flow of state.flows) add(flow.currency, flow.kind === "deposit" ? flow.amount : -flow.amount);
@@ -334,10 +409,10 @@ const portfolioCore = (() => {
 
   // ---- Account valuation. quotes: key -> { price, date, stale, source }; missing values are reported, never zeroed.
   function valuate(state, quotes, now, plans = state.position_plans) {
-    const { list: open, errors } = positions(state);
+    const { list: open, errors } = positions(state), rates = ratesOf(state);
     const rows = open.map(position => {
       const quote = quotes.get(position.key) || {};
-      const fx = fxRate(position.currency, state.settings.fx, now);
+      const fx = fxRate(position.currency, rates, now);
       const price = positive(quote.price) ? quote.price : null;
       const local = price === null ? null : price * position.qty;
       const usd = local !== null && fx.ok ? local / fx.rate : null;
@@ -349,10 +424,10 @@ const portfolioCore = (() => {
         gain_usd: gain !== null && fx.ok ? gain * position.qty / fx.rate : null, gain_pct: gain === null ? null : gain / position.avg_price * 100 };
     });
     const cash = cashBalances(state).map(item => {
-      const fx = fxRate(item.currency, state.settings.fx, now);
+      const fx = fxRate(item.currency, rates, now);
       return { ...item, fx, value_usd: fx.ok ? item.amount / fx.rate : null };
     });
-    const missingValue = rows.filter(row => row.value_usd === null).length + cash.filter(item => item.value_usd === null).length;
+    const missingValue = rows.filter(row => row.value_usd === null).length + cash.filter(item => item.value_usd === null).length + (brokerOn(state) ? state.broker.skipped.length : 0);
     const equity = rows.reduce((sum, row) => sum + (row.value_usd || 0), 0);
     const cashUsd = cash.reduce((sum, item) => sum + (item.value_usd || 0), 0);
     const total = equity + cashUsd;
@@ -667,7 +742,7 @@ const portfolioCore = (() => {
     return [columns.join(","), ...records.map(record => columns.map(name => cell(record[name])).join(","))].join("\n") + "\n";
   }
 
-  return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, positions, cashBalances,
+  return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, brokerOn, ratesOf, applyBroker, positions, cashBalances,
     feedHigh, stopContext, stopCandidate, tierStop, tierQuantity, stopRisk, valuate, performance, lowPosition,
     performanceRows, applyPerformanceRows, withToday,
     manualReference, recordValuation, orderQuantity, splitSchedule, projection, parseCsv, previewImport, applyImport, toCsv, keyOf };
