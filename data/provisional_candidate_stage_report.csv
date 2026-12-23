@@ -868,7 +868,7 @@ AM,ANTERO MIDSTREAM CORPORATION,,SPY,,2026-12-22,2026-12-18,70,20.94,21.17844666
 WMS,ADVANCED DRAINAGE SYSTEM  INC,,SPY,,2026-12-22,2026-12-18,70,114.81,133.67473,-2.0223732219110557,-19.497062134738705,,거래량 보통,Stage 4,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 HBM,HUDBAY MINERALS INC,,SPY,,2026-12-22,2026-12-18,70,18.83,23.964173333333335,-2.8834066263912828,-29.383439503910555,,거래량 보통,Stage 4,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 KNX,KNIGHT SWIFT TRANSN HLDGS INC,,SPY,,2026-12-22,2026-12-18,70,58.51,68.16332666666668,-1.052432731833275,-18.515467234731062,,거래량 보통,Stage 1/3,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
-CFR,CULLEN FROST BANKERS,,SPY,,2026-11-11,,64,,,,,,거래량 데이터 부족,거래소 이전 확인 중 · 판정 보류,False,listing_transfer_unverified,새 거래소의 실제 거래와 기존 가격 연속성 확인 전,pending_review_not_activated
+CFR,CULLEN FROST BANKERS,,SPY,,2026-12-22,2026-12-18,70,129.9,153.0217633333333,-0.07900689263202754,-7.898588988749401,,거래량 동반 · 추세 보강,Stage 1/3,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 LTH,LIFE TIME GROUP HLDGS INC,,SPY,,2026-12-22,2026-12-18,70,43.96,42.31166666666666,5.194460788782318,21.417635187210326,,거래량 동반 · 추세 보강,Stage 2-,True,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 RMBS,RAMBUS INC,,SPY,,2026-12-22,2026-12-18,70,97.47,99.42,-5.691370535904849,-28.60620596509744,,거래량 보통,Stage 4-,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
 AMKR,AMKOR TECHNOLOGY INC,,SPY,,2026-12-22,2026-12-18,70,33.15,52.40741,-8.805313183935947,-60.9375428927508,,거래량 보통,Stage 4,False,fresh,업종 ETF 미연결: 시장 상대강도만 적용 (업종 상대강도 미확인),pending_review_not_activated
