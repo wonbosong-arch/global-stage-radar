@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import {
-  TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape,
+  TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape, tapeReport, tickTime,
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
 import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
@@ -25,11 +25,12 @@ const open = Date.parse(session.open);
 function tick(at, last, { evol = 100, tvol = 1000, tamt = 0, mtyp = "2", key = "DNASRBRK", xymd = "20261221" } = {}) {
   const kst = new Date(at + 9 * 3_600_000).toISOString();
   return { key, symbol: key.slice(4), xymd, kymd: kst.slice(0, 10).replaceAll("-", ""),
-    khms: kst.slice(11, 19).replaceAll(":", ""), last, evol, tvol, tamt, mtyp };
+    khms: kst.slice(11, 19).replaceAll(":", ""), xhms: new Date(at - 5 * 3_600_000).toISOString().slice(11, 19).replaceAll(":", ""),
+    last, evol, tvol, tamt, mtyp };
 }
 
 function frame(ticks) {
-  const record = item => TICK_COLUMNS.map(name => ({ RSYM: item.key, SYMB: item.symbol, XYMD: item.xymd, KYMD: item.kymd,
+  const record = item => TICK_COLUMNS.map(name => ({ RSYM: item.key, SYMB: item.symbol, XYMD: item.xymd, XHMS: item.xhms, KYMD: item.kymd,
     KHMS: item.khms, LAST: item.last, EVOL: item.evol, TVOL: item.tvol, TAMT: item.tamt, MTYP: item.mtyp })[name] ?? "0").join("^");
   return "0|HDFSCNT0|" + String(ticks.length).padStart(3, "0") + "|" + ticks.map(record).join("^");
 }
@@ -323,7 +324,7 @@ test("every rejection reason is named without loosening the alert rule", () => {
 
 test("reception diagnostics are aggregates that expose no watched symbol or price", () => {
   const stats = new Diagnostics(session), now = open + 60_000;
-  const fresh = { ...tick(now - 2000, 99.42), xhms: "093058" };
+  const fresh = tick(now - 2000, 99.42);
   const late = { ...tick(now - 900_000, 99.42, { key: "DNASNEWW" }), xhms: "000000" };
   for (const item of [fresh, late]) stats.add(item, tickIssues(item, session, now), now);
   const { regular } = stats.summary();
@@ -333,15 +334,17 @@ test("reception diagnostics are aggregates that expose no watched symbol or pric
   assert.equal(regular.validSymbols, 1);
   assert.deepEqual(regular.lag, { "0-5s": 1, "10-20m": 1 });
   assert.deepEqual(regular.kstVsEt, { match: 1, differ: 1, unread: 0 });
-  assert.deepEqual(regular.rejected, { outside_session: 1, stale: 1 });
+  assert.deepEqual(regular.rejected, { time_conflict: 1, outside_session: 1, stale: 1 });
   assert.doesNotMatch(JSON.stringify(stats.summary()), /RBRK|NEWW|99\.42/);
 });
 
 test("delayed trades never become today's turnover, and a silent asset leaves the minute missing", async () => {
-  assert.equal(turnoverUse(tick(open, 99), ["stale"]), "gap");
-  assert.equal(turnoverUse(tick(open, 99, { mtyp: "1" }), ["not_regular", "outside_session"]), "add");
-  assert.equal(turnoverUse(tick(open, 99, { mtyp: "1" }), ["not_regular", "outside_session", "stale"]), null);
-  assert.equal(turnoverUse(tick(open, 99, { mtyp: "3" }), ["not_regular"]), null);
+  const use = (item, now = open + 1000) => turnoverUse(item, tickIssues(item, session, now), session);
+  assert.equal(use(tick(open, 99), open + 40_000), "gap");
+  assert.equal(use(tick(open - 500, 99, { mtyp: "1" })), "add");
+  assert.equal(use(tick(open - 500, 99, { mtyp: "1" }), open + 60_000), null, "stale pre-market");
+  assert.equal(use(tick(open, 99, { mtyp: "1" })), "gap", "another code inside regular hours");
+  assert.equal(use(tick(open, 99, { mtyp: "3" })), "gap");
   const realNow = Date.now;
   let at = open + 60_000;
   Date.now = () => at;
@@ -433,11 +436,56 @@ test("the 2026-12-23 pattern: only fresh regular-hours MTYP 2 trades pass, also 
   assert.equal(passes(Date.parse(early.close) + 1000, "2", undefined, early), false, "after an early close");
 });
 
-test("the public sample tape keeps regular-session totals and counts breaks", () => {
-  let tape;
-  for (const item of [tick(open - 1000, 90, { mtyp: "1" }), tick(open + 1000, 99, { evol: 100, tvol: 100 }),
-    tick(open + 2000, 101, { evol: 50, tvol: 150 }), tick(open + 3000, 98, { evol: 10, tvol: 500 }),
-    tick(Date.parse(session.close) + 1000, 70)]) tape = addToTape(tape, item, session);
-  assert.deepEqual(tape, { trades: 3, volume: 160, open: 99, high: 101, low: 98, last: 98, firstTvol: 100,
-    lastTvol: 500, breaks: 1 });
+test("the public sample tape counts only accepted trades and calls itself whole only when it is", () => {
+  const close = Date.parse(session.close);
+  const run = (items, pre) => items.reduce((tape, [item, now = item.at]) =>
+    addToTape(tape, item, tickIssues(item, session, now), session, pre), undefined);
+  const at = (time, last, extra) => [{ ...tick(time, last, extra), at: time + 500 }];
+  const whole = run([at(open + 1000, 99, { evol: 100, tvol: 100 }), at(open + 2000, 101, { evol: 50, tvol: 150 }),
+    at(close - 1000, 98, { evol: 10, tvol: 160 }), at(close + 1000, 70)]);
+  assert.deepEqual(tapeReport(whole, session), { trades: 3, volume: 160, open: 99, high: 101, low: 98, last: 98,
+    firstTvol: 100, lastTvol: 160, breaks: 0, fromOpen: true, toClose: true, complete: true });
+  assert.equal(tapeReport(run([at(close - 1000, 98, { evol: 10, tvol: 110 })], 100), session).complete, true, "after pre-market");
+  assert.equal(tapeReport(run([at(close - 1000, 98, { evol: 10, tvol: 500 })], 100), session).complete, false, "late start");
+  const broken = run([at(open + 1000, 99, { evol: 100, tvol: 100 }), at(close - 1000, 98, { evol: 10, tvol: 900 })]);
+  assert.equal(tapeReport(broken, session).complete, false, "a gap");
+  assert.equal(tapeReport(run([at(open + 1000, 99, { evol: 100, tvol: 100 })]), session).complete, false, "no close");
+});
+
+test("MTYP 2 is accepted only with agreeing Korean and New York times, received before the close (#444)", () => {
+  const close = Date.parse(session.close), now = open + 3_600_000;
+  const good = tick(now - 1000, 99);
+  assert.deepEqual(tickIssues(good, session, now), []);
+  assert.deepEqual(tickIssues({ ...good, xhms: "113000" }, session, now), ["time_conflict"]);
+  assert.deepEqual(tickIssues({ ...good, xhms: "" }, session, now), ["time_conflict"]);
+  assert.deepEqual(tickIssues(tick(close - 1000, 99), session, close + 1000), ["received_after_close"]);
+  for (const mtyp of ["1", "2", "3"]) {
+    assert.equal(validTick(tick(open - 1000, 99, { mtyp }), session, open), false, "before the open " + mtyp);
+    assert.equal(validTick(tick(close + 1000, 99, { mtyp }), session, close + 2000), false, "after the close " + mtyp);
+    assert.equal(validTick(tick(now + 10_000, 99, { mtyp }), session, now), false, "future " + mtyp);
+    assert.equal(validTick({ ...tick(now - 1000, 99, { mtyp }), xhms: "010101" }, session, now), false, "conflict " + mtyp);
+  }
+});
+
+test("turnover is complete only from a proven start across the open (#444)", () => {
+  const feed = (records, tracker = new TurnoverTracker({ connectedBeforeOpen: true })) => {
+    for (const item of records) {
+      const issues = tickIssues(item, session, Math.max(tickTime(item), open - 60_000) + 500);
+      const use = turnoverUse(item, issues, session);
+      if (use === "add") tracker.update(item);
+      else if (use === "gap") tracker.gap();
+    }
+    return tracker.current();
+  };
+  const pre = tick(open - 1000, 98, { mtyp: "1", evol: 10, tvol: 10, tamt: 980 });
+  const regular = (seconds, tvol, tamt) => tick(open + seconds * 1000, 99, { evol: 100, tvol, tamt });
+  assert.deepEqual(feed([pre, regular(1, 110, 10880)]), { usd: 9900, source: "provider" }, "continues pre-market");
+  assert.deepEqual(feed([pre, regular(1, 100, 9900)]), { usd: 9900, source: "provider" }, "reset at the open");
+  assert.equal(feed([pre, regular(1, 250, 24000)]), null, "first regular trade missed");
+  assert.equal(feed([regular(1, 250, 24000)]), null, "no baseline at all");
+  const straggler = tick(open + 500, 99, { mtyp: "1", evol: 100, tvol: 110, tamt: 10880 });
+  assert.equal(feed([pre, straggler, regular(1, 210, 20780)]), null, "code 1 inside regular hours before the first 2");
+  const crossed = new TurnoverTracker({ connectedBeforeOpen: true });
+  feed([pre, regular(1, 110, 10880), { ...straggler, tvol: 210 }, regular(2, 310, 30680)], crossed);
+  assert.equal(crossed.sumValid, false, "1 between two 2s");
 });
