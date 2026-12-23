@@ -210,6 +210,23 @@ Implementation: `rsBenchmarkSymbol` in `sites/worker/app.js`.
   closes), so the same session has the same value in both. A missing stock or
   benchmark close leaves the day empty: nothing is interpolated or connected. A
   benchmark without saved prices shows a note instead of a line.
+- **New listings** (individual stocks only): while the latest completed common
+  session is less than one year after a verified first trading day, the base is
+  that day's close (not the offer or opening price) instead of the one-year rule
+  above, for daily and weekly charts alike. From one year on the one-year rule
+  applies. The day comes only from
+  [`data/us_new_listings.json`](../data/us_new_listings.json) (IPO, spin-off,
+  new ADR, each with a source link) and applies only when it is also the first
+  saved daily bar; the first collected day alone never counts. Exchange
+  transfers, ticker changes, reused tickers, when-issued first bars, missing history, or a missing stock
+  or benchmark close on that day keep `RS Line 1년 이력 부족`. The value line
+  shows only the number; the basis day, kind, source grade and link are in the
+  tooltip and accessibility text, and a tap on the line shows them on touch
+  screens. `source_grade` `public_ipo_list` means the date was cross-checked with
+  the first saved bar but not confirmed by an official announcement. A new listing
+  is not registered automatically: `python us_new_listings.py` lists US research
+  stocks with under a year of saved bars and no entry. Markets other
+  than the US have no entries yet.
 - **Toggle**: an `RS` switch beside the log switch with the same design; off by
   default; the choice is kept in this browser. Off hides the line and the right
   axis and reads nothing extra.
