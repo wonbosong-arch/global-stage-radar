@@ -1,11 +1,12 @@
-name: Read-only KIS check of suspicious US closes
+name: Read-only KIS check of US regular-session closes
 
 on:
   pull_request:
     branches: [data-validation-mvp]
     paths:
-      - .github/workflows/us_closing_print_check.yml
-      - us_closing_print_check.py
+      - .github/workflows/us_regular_close_kis_check.yml
+      - us_regular_close_kis_check.py
+      - us_regular_close.py
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
   check:
     if: github.repository == 'wonbosong-arch/global-stage-radar'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,14 +32,14 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Suspicious latest closes (no prices saved)
+      - name: Intraday against settled daily bars (no prices saved)
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: |
           if [ -n "$KIS_APP_KEY" ] && [ -n "$KIS_APP_SECRET" ]; then
-            python us_closing_print_check.py
+            python us_regular_close_kis_check.py
           else
             echo 'KIS credentials unavailable; not checked.'
           fi
