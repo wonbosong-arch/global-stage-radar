@@ -489,6 +489,60 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 
+// Stage badges are coloured by direction; the date line and the checkbox names are shared by every menu.
+async function assertTheme(page) {
+  await page.goto(origin + "/?view=stocks&market=United%20States");
+  const tones = await page.locator("td.col-stage_label .stage-tag").evaluateAll(tags =>
+    Object.fromEntries(tags.map(tag => [tag.textContent, tag.dataset.stage])));
+  for (const [label, tone] of Object.entries({ "Stage 2A": "up", "Stage 2B-": "pull", "Stage 4B-": "bounce", "보류": "none" })) {
+    if (label in tones) assert.equal(tones[label], tone, label);
+  }
+  assert.equal(tones["Stage 2A"], "up");
+  assert.equal(await page.locator(".chart .asset-heading .stage-tag").first().getAttribute("data-stage"), "up");
+  assert.deepEqual(await page.locator(".candidate-checks label").allTextContents(), ["신규", "관심"]);
+  // The menu is one short row (or the side column of narrow desktops) and never pushes the content off the screen.
+  const viewport = page.viewportSize();
+  for (const width of [360, 800, 950, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [menu, content] = await Promise.all([page.getByRole("navigation"), page.locator("main")].map(item => item.boundingBox()));
+    assert(content.y < 160 && (menu.height < 60 || menu.width < 200), "The menu leaves room for the page at " + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "No sideways scroll at " + width);
+  }
+  await page.setViewportSize(viewport);
+  assert.match(await page.locator("#as-of").innerText(), /가격 (?:\d{4}-)?\d{2}-\d{2}/);
+}
+
+// Phones: folded filters keep the choice visible, and tapping a row keeps the page still under a visible chart.
+async function assertPhoneLayout() {
+  const page = await browser.newPage({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+  await page.goto(origin + "/?view=stocks&market=United%20States");
+  const toggle = page.locator(".filter-toggle");
+  const stage = page.getByRole("combobox", { name: "Stage", exact: true });
+  await toggle.waitFor();
+  assert.equal(await stage.isVisible(), false, "Filters start folded");
+  const row = page.locator("tbody .asset-name").nth(8);
+  const name = await row.textContent();
+  await row.evaluate(node => window.scrollTo(0, window.scrollY + node.getBoundingClientRect().top - innerHeight * .8));
+  const before = await page.evaluate(() => scrollY);
+  assert(before > 0, "The list scrolls with the page");
+  const box = await row.boundingBox();
+  await page.touchscreen.tap(box.x + 10, box.y + box.height / 2);
+  await page.locator(".split .asset-heading h2").filter({ hasText: name }).waitFor();
+  assert.equal(await page.evaluate(() => scrollY), before, "Choosing a row does not move the page");
+  const chart = await page.locator(".split .chart canvas").boundingBox();
+  const menu = await page.getByRole("navigation").boundingBox();
+  assert(chart.y >= menu.y + menu.height - 1 && chart.y + chart.height <= 664, "The chosen chart is fully visible");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await toggle.tap();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await stage.selectOption("Stage 2A");
+  assert.equal(await stage.isVisible(), true, "Filters stay open while choosing");
+  await toggle.tap();
+  assert.equal(await toggle.textContent(), "Stage 2A", "The folded button names the applied filter");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.close();
+}
+
 async function assertDesktopTable(page, lastColumn) {
   const pane = page.locator(".split .table-wrap");
   const panel = page.locator(".split").locator(":scope > :is(.candidate-list-panel,.table-wrap)");
@@ -508,7 +562,8 @@ async function assertCompactTable(pane, firstExtraColumn = "ret1y_pct") {
     lastVisible: element.querySelector("th.col-ret26_pct").getBoundingClientRect().right,
   }), firstExtraColumn);
   assert(Math.abs(edges.firstExtra - edges.viewport) < 1 && Math.abs(edges.lastVisible - edges.viewport) < 1);
-  assert(await pane.evaluate(element => {
+  // Phones scroll the whole page, so only wider lists have a scrollbar to clear.
+  if (pane.page().viewportSize().width > 640) assert(await pane.evaluate(element => {
     const right = element.getBoundingClientRect().left + element.clientWidth;
     const header = element.querySelector("th.col-ret26_pct button");
     const value = document.createRange();
@@ -824,7 +879,7 @@ async function assertMaMenu(page) {
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("radar-sites-ma-selection") || "null"));
   const [rsBox, maBox] = await Promise.all([chart.getByRole("switch", { name: "RS", exact: true }), menu.getByRole("button", { name: /MA/ })]
     .map(item => item.boundingBox()));
-  assert(Math.abs(rsBox.y - maBox.y) < 2 && maBox.x >= rsBox.x + rsBox.width - 1, "MA menu sits right of the RS switch");
+  assert(Math.abs(rsBox.y + rsBox.height / 2 - maBox.y - maBox.height / 2) < 2 && maBox.x >= rsBox.x + rsBox.width - 1, "MA menu sits right of the RS switch");
   await page.getByRole("button", { name: "주봉", exact: true, pressed: true }).waitFor();
   await menu.getByRole("button", { name: /MA/ }).click();
   assert.deepEqual(await list.locator("label").allTextContents(), ["10주", "20주", "30주", "40주"]);
@@ -897,7 +952,7 @@ async function assertWatchLevels(page, width, navigate) {
     assert.equal((await api("/api/favorites/levels", "PUT", body)).status, 400);
   }
   await page.reload();
-  await navigate("관심 목록");
+  await navigate("관심");
   const table = page.locator(".favorites-workspace .candidate-list-panel .table-wrap");
   const rowOf = symbol => table.locator("tbody tr:not(.level-detail-row)").filter({ has: page.getByRole("button", { name: symbol, exact: true }) });
   const cells = async symbol => {
@@ -925,7 +980,7 @@ async function assertWatchLevels(page, width, navigate) {
     assert.equal(await table.locator("td.col-" + key).first().evaluate(cell => getComputedStyle(cell).textAlign), "right");
   }
   assert(await table.locator("tbody tr:not(.level-detail-row) td.col-pivot_gap").evaluateAll(items =>
-    items.every(item => item.getBoundingClientRect().height < 40)));
+    items.every(item => item.getBoundingClientRect().height < 46)));
   // 피벗까지 sorts below/at nearest first, then above, then 미형성; ATR and risk put missing values last.
   const names = () => table.locator("tbody tr:not(.level-detail-row) .asset-name").allTextContents();
   await table.getByRole("button", { name: "피벗까지", exact: true }).click();
@@ -1007,14 +1062,14 @@ async function assertWatchLevels(page, width, navigate) {
     await route.fulfill({ response, json: body });
   });
   await page.reload();
-  await navigate("관심 목록");
+  await navigate("관심");
   await table.locator("td.col-pivot_gap").filter({ hasText: "미형성" }).first().waitFor();
   assert.deepEqual({ ...(await cells("ST090")), atr20_pct: "" }, { atr20_pct: "", pivot_gap: "+2.8%", pivot_risk: "−9.8%" });
   await page.unrouteAll({ behavior: "wait" });
   // Restated history (for example a split) asks for a recheck and never overwrites the saved values.
   db.prepare("UPDATE favorite_levels SET ref_close = ref_close * 2 WHERE asset_id = ?").run(ids[0]);
   await page.reload();
-  await navigate("관심 목록");
+  await navigate("관심");
   await table.locator("td.col-pivot_gap").filter({ hasText: "재확인 필요" }).waitFor();
   assert.equal((await cells("ST090")).pivot_risk, "−9.8%");
   assert.equal(db.prepare("SELECT pivot, stop FROM favorite_levels WHERE asset_id = ?").get(ids[0]).pivot, 126.4);
@@ -1050,6 +1105,10 @@ try {
         markets: { display: "heat" }, sectors: { display: "heat" },
       }));
     });
+    // Phones fold the filters behind one button (assertPhoneLayout); the shared checks run with them unfolded.
+    if (width === 390) await page.addInitScript(() => new MutationObserver(() =>
+      document.querySelector('.filter-toggle[aria-expanded="false"]')?.click())
+      .observe(document, { childList: true, subtree: true }));
     if (fixture) await page.addInitScript(() => {
       const ctx = CanvasRenderingContext2D.prototype;
       const scale = ctx.scale, fillText = ctx.fillText, fillRect = ctx.fillRect;
@@ -1117,11 +1176,15 @@ try {
     };
     const checkPriceTicks = async pattern => {
       await page.locator(".readout").filter({ hasText: /거래량/ }).waitFor();
-      const ticks = await page.locator("canvas").evaluate(canvas => canvas.axisLabels.slice(-9, -4));
-      assert.equal(new Set(ticks).size, 5);
+      // Price labels precede the volume labels: five and four, or three and the two ends on small charts.
+      const [ticks, count] = await page.locator("canvas").evaluate(canvas => {
+        const [prices, volumes] = canvas.clientHeight < 330 ? [3, 2] : [5, 4];
+        return [canvas.axisLabels.slice(-volumes - prices, -volumes), prices];
+      });
+      assert.equal(new Set(ticks).size, count);
       for (const tick of ticks) assert.match(tick, pattern);
     };
-    await navigate("국가 및 원자재");
+    await navigate("국가/원자재");
     const markets = page.locator(".markets-workspace");
     const marketToolbar = markets.locator(".candidate-filter-panel");
     assert.equal(await markets.locator(".workspace-heading").evaluate(node => getComputedStyle(node).clipPath), "inset(50%)");
@@ -1144,8 +1207,8 @@ try {
         }));
       assert(Math.max(...centers) - Math.min(...centers) < 2, "Market filters share one desktop row");
     } else {
-      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 290,
-        "The mobile market chart reserves space for the price and volume axes");
+      assert((await markets.locator(".split .chart canvas").boundingBox()).height >= 170,
+        "The pinned phone chart reserves space for the price and volume axes");
     }
     await page.getByRole("button", { name: "3×3", exact: true }).click();
     assert.equal(await page.locator(".grid-card").count(), 9);
@@ -1183,9 +1246,9 @@ try {
         await table.evaluate(element => element.scrollTo(0, 0));
       }
       await table.getByRole("button", { name: "미국", exact: true }).click();
-      await page.getByRole("button", { name: "업종 보기 →" }).click();
+      await page.getByRole("button", { name: /^업종 보기( →)?$/ }).click();
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
-      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      await page.getByRole("button", { name: /^종목 보기( →)?$/ }).click();
       assert.equal(await page.getByLabel("국가 / 시장").inputValue(), "United States");
       await navigate("업종");
       await page.getByRole("button", { name: "← 국가 목록" }).click();
@@ -1221,7 +1284,7 @@ try {
           await page.locator(".asset-heading").getByText("2800", { exact: true }).waitFor();
           await page.locator(".chart-footer").filter({ hasText: "수익률 HKD 기준" }).waitFor();
         }
-        await page.getByRole("button", { name: "업종 보기 →" }).click();
+        await page.getByRole("button", { name: /^업종 보기( →)?$/ }).click();
         const sectorLabel = symbol === "510300" ? "중국 · 배터리" : "홍콩 · 기술주";
         await page.locator("tbody").getByRole("button", { name: sectorLabel, exact: true }).click();
         await page.getByRole("img", { name: sectorSymbol + " 가격과 거래량" }).waitFor();
@@ -1322,7 +1385,7 @@ try {
       await search.press("Enter");
       await marketFilter.selectOption("Japan");
       await table.getByRole("button", { name: "일본 · 게임·애니메이션", exact: true }).click();
-      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      await page.getByRole("button", { name: /^종목 보기( →)?$/ }).click();
       assert.equal(await marketFilter.inputValue(), "Japan");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "2640");
       assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["4816", "9766", "STALE", "WATCH", "WATCHLOW"]);
@@ -1345,7 +1408,7 @@ try {
       await chart.filter({ hasText: /^2640$/ }).waitFor();
       await marketFilter.selectOption("홍콩 상장 대형주");
       await table.getByRole("button", { name: "홍콩 · 기술주", exact: true }).click();
-      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      await page.getByRole("button", { name: /^종목 보기( →)?$/ }).click();
       assert.equal(await marketFilter.inputValue(), "홍콩");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "03033");
       assert.deepEqual(await table.locator(".asset-name").allTextContents(), ["00700"]);
@@ -1359,7 +1422,7 @@ try {
       // A global theme ETF lists its linked holdings across every market.
       await marketFilter.selectOption("Global");
       await table.locator(".asset-name").first().click();
-      await page.getByRole("button", { name: "종목 보기 →" }).click();
+      await page.getByRole("button", { name: /^종목 보기( →)?$/ }).click();
       assert.equal(await marketFilter.inputValue(), "");
       assert.equal(new URL(page.url()).searchParams.get("benchmark"), "URA");
       assert.deepEqual((await table.locator(".asset-name").allTextContents()).sort(), ["9766", "ST010"]);
@@ -1567,8 +1630,8 @@ try {
     const joinedPeriods = page.getByRole("group", { name: "차트 주기" });
     assert(await joinedPeriods.evaluate(group => {
       const [daily, weekly] = group.querySelectorAll("button");
-      return getComputedStyle(group).borderLeftWidth === "1px" && getComputedStyle(weekly).borderLeftWidth === "1px"
-        && getComputedStyle(daily).borderLeftWidth === "0px" && getComputedStyle(weekly).borderRightWidth === "0px"
+      return getComputedStyle(group).backgroundColor === "rgb(244, 246, 247)"
+        && getComputedStyle(weekly).backgroundColor !== getComputedStyle(daily).backgroundColor
         && daily.getBoundingClientRect().right === weekly.getBoundingClientRect().left;
     }));
     if (fixture) {
@@ -1740,7 +1803,7 @@ try {
       await breakoutModes.selectOption("confirmed");
       await assertScreenerMtt(page, width);
     }
-    await navigate("차트 비교");
+    await navigate("비교");
     const compare = page.locator(".compare-workspace");
     const topChart = compare.locator(".chart").first();
     const bottomChart = compare.locator(".chart").last();
@@ -1816,10 +1879,10 @@ try {
       assert.deepEqual((await captureChart(bottom)).candles, before);
     }
     await page.locator(".readout").first().getByText(/50일선.*50일 거래량 평균/).waitFor();
-    await navigate("데이터 상태");
+    await navigate("데이터");
     if (fixture) {
       await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("EWJ");
-      await page.getByRole("button", { name: "검색", exact: true }).click();
+      await page.getByRole("searchbox", { name: "전체 자산 검색" }).press("Enter");
         await page.locator(".search-workspace tbody tr").first().waitFor();
       const chart = page.locator(".chart").first();
       const canvas = chart.locator("canvas");
@@ -1831,10 +1894,10 @@ try {
       await canvas.dispatchEvent("pointermove", { clientX: (await canvas.boundingBox()).x + tuesday });
       await chart.locator(".readout").getByText(/^2026-01-13 · 시/).waitFor();
       assertSameX((await captureChart(canvas)).cursor, tuesday);
-      await navigate("데이터 상태");
+      await navigate("데이터");
     }
     if (fixture) {
-      await navigate("연금 ETF");
+      await navigate("연금");
       const pensionPanel = page.locator(".pension-workspace .candidate-filter-panel");
       const pensionTable = page.locator(".pension-workspace .candidate-list-panel table");
       const pensionNames = async () => pensionTable.locator("tbody .asset-name").allTextContents();
@@ -1939,7 +2002,7 @@ try {
       await preview.getByRole("option").first().click();
       await page.locator(".asset-heading", { hasText: "QQQ" }).first().waitFor();
     }
-    for (const [label, query] of [["국가 및 원자재", "SPY"], ["업종", "5128"], ["종목", "ST00"], ["스크리너", "ST00"], ["연금 ETF", "KODEX"], ["관심 목록", "ST0"]]) {
+    for (const [label, query] of [["국가/원자재", "SPY"], ["업종", "5128"], ["종목", "ST00"], ["스크리너", "ST00"], ["연금", "KODEX"], ["관심", "ST0"]]) {
       // Menu search autocomplete: stays in the menu, keeps its filters, Enter without a choice filters the list.
       await navigate(label);
       const menuBox = page.locator(".candidate-filter-panel form[role=search] input");
@@ -1966,7 +2029,7 @@ try {
       assert.equal(await preview.isHidden(), true, label);
       assert.equal(new URL(page.url()).searchParams.get("view"), view, label);
       assert.equal(await market.inputValue(), before, label + " keeps filters");
-      await page.locator(".split .asset-heading", { hasText: label === "연금 ETF" ? shownName : symbol }).first().waitFor();
+      await page.locator(".split .asset-heading", { hasText: label === "연금" ? shownName : symbol }).first().waitFor();
       // Without a chosen preview item, Enter runs the ordinary list filter.
       await menuBox.fill(query);
       await preview.waitFor();
@@ -1977,7 +2040,7 @@ try {
       await menuBox.press("Enter");
     }
     await page.getByRole("searchbox", { name: "전체 자산 검색" }).fill("SPY");
-    await page.getByRole("button", { name: "검색", exact: true }).click();
+    await page.getByRole("searchbox", { name: "전체 자산 검색" }).press("Enter");
     await page.locator(".search-workspace .candidate-list-panel tbody tr").first().waitFor();
     // The search page shares the compact layout: no body title, one filter row, list and chart of equal height.
     assert.equal(await page.getByRole("heading", { name: "전체 자산 검색" }).count(), 0);
@@ -1996,7 +2059,7 @@ try {
     if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/search-" + width + ".png" });
     await page.locator(".chart-title .favorite-star").click();
     await page.locator(".chart-title .favorite-star[aria-pressed=true]").waitFor();
-    await navigate("관심 목록");
+    await navigate("관심");
     await page.locator("tbody tr").first().waitFor();
     await assertViewModeIcons(page.locator(".favorites-workspace .candidate-filter-panel"));
     assert.deepEqual(await page.locator(".favorites-workspace .candidate-list-panel thead th").allTextContents(),
@@ -2013,7 +2076,7 @@ try {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile page does not scroll sideways");
       }
       const colors = await page.locator(".favorites-workspace .chart canvas").first().evaluate(c => [c.dataset.candleUp, c.dataset.candleDown]);
-      assert.deepEqual(colors, ["#218576", "#c65058"], "favorites candle colors");
+      assert.deepEqual(colors, ["#0f7a4f", "#c2373f"], "favorites candle colors");
     }
     if (width === 1440) {
       const [listBox, chartBox] = await Promise.all([".candidate-list-panel", ".chart"].map(selector =>
@@ -2029,7 +2092,7 @@ try {
     await page.locator(".chart-title .favorite-star").click();
     await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
     if (fixture) await assertWatchLevels(page, width, navigate);
-    await navigate("데이터 상태");
+    await navigate("데이터");
     await page.locator(".status-workspace .status-jobs").first().waitFor();
     assert.deepEqual(await page.locator(".status-workspace .dash-kpi-head strong").allTextContents(), ["3", "1", "2"]);
     assert.deepEqual(await page.locator(".status-workspace .status-jobs").first().locator("thead th").allTextContents(),
@@ -2044,6 +2107,10 @@ try {
       await page.screenshot({ path: process.env.RADAR_SHOTS + "/status-open-" + width + ".png", fullPage: true });
     }
     assert.deepEqual(failures, []);
+    if (fixture) {
+      await assertTheme(page);
+      if (width === 390) await assertPhoneLayout();
+    }
     console.log(JSON.stringify({ width, briefingMs, menus: 9, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
     await page.close();
   }
