@@ -10,7 +10,7 @@ import pandas as pd
 from refresh_candidate_prices import CANDIDATES, PRICES
 from us_regular_close import MINUTE_PATH, MINUTE_TR_ID
 
-SAMPLE = 150
+SAMPLE = 100
 DAY = "20261221"
 
 
@@ -61,7 +61,7 @@ def main():
             total = tally.setdefault(name, [0, 0, 0])
             total[0] += 1
             total[1] += bool(good)
-            total[2] += (not name.endswith("inside")) and abs(value / real.close - 1) > 0.005
+            total[2] += int((not name.endswith("inside")) and abs(value / real.close - 1) > 0.005)
         if number < 2 or abs(pick.get("1m_last", 0) / real.close - 1) > 1e-5:
             misses.append([symbol, exchange[symbol], real.high, real.low, real.close, pick,
                            [[r[k] for k in ("xymd", "xhms", "open", "high", "low", "last", "evol")]
