@@ -13,6 +13,10 @@ export const AVERAGE_DAYS = 50;
 export const US_EXCHANGES = new Set(["NAS", "NYS", "AMS"]);
 export const TICK_COLUMNS = ["RSYM", "SYMB", "ZDIV", "TYMD", "XYMD", "XHMS", "KYMD", "KHMS", "OPEN", "HIGH", "LOW",
   "LAST", "SIGN", "DIFF", "RATE", "PBID", "PASK", "VBID", "VASK", "EVOL", "TVOL", "TAMT", "BIVL", "ASVL", "STRN", "MTYP"];
+// MTYP as received: the reverse of "1 regular, 2 pre-market" (issue #444). On 2026-12-23 every record before the
+// open carried 1, the regular session carried 2 apart from opening stragglers, and after-hours carried 3.
+export const PRE_MARKET = "1";
+export const REGULAR_MARKET = "2";
 const finite = value => typeof value === "number" && Number.isFinite(value);
 
 // KIS real-time key: D = free US feed with no delay (R would be the day-session venue).
@@ -53,7 +57,7 @@ export function compactDate(isoDate) {
 // Why a record cannot trigger an alert, in a fixed order; empty means it can.
 export function tickIssues(tick, session, now) {
   const at = tickTime(tick), issues = [];
-  if (tick.mtyp !== "1") issues.push("not_regular");
+  if (tick.mtyp !== REGULAR_MARKET) issues.push("not_regular");
   if (tick.xymd !== compactDate(session.date)) issues.push("other_date");
   if (!finite(tick.last) || tick.last <= 0) issues.push("price");
   if (!finite(tick.evol) || tick.evol <= 0) issues.push("volume");
@@ -77,8 +81,8 @@ export function validTick(tick, session, now) {
 export function turnoverUse(tick, issues) {
   if (!issues.length) return "add";
   if (issues.includes("other_date")) return null;
-  if (tick.mtyp === "2") return issues.every(issue => issue === "not_regular" || issue === "outside_session") ? "add" : null;
-  if (tick.mtyp !== "1") return null;
+  if (tick.mtyp === PRE_MARKET) return issues.every(issue => issue === "not_regular" || issue === "outside_session") ? "add" : null;
+  if (tick.mtyp !== REGULAR_MARKET) return null;
   return issues.some(issue => ["price", "time", "stale", "future"].includes(issue)) ? "gap" : null;
 }
 
@@ -221,8 +225,8 @@ export class TurnoverTracker {
 
   update(tick) {
     if (!finite(tick.tvol)) return;
-    if (tick.mtyp !== "1") {
-      if (!this.seenRegular && tick.mtyp === "2") this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
+    if (tick.mtyp !== REGULAR_MARKET) {
+      if (!this.seenRegular && tick.mtyp === PRE_MARKET) this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
       return;
     }
     if (!finite(tick.last) || !finite(tick.evol)) return;

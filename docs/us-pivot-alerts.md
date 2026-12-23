@@ -23,7 +23,7 @@ never changes pivots, Stage rules or the collection schedule.
 ## Alert rule
 
 A valid trade is a KIS `HDFSCNT0` trade on the free US feed (`D` key, no delay)
-marked regular session (`MTYP` 1), dated today's New York session, inside the
+marked regular session (`MTYP` 2; 1 is pre-market and 3 after-hours), dated today's New York session, inside the
 session window of the [XNYS calendar](../automation/us_session.py), with a
 positive price and volume, and received within 30 seconds of its trade time.
 Delayed, stale, pre-market and after-hours trades never alert.
@@ -54,6 +54,9 @@ on the same connection only while the watch list leaves room. A run in which
 less than half of the watched regular-session records pass warns that reception
 is not verified. No symbol from the watch list, price, pivot or raw record is
 logged.
+
+Turnover stored for sessions before 2026-12-24 was collected with `MTYP` read
+the wrong way round. It stays in D1 but is left out of both averages.
 
 ## Message
 

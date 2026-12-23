@@ -6,7 +6,7 @@ import {
   TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr,
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
-import { SAMPLE_KEYS, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
+import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -22,7 +22,7 @@ const session = { date: "2026-12-21", open: "2026-12-21T14:30:00Z", close: "2026
 const open = Date.parse(session.open);
 
 // KIS tick at a UTC instant (KST fields), regular session unless stated.
-function tick(at, last, { evol = 100, tvol = 1000, tamt = 0, mtyp = "1", key = "DNASRBRK", xymd = "20261221" } = {}) {
+function tick(at, last, { evol = 100, tvol = 1000, tamt = 0, mtyp = "2", key = "DNASRBRK", xymd = "20261221" } = {}) {
   const kst = new Date(at + 9 * 3_600_000).toISOString();
   return { key, symbol: key.slice(4), xymd, kymd: kst.slice(0, 10).replaceAll("-", ""),
     khms: kst.slice(11, 19).replaceAll(":", ""), last, evol, tvol, tamt, mtyp };
@@ -49,7 +49,7 @@ test("alert band is pivot × 0.99 or more and below the pivot", () => {
 test("only fresh regular-session trades of today's New York date count", () => {
   const now = open + 3_600_000;
   assert.equal(validTick(tick(now - 1000, 99.5), session, now), true);
-  assert.equal(validTick(tick(now - 1000, 99.5, { mtyp: "2" }), session, now), false, "pre-market");
+  assert.equal(validTick(tick(now - 1000, 99.5, { mtyp: "1" }), session, now), false, "pre-market");
   assert.equal(validTick(tick(now - 1000, 99.5, { mtyp: "3" }), session, now), false, "after-hours");
   assert.equal(validTick(tick(now - 31_000, 99.5), session, now), false, "delayed or stale");
   assert.equal(validTick(tick(now - 1000, 99.5, { xymd: "20261218" }), session, now), false, "previous day");
@@ -109,7 +109,7 @@ test("a live price at a split ratio of the previous close is another price basis
 
 test("regular-session turnover: provider total after an open reset", () => {
   const tracker = new TurnoverTracker({ connectedBeforeOpen: true });
-  tracker.update(tick(open - 60_000, 98, { mtyp: "2", evol: 10, tvol: 10, tamt: 980 }));
+  tracker.update(tick(open - 60_000, 98, { mtyp: "1", evol: 10, tvol: 10, tamt: 980 }));
   tracker.update(tick(open + 1000, 99, { evol: 100, tvol: 100, tamt: 9900 }));
   tracker.update(tick(open + 2000, 100, { evol: 50, tvol: 150, tamt: 14900 }));
   assert.deepEqual(tracker.current(), { usd: 14900, source: "provider" });
@@ -118,7 +118,7 @@ test("regular-session turnover: provider total after an open reset", () => {
 
 test("regular-session turnover: provider total continuing from pre-market subtracts it", () => {
   const tracker = new TurnoverTracker({ connectedBeforeOpen: true });
-  tracker.update(tick(open - 60_000, 98, { mtyp: "2", evol: 10, tvol: 10, tamt: 980 }));
+  tracker.update(tick(open - 60_000, 98, { mtyp: "1", evol: 10, tvol: 10, tamt: 980 }));
   tracker.update(tick(open + 1000, 99, { evol: 100, tvol: 110, tamt: 10880 }));
   assert.deepEqual(tracker.current(), { usd: 9900, source: "provider" });
 });
@@ -317,7 +317,7 @@ test("every rejection reason is named without loosening the alert rule", () => {
   const now = open + 3_600_000;
   assert.deepEqual(tickIssues(tick(now - 1000, 99), session, now), []);
   assert.deepEqual(tickIssues(tick(now - 31_000, 99, { evol: 0 }), session, now), ["volume", "stale"]);
-  assert.deepEqual(tickIssues(tick(now + 6000, 99, { mtyp: "2" }), session, now), ["not_regular", "future"]);
+  assert.deepEqual(tickIssues(tick(now + 6000, 99, { mtyp: "1" }), session, now), ["not_regular", "future"]);
   assert.deepEqual(tickIssues({ ...tick(now, 0), kymd: "" }, session, now), ["price", "time"]);
 });
 
@@ -339,8 +339,8 @@ test("reception diagnostics are aggregates that expose no watched symbol or pric
 
 test("delayed trades never become today's turnover, and a silent asset leaves the minute missing", async () => {
   assert.equal(turnoverUse(tick(open, 99), ["stale"]), "gap");
-  assert.equal(turnoverUse(tick(open, 99, { mtyp: "2" }), ["not_regular", "outside_session"]), "add");
-  assert.equal(turnoverUse(tick(open, 99, { mtyp: "2" }), ["not_regular", "outside_session", "stale"]), null);
+  assert.equal(turnoverUse(tick(open, 99, { mtyp: "1" }), ["not_regular", "outside_session"]), "add");
+  assert.equal(turnoverUse(tick(open, 99, { mtyp: "1" }), ["not_regular", "outside_session", "stale"]), null);
   assert.equal(turnoverUse(tick(open, 99, { mtyp: "3" }), ["not_regular"]), null);
   const realNow = Date.now;
   let at = open + 60_000;
@@ -396,4 +396,25 @@ test("a refused subscription logs its answer code, never the provider text", () 
     console.log = realLog;
   }
   assert.deepEqual(logged, ["::warning::KIS subscription refused: OPSP0008", "::warning::KIS subscription refused: unknown code"]);
+});
+
+test("MTYP as KIS sends it: 2 is the regular session, 1 pre-market, 3 after-hours (#444)", () => {
+  const now = open + 3_600_000;
+  const record = mtyp => parseFrame(frame([tick(now - 800, 99.5, { mtyp })]))[0];
+  assert.equal(validTick(record("2"), session, now), true);
+  assert.equal(validTick(record("1"), session, now), false);
+  assert.equal(validTick(record("3"), session, now), false);
+  const tracker = new TurnoverTracker({ connectedBeforeOpen: true });
+  tracker.update(tick(open - 60_000, 98, { mtyp: "1", evol: 10, tvol: 10, tamt: 980 }));
+  tracker.update(tick(open + 1000, 99, { mtyp: "2", evol: 100, tvol: 110, tamt: 10880 }));
+  assert.deepEqual(tracker.current(), { usd: 9900, source: "provider" });
+});
+
+test("turnover stored while MTYP was read the wrong way round is not compared against", async () => {
+  const stored = ["2026-12-23", TURNOVER_SINCE, "2026-12-28"].map(us_date => ({ asset_id: "us-research/NAS:RBRK", us_date }));
+  const site = fakeSite([asset("RBRK", 100)]);
+  const call = async (method, path, body) => path.startsWith("turnover?") ? stored : site.call(method, path, body);
+  const watcher = new Watcher({ ...session, date: "2026-12-29", previous: [{ date: "2026-12-28" }] }, call, async () => true);
+  await watcher.loadTurnover([asset("RBRK", 100)]);
+  assert.deepEqual(watcher.history.get("us-research/NAS:RBRK").map(day => day.us_date), [TURNOVER_SINCE, "2026-12-28"]);
 });

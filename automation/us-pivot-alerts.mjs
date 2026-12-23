@@ -18,6 +18,8 @@ const REFRESH_MS = 2 * 60_000;
 const SAVE_MS = 5 * 60_000;
 const SILENCE_MS = 120_000;               // also how long a turnover value stays current without a fresh trade
 const PROBE_MS = 90_000;
+// Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
+export const TURNOVER_SINCE = "2026-12-24";
 // Public large caps, subscribed only while the watch list leaves room: a reception sample that reveals no favorite.
 export const SAMPLE_KEYS = ["DNASAAPL", "DNASMSFT", "DNASNVDA"];
 const REPORT_MINUTES = [1, 3, 5, 15, 30, 60, 120];   // GitHub keeps ten notices per step
@@ -186,7 +188,7 @@ export class Watcher {
       for (const asset of chunk) {
         const own = days.filter(day => day.asset_id === asset.id);
         const today = own.find(day => day.us_date === this.session.date);
-        this.history.set(asset.id, own.filter(day => day.us_date < this.session.date));
+        this.history.set(asset.id, own.filter(day => day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
         if (!this.trackers.has(asset.id)) {
           this.trackers.set(asset.id, new TurnoverTracker({ connectedBeforeOpen: this.connectedBeforeOpen, saved: today }));
           const length = sessionMinutes(this.session);
