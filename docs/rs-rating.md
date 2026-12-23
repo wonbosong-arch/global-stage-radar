@@ -218,10 +218,14 @@ Implementation: `rsBenchmarkSymbol` in `sites/worker/app.js`.
   [`data/us_new_listings.json`](../data/us_new_listings.json) (IPO, spin-off,
   new ADR, each with a source link) and applies only when it is also the first
   saved daily bar; the first collected day alone never counts. Exchange
-  transfers, ticker changes, reused tickers, missing history, or a missing stock
-  or benchmark close on that day keep `RS Line 1년 이력 부족`. The readout adds
-  `(상장일 YYYY-MM-DD=100 · IPO)` and its tooltip shows the source. A new listing
-  is not detected automatically: it needs an entry in that file. Markets other
+  transfers, ticker changes, reused tickers, when-issued first bars, missing history, or a missing stock
+  or benchmark close on that day keep `RS Line 1년 이력 부족`. The value line
+  shows only the number; the basis day, kind, source grade and link are in the
+  tooltip and accessibility text, and a tap on the line shows them on touch
+  screens. `source_grade` `public_ipo_list` means the date was cross-checked with
+  the first saved bar but not confirmed by an official announcement. A new listing
+  is not registered automatically: `python us_new_listings.py` lists US research
+  stocks with under a year of saved bars and no entry. Markets other
   than the US have no entries yet.
 - **Toggle**: an `RS` switch beside the log switch with the same design; off by
   default; the choice is kept in this browser. Off hides the line and the right

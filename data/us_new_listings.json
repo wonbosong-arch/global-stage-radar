@@ -1,320 +1,383 @@
 {
- "note": "Verified first regular trading day of new US securities, used only as the RS Line base for listings under one year old (docs/rs-rating.md). An entry applies only when the first saved daily bar is the same day. kind: ipo, spin_off or new_adr; exchange transfers, ticker changes and missing history are never listed.",
+ "note": "Verified first regular trading day of new US securities, used only as the RS Line base for listings under one year old (docs/rs-rating.md). An entry applies only when the first saved daily bar is the same day. kind: ipo, spin_off or new_adr; source_grade: official (issuer, exchange, SEC or newswire announcement) or public_ipo_list (date cross-checked with the first saved bar, not an official confirmation); pending: known new listings held back; exchange transfers, ticker changes and missing history are never listed.",
  "listings": {
   "NAS:VSNT": {
    "first_trade_date": "2026-01-05",
    "kind": "spin_off",
-   "source_url": "https://investors.versantmedia.com/news-releases/news-release-details/versant-begins-trading-nasdaq-today-independent-company"
+   "source_url": "https://investors.versantmedia.com/news-releases/news-release-details/versant-begins-trading-nasdaq-today-independent-company",
+   "source_grade": "official"
   },
   "NAS:EQPT": {
    "first_trade_date": "2026-01-23",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:LIFE": {
    "first_trade_date": "2026-01-29",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:PICS": {
    "first_trade_date": "2026-01-29",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:MANE": {
    "first_trade_date": "2026-02-04",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:BOBS": {
    "first_trade_date": "2026-02-05",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:FPS": {
    "first_trade_date": "2026-02-05",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:SGP": {
    "first_trade_date": "2026-02-06",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:AGBK": {
    "first_trade_date": "2026-02-11",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:MWH": {
    "first_trade_date": "2026-02-11",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:GENB": {
    "first_trade_date": "2026-02-27",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:MMED": {
    "first_trade_date": "2026-03-06",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:PAYP": {
    "first_trade_date": "2026-03-12",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://about.paypay.ne.jp/en/pr/20260312/01/",
+   "source_grade": "official"
   },
   "NYS:JAN": {
    "first_trade_date": "2026-03-20",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:VGNT": {
    "first_trade_date": "2026-04-01",
    "kind": "spin_off",
-   "source_url": "https://www.businesswire.com/news/home/20260331598453/en/Versigent-Launches-as-New-Publicly-Traded-Company"
+   "source_url": "https://www.businesswire.com/news/home/20260331598453/en/Versigent-Launches-as-New-Publicly-Traded-Company",
+   "source_grade": "official"
   },
   "NAS:ARXS": {
    "first_trade_date": "2026-04-16",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:MAIR": {
    "first_trade_date": "2026-04-16",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:ALMR": {
    "first_trade_date": "2026-04-17",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:KLRA": {
    "first_trade_date": "2026-04-17",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:NHP": {
    "first_trade_date": "2026-04-22",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:XE": {
    "first_trade_date": "2026-04-24",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:PS": {
    "first_trade_date": "2026-04-29",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:AVLN": {
    "first_trade_date": "2026-04-30",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:COAG": {
    "first_trade_date": "2026-05-01",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:SPTX": {
    "first_trade_date": "2026-05-01",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:HAWK": {
    "first_trade_date": "2026-05-07",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:FRVO": {
    "first_trade_date": "2026-05-13",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:BXDC": {
    "first_trade_date": "2026-05-14",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:CBRS": {
    "first_trade_date": "2026-05-14",
    "kind": "ipo",
-   "source_url": "https://www.globenewswire.com/news-release/2026/05/13/3294565/0/en/cerebras-systems-announces-pricing-of-initial-public-offering.html"
+   "source_url": "https://www.globenewswire.com/news-release/2026/05/13/3294565/0/en/cerebras-systems-announces-pricing-of-initial-public-offering.html",
+   "source_grade": "official"
   },
   "NYS:EROK": {
    "first_trade_date": "2026-05-14",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:LCLN": {
    "first_trade_date": "2026-05-20",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:FDXF": {
    "first_trade_date": "2026-06-01",
    "kind": "spin_off",
-   "source_url": "https://secure.businesswire.com/news/home/20260531601524/en/FedEx-Freight-Completes-Spin-Off-and-Begins-Trading-on-the-New-York-Stock-Exchange"
+   "source_url": "https://newsroom.fedex.com/newsroom/global-english/fedex-completes-spin-off-of-fedex-freight",
+   "source_grade": "official"
   },
   "NYS:AADX": {
    "first_trade_date": "2026-06-03",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:INIO": {
    "first_trade_date": "2026-06-04",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:LFTO": {
    "first_trade_date": "2026-06-04",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:QNT": {
    "first_trade_date": "2026-06-04",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:SSMR": {
    "first_trade_date": "2026-06-04",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:PBLS": {
    "first_trade_date": "2026-06-10",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:SPCX": {
    "first_trade_date": "2026-06-12",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:KARD": {
    "first_trade_date": "2026-06-18",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:DPC": {
    "first_trade_date": "2026-06-25",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:SIND": {
    "first_trade_date": "2026-06-26",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:HONA": {
    "first_trade_date": "2026-06-29",
    "kind": "spin_off",
-   "source_url": "https://honeywell.com/us/en/news/press-releases/2026/06/honeywell-aerospace-completes-spin-off-from-honeywell-technologies-and-begins-trading-on-nasdaq"
+   "source_url": "https://honeywell.com/us/en/news/press-releases/2026/06/honeywell-aerospace-completes-spin-off-from-honeywell-technologies-and-begins-trading-on-nasdaq",
+   "source_grade": "official"
   },
   "NAS:BSP": {
    "first_trade_date": "2026-07-01",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:LIME": {
    "first_trade_date": "2026-07-01",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:MBGL": {
    "first_trade_date": "2026-07-01",
    "kind": "spin_off",
-   "source_url": "https://press.spglobal.com/2026-07-01-S-P-GLOBAL-INC-COMPLETES-SEPARATION-OF-MOBILITY-GLOBAL-INC"
+   "source_url": "https://press.spglobal.com/2026-07-01-S-P-GLOBAL-INC-COMPLETES-SEPARATION-OF-MOBILITY-GLOBAL-INC",
+   "source_grade": "official"
   },
   "NAS:MFP": {
    "first_trade_date": "2026-07-07",
    "kind": "spin_off",
-   "source_url": "https://www.middleby.com/newsroom/middleby-completes-spin-off-of-midera-food-processing/"
-  },
-  "NAS:SKHY": {
-   "first_trade_date": "2026-07-10",
-   "kind": "new_adr",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://www.middleby.com/newsroom/middleby-completes-spin-off-of-midera-food-processing/",
+   "source_grade": "official"
   },
   "NYS:CSQR": {
    "first_trade_date": "2026-07-16",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:STDN": {
    "first_trade_date": "2026-07-16",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:JMKE": {
    "first_trade_date": "2026-07-30",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:ADIG": {
    "first_trade_date": "2026-08-04",
    "kind": "spin_off",
-   "source_url": "https://www.barchart.com/story/news/3630078/adi-global-distribution-completes-spin-off-from-resideo-technologies-and-begins-trading-on-the-new-york-stock-exchange"
+   "source_url": "https://www.barchart.com/story/news/3630078/adi-global-distribution-completes-spin-off-from-resideo-technologies-and-begins-trading-on-the-new-york-stock-exchange",
+   "source_grade": "official"
   },
   "NAS:BRVE": {
    "first_trade_date": "2026-08-06",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NAS:LTGO": {
    "first_trade_date": "2026-08-07",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:LYNX": {
    "first_trade_date": "2026-08-19",
    "kind": "ipo",
-   "source_url": "https://stockanalysis.com/ipos/2026/"
+   "source_url": "https://stockanalysis.com/ipos/2026/",
+   "source_grade": "public_ipo_list"
   },
   "NYS:ASBH": {
    "first_trade_date": "2026-09-16",
    "kind": "ipo",
-   "source_url": "https://secure.businesswire.com/news/home/20260915451689/en/American-Savings-Bank-Announces-Pricing-of-Upsized-Initial-Public-Offering"
+   "source_url": "https://secure.businesswire.com/news/home/20260915451689/en/American-Savings-Bank-Announces-Pricing-of-Upsized-Initial-Public-Offering",
+   "source_grade": "official"
   },
   "NAS:ADRX": {
    "first_trade_date": "2026-09-25",
    "kind": "ipo",
-   "source_url": "https://www.sec.gov/Archives/edgar/data/0001802369/000119312526403094/d903461d424b4.htm"
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001802369/000119312526403094/d903461d424b4.htm",
+   "source_grade": "official"
   },
   "NAS:ACCV": {
    "first_trade_date": "2026-09-30",
    "kind": "ipo",
-   "source_url": "https://www.financialcontent.com/article/gnwcq-2026-9-29-accelevation-announces-pricing-of-initial-public-offering"
+   "source_url": "https://www.financialcontent.com/article/gnwcq-2026-9-29-accelevation-announces-pricing-of-initial-public-offering",
+   "source_grade": "official"
   },
   "NYS:VYLR": {
    "first_trade_date": "2026-10-01",
    "kind": "spin_off",
-   "source_url": "https://www.sec.gov/Archives/edgar/data/0002128626/000119312526401621/d118532dex991.htm"
+   "source_url": "https://www.sec.gov/Archives/edgar/data/2128626/000119312526414335/d92652d8k.htm",
+   "source_grade": "official"
   },
   "NAS:CTY": {
    "first_trade_date": "2026-10-16",
    "kind": "ipo",
-   "source_url": "https://www.biospace.com/press-releases/city-therapeutics-announces-pricing-of-upsized-initial-public-offering"
+   "source_url": "https://www.biospace.com/press-releases/city-therapeutics-announces-pricing-of-upsized-initial-public-offering",
+   "source_grade": "official"
   },
   "NAS:LYCA": {
    "first_trade_date": "2026-10-23",
    "kind": "ipo",
-   "source_url": "https://www.sec.gov/Archives/edgar/data/0001806540/000162828026067048/lyciatherapeutics-424b4.htm"
+   "source_url": "https://www.sec.gov/Archives/edgar/data/0001806540/000162828026067048/lyciatherapeutics-424b4.htm",
+   "source_grade": "official"
   },
   "NAS:WWB": {
    "first_trade_date": "2026-11-13",
    "kind": "ipo",
-   "source_url": "https://www.globenewswire.com/news-release/2026/11/12/3402338/0/en/index.html"
+   "source_url": "https://www.globenewswire.com/news-release/2026/11/12/3402338/0/en/index.html",
+   "source_grade": "official"
   },
   "NAS:ANT": {
    "first_trade_date": "2026-11-19",
    "kind": "ipo",
-   "source_url": "https://www.anthropic.com/news/anthropic-prices-initial-public-offering"
+   "source_url": "https://www.anthropic.com/news/anthropic-prices-initial-public-offering",
+   "source_grade": "official"
+  }
+ },
+ "pending": {
+  "NAS:SKHY": {
+   "reason": "first saved bar 2026-07-10 is when-issued (SKHYV); regular way started 2026-07-13",
+   "source_url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ETA2026-40"
   }
  }
 }

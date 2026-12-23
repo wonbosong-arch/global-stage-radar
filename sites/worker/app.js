@@ -2185,7 +2185,8 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       category(row) === "stocks" ? row.rs_listing_date : null);
     const rs = !rsData ? null : line.note ? { values: null, note: line.note }
       : { values: line.values, base: line.base, symbol: rsData.symbol,
-        listing: line.listed ? { kind: rsListingKinds[row.rs_listing_kind] ?? "신규 상장", source: row.rs_listing_source } : null };
+        listing: line.listed ? { kind: rsListingKinds[row.rs_listing_kind] ?? "신규 상장", source: row.rs_listing_source,
+          grade: row.rs_listing_grade === "official" ? "공식 발표" : "공개 IPO 목록(공식 확인 전)" } : null };
     plot(canvas, readout, bars, currentScale(state, shared ? null : row.id), state.period, result.axis, breakout, rs, levelLines);
   }).catch(error => {
     if (requestGeneration === generation) readout.textContent = error.message;
@@ -2308,7 +2309,12 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const baseAt = rows.findIndex(bar => bar[0] === rs.base);
     canvas.dataset.rsBase = rs.base;
     if (rs.listing) {
-      output.title = "RS Line 기준: 상장일 " + rs.base + " 종가 = 100 (" + rs.listing.kind + ") · 근거 " + rs.listing.source;
+      // The basis stays out of the value line: tooltip and accessibility text, or a tap on touch screens.
+      const basis = "RS 기준 상장일 " + rs.base + " 종가=100 · " + rs.listing.kind + " · " + rs.listing.grade;
+      output.title = basis + " · " + rs.listing.source;
+      output.tabIndex = 0;
+      canvas.setAttribute("aria-description", output.title);
+      output.addEventListener("click", () => { output.textContent = basis; });
     }
     if (baseAt >= 0) canvas.dataset.rsBaseValue = String(rsValues[baseAt]);
   }
@@ -2516,8 +2522,7 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const index = indexFor.get(bar);
     const rsPoint = rsValues?.[index] ?? null;
     const rsText = !rs ? "" : !rsValues ? " · " + rs.note
-      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint))
-        + (rs.listing ? " (상장일 " + rs.base + "=100 · " + rs.listing.kind + ")" : "");
+      : " · RS Line " + (rsPoint === null ? "산출 없음" : new Intl.NumberFormat("ko", { maximumFractionDigits: 2 }).format(rsPoint));
     const previous = rows[index - 1]?.[4];
     const change = previous > 0 ? (bar[4] / previous - 1) * 100 : null;
     output.textContent = bar[0] + " · 시 " + number(bar[1]) + " · 고 " + number(bar[2]) + " · 저 " + number(bar[3]) +

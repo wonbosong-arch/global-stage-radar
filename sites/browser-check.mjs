@@ -746,7 +746,7 @@ async function assertRsNewListing(page) {
     const body = await response.json();
     for (const row of body.rows) {
       if (dates[row.symbol]) Object.assign(row, { rs_listing_date: dates[row.symbol], rs_listing_kind: "ipo",
-        rs_listing_source: "https://exchange.example/listing" });
+        rs_listing_source: "https://exchange.example/listing", rs_listing_grade: "official" });
     }
     await handler.fulfill({ response, json: body });
   };
@@ -761,23 +761,30 @@ async function assertRsNewListing(page) {
   await page.getByRole("switch", { name: "RS", exact: true }).click();
   dates = { ST002: listed };
   await open("ST002");
-  const suffix = "RS Line " + value + " (상장일 " + listed + "=100 · IPO)";
-  await readout.filter({ hasText: suffix }).waitFor();
+  const line = new RegExp("RS Line " + value.replace(".", "\\.") + "$");  // the value line carries the number only
+  await readout.filter({ hasText: line }).waitFor();
   assert.equal(await canvas.getAttribute("data-rs-base"), listed);
-  assert.match(await readout.getAttribute("title"), /상장일 .* 종가 = 100 \(IPO\) · 근거 https:\/\/exchange\.example/);
+  const basis = "RS 기준 상장일 " + listed + " 종가=100 · IPO · 공식 발표";
+  assert.equal(await readout.getAttribute("title"), basis + " · https://exchange.example/listing");
+  assert.equal(await canvas.getAttribute("aria-description"), basis + " · https://exchange.example/listing");
+  await readout.click();  // touch screens have no tooltip
+  assert.equal(await readout.textContent(), basis);
   await page.getByRole("button", { name: "일봉", exact: true }).click();
-  await readout.filter({ hasText: suffix }).waitFor();
+  await readout.filter({ hasText: line }).waitFor();
   assert.equal(await canvas.getAttribute("data-rs-base-value"), "100", "The listing day is exactly 100");
   await page.getByRole("button", { name: "주봉", exact: true }).click();
   // A day that is not the first saved bar (another security, partial history) is not used.
   dates = { ST002: new Date(latestDay - 248 * 86400000).toISOString().slice(0, 10) };
   await open("ST002");
   await readout.filter({ hasText: "RS Line 1년 이력 부족" }).waitFor();
+  assert.equal(await readout.getAttribute("title"), null, "No stale listing tooltip");
   // Listed more than a year ago: the rolling one-year base.
   dates = { ST001: new Date(latestDay - 399 * 86400000).toISOString().slice(0, 10) };
   await open("ST001");
   await readout.filter({ hasText: /RS Line [\d.,]+$/ }).waitFor();
   assert.equal(await canvas.getAttribute("data-rs-base"), "2025-01-22");
+  assert.equal(await readout.getAttribute("title"), null);
+  assert.equal(await canvas.getAttribute("aria-description"), null);
   await page.unroute("**/api/catalog", route);
   await page.getByRole("switch", { name: "RS", exact: true }).click();
   await page.reload();

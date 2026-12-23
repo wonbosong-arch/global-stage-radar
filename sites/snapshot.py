@@ -61,7 +61,7 @@ FIELDS = (
     "stage2_rs_new_qualification", "stage_weeks", "ret26_pct", "ret1y_pct", "rs_market_pct",
     "rs_sector_pct", "rs_market", "rs_sector", "market_rs_26w_pct", "sector_rs_26w_pct", "close", "ma30",
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
-    "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "rs_listing_date", "rs_listing_kind", "rs_listing_source", "return1w",
+    "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "rs_listing_date", "rs_listing_kind", "rs_listing_source", "rs_listing_grade", "return1w",
     "pension_limit", "pension_country", "pension_sector",
     "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "broker_tradable", "index_membership", "rs_basis",
@@ -205,13 +205,13 @@ def mark_new_listings(rows, data):
     """
     path = data / "us_new_listings.json"
     listings = json.loads(path.read_text(encoding="utf-8"))["listings"] if path.exists() else {}
-    for column in ("rs_listing_date", "rs_listing_kind", "rs_listing_source"):
+    for column in ("rs_listing_date", "rs_listing_kind", "rs_listing_source", "rs_listing_grade"):
         rows[column] = None
     for index, row in rows.iterrows():
         item = listings.get(f"{row.get('exchange')}:{row.symbol}")
         if item and pd.notna(row.first_daily_date) and row.first_daily_date == pd.Timestamp(item["first_trade_date"]):
-            rows.loc[index, ["rs_listing_date", "rs_listing_kind", "rs_listing_source"]] = [
-                item["first_trade_date"], item["kind"], item["source_url"]]
+            rows.loc[index, ["rs_listing_date", "rs_listing_kind", "rs_listing_source", "rs_listing_grade"]] = [
+                item["first_trade_date"], item["kind"], item["source_url"], item["source_grade"]]
     return rows
 
 
