@@ -1,28 +1,27 @@
 {
   "status_schema_version": 2,
-  "started_at_utc": "2026-12-23T22:08:49.147586+00:00",
-  "finished_at_utc": "2026-12-23T22:14:45.166135+00:00",
-  "updated_at_utc": "2026-12-23T22:14:45.166135+00:00",
-  "updated_at_kst": "2026-12-24T07:14:45.166135+09:00",
+  "started_at_utc": "2026-12-23T23:30:22.331072+00:00",
+  "finished_at_utc": "2026-12-23T23:36:18.285404+00:00",
+  "updated_at_utc": "2026-12-23T23:36:18.285404+00:00",
+  "updated_at_kst": "2026-12-24T08:36:18.285404+09:00",
   "collection_phase": "finished",
   "requested_symbols": 2381,
   "attempted_symbol_count": 1,
   "fresh_data_symbols": [],
   "fresh_data_symbol_count": 0,
   "failed_symbols": [
-    "CXT"
+    "AAMI"
   ],
   "failed_symbol_count": 1,
   "error_count": 1,
   "errors": [
     {
-      "symbol": "CXT",
+      "symbol": "AAMI",
       "category": "authentication_failed",
       "error": "KISError: KIS token request failed: network error."
     }
   ],
   "deferred_symbols": [
-    "AAMI",
     "TARS",
     "SPSC",
     "LRN",
@@ -2401,7 +2400,8 @@
     "ACLS",
     "MIAX",
     "CBU",
-    "PFSI"
+    "PFSI",
+    "CXT"
   ],
   "deferred_symbol_count": 2380,
   "pending_symbols": [],
@@ -29083,8 +29083,8 @@
       "last_success_at_utc": "2026-12-23T02:08:36.217432+00:00"
     },
     "AAMI": {
-      "last_attempt_at_utc": "2026-12-23T02:08:37.480440+00:00",
-      "outcome": "succeeded",
+      "last_attempt_at_utc": "2026-12-23T23:36:17.028080+00:00",
+      "outcome": "authentication_failed",
       "route": "NYS:stock",
       "last_success_at_utc": "2026-12-23T02:08:37.480440+00:00"
     },
