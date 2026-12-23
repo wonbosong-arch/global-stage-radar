@@ -104,7 +104,7 @@ async function assertScreenerMtt(page, width) {
   assert.equal(await level.inputValue(), "");
   assert.equal(await level.locator("option:checked").textContent(), "MTT 미적용");
   assert.deepEqual(await filters.getByRole("checkbox").evaluateAll(items => items.map(item => item.parentElement.textContent)),
-    ["신규", "13주 RS 최고"]);
+    ["신규", "RS"]);
   const search = filters.getByRole("searchbox", { name: "이름·티커 검색" });
   const find = async query => {
     await search.fill(query);
@@ -115,14 +115,14 @@ async function assertScreenerMtt(page, width) {
   for (const name of ["ST102", "ST103", "금", "미국"]) assert((await find(name)).includes(name), name);
   assert.deepEqual(await find("KODEX 200"), []);
   await find("");
-  // 13주 RS 최고: off by default; latest completed weekly RS Line is the highest (ties included) of 13 completed weeks.
+  // RS (13-week RS Line high): off by default outside study candidates; latest completed weekly RS Line is the highest (ties included) of 13 completed weeks.
   // Unknown (short history), outdated results and non-stocks never match. Crosses MTT and 신규; off restores the list.
-  const rsHigh = filters.getByRole("checkbox", { name: "13주 RS 최고" });
+  const rsHigh = filters.getByRole("checkbox", { name: "RS", exact: true });
   const fresh = filters.getByRole("checkbox", { name: "신규", exact: true });
   assert.equal(await rsHigh.isChecked(), false);
   const unfiltered = await names();
   await rsHigh.check();
-  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102"]);
+  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102", "WATCH"]);
   assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), "1");
   await level.selectOption("formal");
   assert.deepEqual((await names()).sort(), ["ST000", "ST102"]);
@@ -131,15 +131,15 @@ async function assertScreenerMtt(page, width) {
   const freshHigh = await names();
   await rsHigh.uncheck();
   const freshOnly = await names();
-  assert.deepEqual(freshHigh, freshOnly.filter(name => ["ST000", "ST004", "ST102"].includes(name)));
+  assert.deepEqual(freshHigh, freshOnly.filter(name => ["ST000", "ST004", "ST102", "WATCH"].includes(name)));
   await fresh.uncheck();
   assert.deepEqual(await names(), unfiltered, "Turning the filter off restores the list and its order");
-  assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), null);
+  assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), "0");
   await page.goto(origin + "/?view=stage2&candidateMode=all&rsHigh13=1");
   await rsHigh.waitFor();
   assert.equal(await rsHigh.isChecked(), true, "The filter is kept in the address");
   await fresh.uncheck();
-  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102"]);
+  assert.deepEqual((await names()).sort(), ["ST000", "ST004", "ST102", "WATCH"]);
   await rsHigh.uncheck();
   // RS Rating follows the 26-week return, beyond the default visible columns; no MTT column.
   const headers = await table.locator("thead th").allTextContents();
@@ -178,6 +178,7 @@ async function assertScreenerMtt(page, width) {
   await modes.selectOption("confirmed");
   assert.deepEqual(await names(), ["ST000", "ST003"]);
   await modes.selectOption("study");
+  assert.equal(await rsHigh.isChecked(), false, "A cleared RS stays cleared when the discovery type changes");
   assert.deepEqual(await names(), []);
   await level.selectOption("relaxed");
   assert.deepEqual(await names(), ["9766"]);
@@ -412,6 +413,7 @@ function syntheticSnapshot() {
       "us-research/NAS:ST007": mtt({ d: "2026-01-22", rh: high }),
       "japan-research/TSE:9766": mtt({ s: "relaxed", f: [true, true, false, true, true, true, true, true], m: "jp" }),
       "operating/NAS:SPY": mtt({ rh: high }),
+      "japan-research/TSE:WATCH": mtt({ s: "none", m: "jp", rh: high, v: { ...values, rs: undefined } }),
     } })));
   const manifest = { version: 1, id, as_of, source_commit, coverage: catalog.coverage,
     files: [...files].map(([name, bytes]) => ({ name, size: bytes.length,
@@ -1433,6 +1435,9 @@ try {
     assert.equal(await breakoutModes.inputValue(), "study", "Stage 2 opens on study candidates");
     assert.equal(await filters.getByRole("checkbox", { name: "신규", exact: true }).isChecked(), true,
       "Stage 2 opens with new entries only");
+    const defaultRs = filters.getByRole("checkbox", { name: "RS", exact: true });
+    assert.equal(await defaultRs.isChecked(), true, "Stage 2 opens with the 13-week RS high only");
+    await defaultRs.uncheck(); // the column checks need rows that do not depend on the RS high
     await assertBreakoutReturnsFit(candidateTable);
     if (width === 390) {
       await page.setViewportSize({ width: 320, height: 900 });
@@ -1578,6 +1583,10 @@ try {
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH"]);
       await breakoutModes.selectOption("study");
       assert.equal(await newOnly.isChecked(), true);
+      // RS starts on for study candidates; turning it off stays off across views and modes.
+      const rsOnly = filters.getByRole("checkbox", { name: "RS", exact: true });
+      assert.equal(await rsOnly.isChecked(), true);
+      await rsOnly.uncheck();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["9766"]);
       await viewModes.getByRole("button", { name: "목록" }).click();
       assert.deepEqual(await visibleNames(), ["9766"]);
@@ -1592,16 +1601,31 @@ try {
       assert.equal(await page.getByText("돌파 대기 테스트", { exact: true }).count(), 0);
       await breakoutModes.selectOption("study");
       assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), ["WATCH", "9766"]);
-      // Re-entries are badged only when new entries are not filtered, and only the study mode shows the badge.
-      assert.deepEqual(await page.locator("tbody .reentry-entry").allTextContents(), ["재진입"]);
-      assert.equal(await page.locator("tbody tr", { hasText: "WATCH" }).locator(".reentry-entry").count(), 1);
-      assert.equal(await page.locator("tbody tr", { hasText: "9766" }).locator(".reentry-entry").count(), 0);
+      // Re-entries are badged beside the chart's Stage, never in the table, and only in the study mode.
+      assert.equal(await rsOnly.isChecked(), false);
+      assert.equal(await page.locator("tbody .reentry-entry").count(), 0);
+      const chart = page.locator(".split .chart");
+      const badgeAfterStage = chart.locator(".asset-heading strong + strong.reentry-entry");
+      const chartHeights = [];
+      for (const [name, count] of [["WATCH", 1], ["9766", 0], ["WATCH", 1]]) {
+        await page.locator(`tbody .asset-name:text-is("${name}")`).click();
+        await chart.locator(".asset-heading h2", { hasText: name === "WATCH" ? "WATCH" : "9766" }).waitFor();
+        assert.equal(await badgeAfterStage.count(), count, name);
+        assert.equal(await rsOnly.isChecked(), false, "Selecting a row keeps the choice");
+        await chart.locator(".readout").getByText(/거래량/).waitFor();
+        chartHeights.push((await chart.boundingBox()).height);
+      }
+      assert.equal(new Set(chartHeights).size, 1, "The badge does not change the chart height: " + chartHeights);
+      const [headingBox, badgeBox] = await Promise.all([chart.locator(".asset-heading"), badgeAfterStage]
+        .map(item => item.boundingBox()));
+      assert(badgeBox.x + badgeBox.width <= headingBox.x + headingBox.width + 1, "Re-entry badge stays visible");
       assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0, 6),
         ["☆", "이름", "Stage", "남은 상승률", "26주 수익률", "RS Rating"]);
       await viewModes.getByRole("button", { name: "3×3" }).click();
       assert.deepEqual(await page.locator(".grid-card h2").allTextContents(), ["WATCH", "9766"]);
-      assert.match(await page.locator(".grid-card", { hasText: "WATCH" }).locator(".chart-footer-text").innerText(), /재진입/);
-      assert.doesNotMatch(await page.locator(".grid-card", { hasText: "9766" }).locator(".chart-footer-text").innerText(), /재진입/);
+      assert.equal(await page.locator(".grid-card", { hasText: "WATCH" }).locator(".asset-heading .reentry-entry").count(), 1);
+      assert.equal(await page.locator(".grid-card", { hasText: "9766" }).locator(".reentry-entry").count(), 0);
+      assert.doesNotMatch((await page.locator(".grid-card .chart-footer-text").allInnerTexts()).join(), /재진입/);
       await assertChartCap(page, ["시가총액 미확인", "시가총액 3.5조 엔"]);
       await viewModes.getByRole("button", { name: "목록" }).click();
       await candidateTable.getByRole("button", { name: "남은 상승률" }).click();
@@ -1628,7 +1652,26 @@ try {
       await breakoutModes.selectOption("study");
       await page.goto(origin + "/?view=stage2");
       assert.equal(await breakoutModes.inputValue(), "study");
-      await filters.getByRole("checkbox", { name: "신규", exact: true }).uncheck(); // new entries only is the default
+      // Opening the screener applies both default conditions together; each can be cleared and set again.
+      const studyNew = filters.getByRole("checkbox", { name: "신규", exact: true });
+      const studyRs = filters.getByRole("checkbox", { name: "RS", exact: true });
+      const shown = () => page.locator("tbody .asset-name").allTextContents();
+      assert.deepEqual([await studyNew.isChecked(), await studyRs.isChecked()], [true, true]);
+      assert.match(await studyRs.getAttribute("aria-description"), /13주 RS Line 최고/);
+      assert.deepEqual(await shown(), [], "9766 is new without the RS high, WATCH has it but is a re-entry");
+      await studyNew.uncheck();
+      assert.equal(await studyRs.isChecked(), true);
+      assert.deepEqual(await shown(), ["WATCH"]);
+      await studyRs.uncheck();
+      await studyRs.check();
+      await studyNew.check();
+      assert.deepEqual(await shown(), []);
+      await studyRs.uncheck();
+      assert.deepEqual(await shown(), ["9766"]);
+      await page.reload();
+      await studyRs.waitFor();
+      assert.equal(await studyRs.isChecked(), false, "A cleared RS stays cleared after a reload");
+      await studyNew.uncheck();
       for (const [group, name] of [["markets", "금"], ["sectors", "미국 · 기술"]]) {
         await candidateGroups.selectOption(group);
         assert.deepEqual(await page.locator("tbody .asset-name").allTextContents(), [name]);
