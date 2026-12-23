@@ -13,8 +13,9 @@ export const AVERAGE_DAYS = 50;
 export const US_EXCHANGES = new Set(["NAS", "NYS", "AMS"]);
 export const TICK_COLUMNS = ["RSYM", "SYMB", "ZDIV", "TYMD", "XYMD", "XHMS", "KYMD", "KHMS", "OPEN", "HIGH", "LOW",
   "LAST", "SIGN", "DIFF", "RATE", "PBID", "PASK", "VBID", "VASK", "EVOL", "TVOL", "TAMT", "BIVL", "ASVL", "STRN", "MTYP"];
-// MTYP as received: the reverse of "1 regular, 2 pre-market" (issue #444). On 2026-12-23 every record before the
-// open carried 1, the regular session carried 2 apart from opening stragglers, and after-hours carried 3.
+// MTYP as received on the free US feed (issue #444). The comment in KIS's legacy sample says 1 regular and
+// 2 pre-market; on 2026-12-23 every record before the open carried 1, the regular session carried 2 apart from
+// opening stragglers, and after-hours carried 3. The session window is checked as well, whatever MTYP says.
 export const PRE_MARKET = "1";
 export const REGULAR_MARKET = "2";
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -88,6 +89,27 @@ export function turnoverUse(tick, issues) {
 
 const LAG_BUCKETS = [["future", -MAX_CLOCK_SKEW_MS], ["0-5s", 5_000], ["5-30s", MAX_TICK_AGE_MS], ["30-60s", 60_000],
   ["1-10m", 600_000], ["10-20m", 1_200_000], ["20m+", Infinity]];
+
+// Regular-session totals of one public sample symbol, to compare with an independent source after the close.
+// Never used for a watched asset.
+export function addToTape(tape, tick, session) {
+  const at = tickTime(tick);
+  if (tick.mtyp !== REGULAR_MARKET || tick.xymd !== compactDate(session.date) || at === null
+    || at < Date.parse(session.open) || at >= Date.parse(session.close)
+    || !finite(tick.last) || tick.last <= 0 || !finite(tick.evol) || tick.evol <= 0) return tape;
+  if (!tape) {
+    return { trades: 1, volume: tick.evol, open: tick.last, high: tick.last, low: tick.last, last: tick.last,
+      firstTvol: tick.tvol, lastTvol: tick.tvol, breaks: 0 };
+  }
+  if (tick.tvol !== tape.lastTvol + tick.evol) tape.breaks++;     // missed, repeated or reordered trades
+  tape.trades++;
+  tape.volume += tick.evol;
+  tape.high = Math.max(tape.high, tick.last);
+  tape.low = Math.min(tape.low, tick.last);
+  tape.last = tick.last;
+  tape.lastTvol = tick.tvol;
+  return tape;
+}
 
 // Aggregate reception counts for the public log: no symbol, price, pivot or raw record is kept.
 export class Diagnostics {

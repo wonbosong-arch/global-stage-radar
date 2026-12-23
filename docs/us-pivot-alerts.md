@@ -50,13 +50,27 @@ during and after the session) the record and valid counts, symbols with any and
 with valid data, `MTYP` values, rejection reasons (one record can have several),
 receive-lag buckets and percentiles, and whether the Korean and New York time
 fields name the same instant. `sample` covers AAPL, MSFT and NVDA, subscribed
-on the same connection only while the watch list leaves room. A run in which
+on the same connection only while the watch list leaves room. `tape` gives, for
+those three public symbols only, this run's regular-session trade count, summed
+volume, open, high, low, last, first and last cumulative volume and the number
+of breaks in the cumulative volume, to compare with an independent source after
+the close. A run in which
 less than half of the watched regular-session records pass warns that reception
 is not verified. No symbol from the watch list, price, pivot or raw record is
 logged.
 
 Turnover stored for sessions before 2026-12-24 was collected with `MTYP` read
 the wrong way round. It stays in D1 but is left out of both averages.
+
+### `MTYP`
+
+The comment in KIS's legacy sample (`legacy/Sample01/kis_ovrseastk_ws.py`)
+reads `1` regular, `2` pre-market, `3` after-hours. The free US feed sent `1`
+before the open, `2` in the regular session and `3` after hours on 2026-12-23,
+matching the trade times of the exchange calendar. No current official
+definition confirms this, and an independent price and volume comparison is
+still open. Compare `tape` after a regular session before treating it as
+settled.
 
 ## Message
 

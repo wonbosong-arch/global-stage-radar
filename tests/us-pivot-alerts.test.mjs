@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import {
-  TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr,
+  TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape,
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
 import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
@@ -417,4 +417,27 @@ test("turnover stored while MTYP was read the wrong way round is not compared ag
   const watcher = new Watcher({ ...session, date: "2026-12-29", previous: [{ date: "2026-12-28" }] }, call, async () => true);
   await watcher.loadTurnover([asset("RBRK", 100)]);
   assert.deepEqual(watcher.history.get("us-research/NAS:RBRK").map(day => day.us_date), [TURNOVER_SINCE, "2026-12-28"]);
+});
+
+test("the 2026-12-23 pattern: only fresh regular-hours MTYP 2 trades pass, also on an early close (#444)", () => {
+  const close = Date.parse(session.close);
+  const passes = (at, mtyp, now = at + 800, day = session) => validTick(tick(at, 99.5, { mtyp }), day, now);
+  assert.equal(passes(open - 1000, "1", open + 500), false, "pre-market print arriving after the open");
+  assert.equal(passes(open - 1000, "2", open + 500), false);
+  assert.equal(passes(open, "1"), false, "opening straggler still marked pre-market");
+  assert.equal(passes(open + 60_000, "2"), true);
+  for (const mtyp of ["1", "2", "3"]) assert.equal(passes(open + 60_000, mtyp, open + 100_000), false, "stale " + mtyp);
+  assert.equal(passes(close, "2"), false, "stamped at the close");
+  assert.equal(passes(close + 60_000, "3"), false);
+  const early = { ...session, close: "2026-12-21T18:00:00Z" };
+  assert.equal(passes(Date.parse(early.close) + 1000, "2", undefined, early), false, "after an early close");
+});
+
+test("the public sample tape keeps regular-session totals and counts breaks", () => {
+  let tape;
+  for (const item of [tick(open - 1000, 90, { mtyp: "1" }), tick(open + 1000, 99, { evol: 100, tvol: 100 }),
+    tick(open + 2000, 101, { evol: 50, tvol: 150 }), tick(open + 3000, 98, { evol: 10, tvol: 500 }),
+    tick(Date.parse(session.close) + 1000, 70)]) tape = addToTape(tape, item, session);
+  assert.deepEqual(tape, { trades: 3, volume: 160, open: 99, high: 101, low: 98, last: 98, firstTvol: 100,
+    lastTvol: 500, breaks: 1 });
 });

@@ -5,7 +5,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
-  Diagnostics, SUBSCRIPTION_LIMIT, TurnoverTracker, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
+  Diagnostics, SUBSCRIPTION_LIMIT, TurnoverTracker, addToTape, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
   parseFrame, selectWatch, sessionMinutes, splitSuspect, tickIssues, tickTime, trKey, turnoverComparisons, turnoverUse,
   worseSource,
 } from "./pivot-alerts-core.mjs";
@@ -160,6 +160,7 @@ export class Watcher {
     this.counts = { ticks: 0, valid: 0, sent: 0, omitted: 0, excluded: 0, watched: 0, reconnects: 0 };
     this.stats = new Diagnostics(session);    // watched assets
     this.sample = new Diagnostics(session);   // public sample symbols
+    this.tape = {};                           // public sample symbol -> regular-session totals
     this.feed = { frames: 0, records: 0, unmatched: 0, accepted: 0, refused: 0 };
     this.connectedBeforeOpen = Date.now() < Date.parse(session.open);
     this.socket = null;
@@ -256,7 +257,11 @@ export class Watcher {
       this.feed.records++;
       const asset = this.assets.get(tick.key);
       const issues = tickIssues(tick, this.session, now);
-      if (SAMPLE_KEYS.includes(tick.key)) this.sample.add(tick, issues, now);
+      if (SAMPLE_KEYS.includes(tick.key)) {
+        this.sample.add(tick, issues, now);
+        const tape = addToTape(this.tape[tick.key.slice(4)], tick, this.session);
+        if (tape) this.tape[tick.key.slice(4)] = tape;
+      }
       if (!asset) {
         if (!SAMPLE_KEYS.includes(tick.key)) this.feed.unmatched++;
         continue;
@@ -346,7 +351,8 @@ export class Watcher {
 
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
-      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary() });
+      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary(),
+      tape: this.tape });
   }
 
   async run(deadline) {
