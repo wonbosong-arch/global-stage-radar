@@ -110,15 +110,19 @@
   // confirmed pivot/stop. GSR stays the only source; nothing here can change it. No live quotes.
   function watchRows() {
     return (store.watch?.items || []).map(item => ({ id: item.asset_id, symbol: item.symbol, name: item.name, currency: core.watchCurrency(item),
-      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, hold: item.hold ?? null, level: item.level,
+      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, hold: item.hold ?? null,
+      hold_checked: item.hold_checked === true, level: item.level,
       stage: item.stage_label, exchange: item.exchange }));
   }
-  // Which watchlist row a holding is. Whether its prices may be taken from there is decided in linkOf.
+  // Which watchlist row a holding is. Whether anything may be calculated from it is decided in linkOf.
   const catalogRow = item => core.matchWatch(item, watchRows()).row;
+  // A reason stops the automatic high and ATR. A saved asset ID keeps its row (and its labelled price); a match by
+  // ticker is not made at all from a held row or from a list that could not be read again.
   function linkOf(position) {
     const found = core.matchWatch(position, watchRows());
-    if (found.row && found.row.id !== position.asset_id && core.watchHeld(found.row)) return { row: null, reason: "held" };
-    return found;
+    if (!found.row) return found;
+    const reason = watchFailed() ? "unread" : core.watchHeld(found.row) ? "held" : null;
+    return reason && found.row.id !== position.asset_id ? { row: null, reason } : { row: found.row, reason };
   }
   function currencyOf(row) {
     return row?.currency || "";
@@ -146,14 +150,14 @@
       return { price: position.last, date: stamp(at), source: "메리츠", stale: !(age < 1), row };
     }
     if (!row || !finite(row.close)) return { price: null, source: "가격 없음", stale: false };
-    return { price: row.close, date: row.last_daily_date || "날짜 없음", source: "GSR 저장 종가", stale: row.data_stale === true || watchFailed(), row };
+    return { price: row.close, date: row.last_daily_date || "날짜 없음", source: "GSR 저장 종가", stale: core.watchHeld(row) || watchFailed(), row };
   }
   function quotes(state, plans) {
     const feeds = new Map((store.feed?.items || []).map(item => [item.asset_id, item]));
     const result = new Map();
     for (const position of core.positions(state).list) {
       const { row, reason } = linkOf(position);
-      result.set(position.key, { ...quoteOf(position, plans[position.key], row), row, link: reason, feed: row ? feeds.get(row.id) ?? null : null });
+      result.set(position.key, { ...quoteOf(position, plans[position.key], row), row, link: reason, feed: row && !reason ? feeds.get(row.id) ?? null : null });
     }
     return result;
   }
@@ -657,10 +661,12 @@
 
   // Why the high or ATR did not fill itself. Nothing is ever filled with a guessed date or price.
   function linkNote(row) {
+    const kept = " 직접 적은 값과 저장해 둔 스탑은 그대로 씁니다.";
+    if (row.quote.link === "unread") return "GSR 관심 목록을 새로 읽지 못해 고점과 ATR을 자동 계산하지 않습니다." + kept;
+    if (row.quote.link === "held") return "GSR 시세가 오래되었거나 상장·거래 확인이 보류 중이라 고점과 ATR을 자동 계산하지 않습니다." + kept;
     if (row.quote.row) return "GSR에 이 종목의 저장된 일봉이 없어 고점과 ATR을 자동으로 채우지 않습니다.";
     if (row.quote.link === "ambiguous") return "GSR 관심 목록에 맞는 후보가 둘 이상이라 자동 연결하지 않았습니다.";
     if (row.quote.link === "mismatch") return "GSR 관심 목록의 같은 티커와 통화나 거래소가 맞는지 확인되지 않아 자동 연결하지 않았습니다.";
-    if (row.quote.link === "held") return "GSR 시세가 오래되었거나 상장·거래 확인이 보류 중이라 자동 연결하지 않았습니다.";
     if (watchFailed()) return "GSR 관심 목록을 가져오지 못해 이 종목을 확인할 수 없습니다.";
     return "GSR 관심 목록에 없는 종목입니다. GSR에서 별표하면 " + (row.broker ? "" : "현재가, ") + "고점, ATR이 자동으로 채워집니다.";
   }
@@ -696,7 +702,9 @@
       labelled("ATR(20일)", live("atr", draft.atr ?? editText(context.auto_atr, code), next => { draft.atr = next; },
         { "aria-label": "ATR(20일)", placeholder: editText(context.auto_atr, code) }), "", hint(context.auto_atr !== null ? "자동, 고칠 수 있음" : "", draft.atr,
           row.quote.feed ? "저장 일봉이 20일 미만이라 자동 값이 없습니다" : "자동 값 없음, 직접 적으세요"))));
-    if (!row.quote.feed && store.feed?.status === "ok") panel.append(el("p", "hint", linkNote(row)));
+    if (!row.quote.feed && (store.feed?.status === "ok" || row.quote.link)) panel.append(el("p", "hint", linkNote(row)));
+    // An older GSR release sends no hold mark: only the price date was checked, and the plan says so.
+    else if (row.quote.feed && !row.quote.row.hold_checked) panel.append(el("p", "hint", "GSR이 아직 상장 이전·거래 보류 정보를 보내지 않아 시세 지연 여부만 확인했습니다."));
     if (row.price === null || row.quote.source === "수동 입력" || ui.open.price) {
       panel.append(labelled("현재가 직접 입력", live("price", draft.price, next => { draft.price = next; draft.price_at = null; }, { "aria-label": "현재가 직접 입력" }), "",
         row.broker ? "비우면 메리츠 조회가를 씁니다" : "비우면 GSR 저장 종가를 씁니다"));

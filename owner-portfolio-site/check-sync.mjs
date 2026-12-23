@@ -90,9 +90,10 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       };
       const items = [{ asset_id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 회사", currency: "USD", exchange: "NAS", close: 99, last_daily_date: "2026-12-22", data_stale: false, level: null }];
       let feeds = [{ asset_id: "us-research/NAS:AAA", from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-11-10", 130], ["2026-12-10", 112]] }];
+      let gsrDown = false;
       const env = { RADAR_OWNER_EMAIL: owner, DB: { prepare }, RADAR_GSR_URL: "https://gsr.example.invalid", RADAR_GSR_BYPASS_TOKEN: "b", RADAR_WATCHLIST_READ_SECRET: "w",
-        GSR_FETCH: async url => Response.json({ items: String(url).endsWith("stop-inputs")
-          ? feeds : items }) };
+        GSR_FETCH: async url => gsrDown && !String(url).endsWith("stop-inputs") ? new Response("down", { status: 500 })
+          : Response.json({ items: String(url).endsWith("stop-inputs") ? feeds : items }) };
       const server = createServer(async (incoming, outgoing) => {
         const options = { method: incoming.method, headers: { ...incoming.headers, "oai-authenticated-user-email": owner } };
         if (incoming.method !== "GET") Object.assign(options, { body: Readable.toWeb(incoming), duplex: "half" });
@@ -191,7 +192,7 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
           if (width < 760) {
             await page.locator(".holding .fold-head").filter({ has: page.getByText(name, { exact: true }) }).click();
             await page.getByRole("button", { name: "손절 계획 고치기" }).click();
-          } else await page.locator(`[data-k="row-${name}"]`).click();
+          } else await page.locator(`[data-k^="row-"][data-k$="${name}"]`).click();
           await page.getByRole("heading", { name: name + " 손절 계획" }).waitFor();
         };
         const value = label => page.getByLabel(label, { exact: true }).evaluate(node => node.value || node.placeholder);
@@ -222,6 +223,35 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
           await main.getByText(text, { exact: false }).waitFor();
           assert.equal(await value("ATR(20일)"), "", name + " is not linked");
         }
+        // A typed holding with a saved asset ID, through state changes: the link stays, only the automatic values stop.
+        const kept = core.cleanState({ ...core.emptyState(), settings: { broker_sync: false, fx: {} },
+          holdings: [{ id: "h1", asset_id: "us-research/NAS:SAVE", symbol: "SAVE", name: "", currency: "USD", qty: 10, avg_price: 80, entry_date: "2026-12-01", lot: 1 }],
+          position_plans: { "us-research/NAS:SAVE": { tiers: [{ mode: "atr", atr_mult: 3, price: 90, qty_mode: "qty", qty: 5 }] } } });
+        db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(JSON.stringify(kept));
+        const show = async (extra, down = false) => {
+          gsrDown = down;
+          items.splice(0, items.length, watch("SAVE", "NAS", extra));
+          feeds = [{ asset_id: "us-research/NAS:SAVE", from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-12-10", 112]] }];
+          await page.goto(origin + "/");
+          await open("SAVE");
+        };
+        await show({ hold: null });
+        await until(async () => await value("ATR(20일)") === "4" && await value("매수 이후 고점") === "112", "a saved link fills both");
+        await main.getByText("보류 정보를 보내지 않아", { exact: false }).waitFor({ state: "detached" });
+        await show({});
+        await main.getByText("보류 정보를 보내지 않아", { exact: false }).waitFor();
+        assert.equal(await value("ATR(20일)"), "4", "an older GSR still fills, and says what was not checked");
+        for (const [extra, down, text] of [[{ data_stale: true }, false, "확인이 보류 중이라"], [{ hold: "ended" }, false, "확인이 보류 중이라"],
+          [{ hold: "no_quote" }, false, "확인이 보류 중이라"], [{ hold: null }, true, "새로 읽지 못해"]]) {
+          await show(extra, down);
+          await main.getByText(text, { exact: false }).waitFor();
+          assert.deepEqual([await value("ATR(20일)"), await value("매수 이후 고점")], ["", ""], text);
+          await main.getByText("저장해 둔 값", { exact: false }).first().waitFor();
+          await page.getByLabel("ATR(20일)", { exact: true }).fill("5");
+          await page.getByLabel("매수 이후 고점", { exact: true }).fill("120");
+          await main.getByText("105", { exact: false }).first().waitFor();
+        }
+        gsrDown = false;
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
         assert.deepEqual(errors, []);
       } finally {

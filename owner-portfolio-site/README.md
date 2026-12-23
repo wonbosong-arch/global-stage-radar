@@ -55,7 +55,10 @@ exchange code supplies it (NAS, NYS, AMS: USD; TSE: JPY; HKS: HKD; SHS, SZS: CNY
 KRX: KRW). A stated currency always wins and an unknown code supplies nothing. The
 Meritz market codes 0321, 0537 and 0066 must also match NYS, NAS and AMS. Two
 candidates, a stale price or a `hold` mark leave the holding unlinked, and the stop
-plan says which. ATR fills without an entry date; the high needs one.
+plan says which. ATR fills without an entry date; the high needs one. A saved asset
+ID keeps its link, but stale data, a `hold` or a list that could not be read again
+stops the automatic high and ATR; typed values and saved stop prices stay in use.
+While GSR sends no `hold` field the plan says only the price date was checked.
 
 `/api/stop-inputs` reads GSR's `/api/owner-watchlist/stop-inputs` the same way for the
 high since entry and ATR(20) of starred holdings. It needs the GSR release that has

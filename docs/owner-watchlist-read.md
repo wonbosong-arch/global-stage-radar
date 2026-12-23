@@ -21,7 +21,7 @@ GSR stays the only source of the list; the portfolio Site cannot change it.
 
 `GET /api/owner-watchlist/stop-inputs` (same secret, same refusals) gives the portfolio
 Site what its stop calculator needs, for the owner's starred assets with saved daily
-bars only:
+bars only. Assets with stale data or a `hold` are left out:
 
 - `atr20`: the simple mean of the last 20 daily true ranges, as in the owner's own
   sheet. GSR's watchlist levels use Wilder ATR(20), so the two differ.

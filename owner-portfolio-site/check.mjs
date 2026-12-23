@@ -307,6 +307,14 @@ near(stopFeed.items[0].atr20, (17 * 4 + 44 + 2 * 29) / 20);
 // Highs no later session reached: 140, then the later of the two equal 125s, then the last session.
 assert.deepEqual(stopFeed.items[0].highs, [[barDay(10), 140], [barDay(25), 125], [barDay(29), 100]]);
 assert.deepEqual([stopFeed.items[0].from, stopFeed.items[0].date], [barDay(0), barDay(29)]);
+// Stale or held rows give no high or ATR, even with saved bars.
+const catalogKey = "snapshots/" + snapshotId + "/catalog.json.gz", savedCatalog = objects.get(catalogKey);
+for (const held of [{ data_stale: true }, { listing_status: "listing_ended" }, { listing_transfer_pending: true }, { quote_carried: true }]) {
+  objects.set(catalogKey, gzipSync(JSON.stringify({ rows: rows.map(row => row.symbol === "AAA" ? { ...row, ...held } : row), coverage: {},
+    sources: { china_notes: [] }, latest_daily: "2026-12-18", dashboard: null })));
+  assert.deepEqual((await (await gsrCall("/api/owner-watchlist/stop-inputs", { headers: read })).json()).items, [], JSON.stringify(held));
+}
+objects.set(catalogKey, savedCatalog);
 console.log("GSR read-only watchlist route passed.");
 
 // ---------- Private Site Worker ----------

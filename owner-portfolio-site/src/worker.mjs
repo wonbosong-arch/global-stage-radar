@@ -129,7 +129,7 @@ function cleanWatch(body) {
   return body.items.slice(0, 500).map(item => ({
     asset_id: short(item.asset_id, 120), symbol: short(item.symbol, 40), name: short(item.name, 80), currency: short(item.currency, 3),
     exchange: short(item.exchange, 8), close: number(item.close), last_daily_date: short(item.last_daily_date, 10), data_stale: item.data_stale === true,
-    hold: ["ended", "transfer", "no_quote"].includes(item.hold) ? item.hold : null,
+    hold: ["ended", "transfer", "no_quote"].includes(item.hold) ? item.hold : null, hold_checked: item.hold !== undefined,
     stage_label: short(item.stage_label, 40),
     level: item.level ? { pivot: number(item.level.pivot), stop: number(item.level.stop), pivot_kind: short(item.level.pivot_kind, 20),
       stop_kind: short(item.level.stop_kind, 20), ref_date: short(item.level.ref_date, 10), confirmed_at: short(item.level.confirmed_at, 30) } : null,
