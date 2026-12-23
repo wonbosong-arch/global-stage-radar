@@ -55,19 +55,30 @@ The portfolio screen shows the broker snapshot separately from the manual
 ledger. It never modifies holdings, stops, FX records or plans, and cannot send
 orders, amendments, cancels or FX. A failed/partial read is not a zero balance.
 The most recent successful read is timestamped and kept in the current page
-only. The worker keeps short-lived tokens only in memory. No account responses
-are persisted server-side or logged.
+only. No account responses are persisted server-side or logged.
 
-The existing private Site remains owner-only. Keep the direct-to-Meritz adapter
-in this revision disabled, and do not set broker credentials or enable live broker
-traffic in Sites. It is retained here to mirror the already published runtime
-code. The agreed follow-up is a separate owner-controlled service holding the
-broker credentials, with the Site receiving only its private read results.
-Never enter broker keys in Git, chat, or the Site; use only a broker-approved
-device identity on the broker caller. No order or FX routes exist in this revision.
+Owner decision (2026-12-20): the Meritz App Key and Secret never reach this Site; they are
+typed only on the owner's relay connect page and used there for one session, not stored
+([owner-broker-relay](../owner-broker-relay/README.md)). This Site's Worker sends one GET to
+the relay's `/v1/snapshot`, server to server, and never calls Meritz. Settings here:
+`MERITZ_RELAY_URL` (the relay's https origin) and `MERITZ_RELAY_TOKEN` (the same value as
+the relay's `RELAY_TOKEN`, at least 32 characters). Redirects are not followed; the relay
+reply is type-checked and reduced to the panel's fields. Without a relay session the panel
+says to connect on the relay. Order transmission is not open.
 
-Run `node owner-portfolio-site/build.mjs && node owner-portfolio-site/check-meritz.mjs`
-from the repository root for the fixture checks.
+USD total (owner request 2026-12-21): `메리츠 해외계좌 평가액(USD)` = current cash in every
+currency + holdings valuation, each converted to USD; estimated cash and orderable amounts
+are reference only and never added. Rates come automatically from the ECB euro reference
+rates (one publication per TARGET business day, around 16:00 CET), read as USD crosses
+through `https://api.frankfurter.dev/v2/providers/ecb/rates?base=USD&quotes=…`; only the
+needed currency codes are sent. No manual rate is read. The last automatic rate per
+currency is kept in D1 (`meritz_fx_cache`, migration 0001) and used, labelled `이전 환율`
+with its date, when the source fails. A currency without any rate, or a holding without a
+valuation, is left out and listed (`부분 합계`), never counted as zero.
+
+Run `node owner-broker-relay/build.mjs && node owner-portfolio-site/build.mjs &&
+node owner-portfolio-site/check-meritz.mjs` from the repository root for the checks
+(real relay build, fictional Meritz gateway).
 
 ## Handoff and publication
 
@@ -79,7 +90,6 @@ secrets and database untouched when publishing a portfolio revision. Build and
 publish only the owner-only Site using its own project/environment settings.
 
 GitHub is source control, not the broker runtime or the portfolio database.
-If broker traffic moves to an owner-controlled service later, keep the Site
-owner gate, switch the inquiry client to that service, and leave the manual
-ledger unchanged until separately reconciled. Do not move credentials or
+Broker traffic goes through the owner-controlled relay; keep the Site owner gate
+and leave the manual ledger unchanged until separately reconciled. Do not move credentials or
 account snapshots into Git commits, Actions logs, or artifacts.

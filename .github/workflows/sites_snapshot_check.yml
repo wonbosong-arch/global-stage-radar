@@ -6,6 +6,7 @@ on:
     paths:
       - 'sites/**'
       - 'owner-portfolio-site/**'
+      - 'owner-broker-relay/**'
       - '.github/workflows/sites_snapshot*.yml'
 
 permissions:
@@ -38,3 +39,6 @@ jobs:
         run: |
           node owner-portfolio-site/build.mjs
           node owner-portfolio-site/check.mjs
+          node owner-broker-relay/build.mjs
+          node owner-broker-relay/check.mjs
+          node owner-portfolio-site/check-meritz.mjs
