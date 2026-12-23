@@ -222,6 +222,57 @@
     return app.el("p", ui.notice, { class: "pf-status", role: "status" });
   }
 
+  // ---- 증권사 원본 스냅샷: 손절/주문계획에 쓰는 수동 장부와 합산하지 않는다.
+  async function refreshBroker() {
+    const b = store.broker ??= {};
+    if (b.loading) return;
+    b.loading = true; b.error = "";
+    rerender();
+    try {
+      const reply = await request("/api/meritz");
+      if (reply?.status === "ok") b.snapshot = reply;
+      b.state = reply?.status;
+    } catch (e) {
+      if (e.status === 401 || e.status === 404) b.snapshot = null;
+      b.error = e.message;
+    } finally {
+      b.loading = false;
+      rerender();
+    }
+  }
+
+  function brokerPanel() {
+    const b = store.broker ??= {};
+    const node = app.div("pf-card");
+    const head = app.div("pf-card-head");
+    const btn = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", refreshBroker);
+    btn.disabled = !!b.loading;
+    head.append(app.el("h2", "메리츠 해외주식 · 읽기 전용"), btn);
+    node.append(head, app.el("p", "메리츠 원본 조회입니다. 아래 수동 장부·손절 위험·주문 계획에는 자동 반영하지 않습니다."));
+    if (b.loading) node.append(app.el("p", "잔고를 불러오는 중입니다.", {role:"status"}));
+    if (b.state === "unconfigured") node.append(app.notice("메리츠 연결 설정이 아직 등록되지 않았습니다."));
+    if (b.error) node.append(app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")));
+    if (!b.snapshot) return node;
+    const snap = b.snapshot;
+    const usd = snap.currencies.find(x => x.currency === "USD");
+    const power = snap.buying_power.find(x => x.currency === "USD");
+    node.append(app.el("p", (b.error ? "이전 조회 " : "조회 ") + stamp(snap.fetched_at), {class:"pf-status"}));
+    node.append(app.el("p", "달러 현금 " + money(usd?.cash) + " · 달러 주문가능액(일반 기준) " + money(power?.amount)));
+    const powers = new Map(snap.buying_power.map(x => [x.currency, x.amount]));
+    const accounts = new Map(snap.currencies.map(x => [x.currency,x]));
+    const currencies = Array.from(new Set([...accounts.keys(),...powers.keys()])).map(currency=>({
+      currency, cash:accounts.get(currency)?.cash, estimated:accounts.get(currency)?.estimated, buying:powers.get(currency),
+    }));
+    if (currencies.length) node.append(table([["currency","통화"],[r=>money(r.cash,r.currency),"현재 예수금"],
+      [r=>money(r.estimated,r.currency),"추정 예수금"],[r=>money(r.buying,r.currency),"일반 주문가능액"]],currencies,{label:"메리츠 외화별 잔액"}));
+    const rows = snap.holdings.slice().sort((a,b)=>a.currency.localeCompare(b.currency) || (b.value ?? -Infinity)-(a.value ?? -Infinity) || a.code.localeCompare(b.code));
+    if (rows.length) node.append(table([["code","종목"],["kind","잔고 구분"],[r=>new Intl.NumberFormat("ko",{maximumFractionDigits:10}).format(r.qty),"보유 수량"],
+      [r=>price(r.average,r.currency),"평균 매입가"],[r=>price(r.last,r.currency),"메리츠 기준가"],
+      [r=>money(r.value,r.currency),"현지통화 평가액"]],rows,{label:"메리츠 해외 보유종목"}));
+    else node.append(app.el("p","메리츠에서 조회된 보유 종목이 없습니다."));
+    return node;
+  }
+
   // ---- 내 포트폴리오
   function portfolioView() {
     const blocked = gate("내 포트폴리오");
@@ -232,12 +283,13 @@
     const node = app.div("section analysis-page pf-page");
     const head = app.div("pf-head");
     head.append(app.el("h1", "내 포트폴리오", { class: "workspace-heading" }),
-      app.el("span", "본인 전용 · 증권사 미연결 · 수동 기록 기준", { class: "pf-badge" }));
+      app.el("span", "본인 전용 · 위험 계산은 수동 장부 기준", { class: "pf-badge" }));
     node.append(head);
     const status = noticeLine();
     if (status) node.append(status);
     const watchLine = watchStatus();
     if (watchLine) node.append(watchLine);
+    node.append(brokerPanel());
     node.append(summary(value), cashStrip(value), performanceCard(state, value));
     if (value.errors.length) node.append(app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")));
     node.append(holdingsSplit(state, value), entrySection(state));
