@@ -13,6 +13,11 @@ export const AVERAGE_DAYS = 50;
 export const US_EXCHANGES = new Set(["NAS", "NYS", "AMS"]);
 export const TICK_COLUMNS = ["RSYM", "SYMB", "ZDIV", "TYMD", "XYMD", "XHMS", "KYMD", "KHMS", "OPEN", "HIGH", "LOW",
   "LAST", "SIGN", "DIFF", "RATE", "PBID", "PASK", "VBID", "VASK", "EVOL", "TVOL", "TAMT", "BIVL", "ASVL", "STRN", "MTYP"];
+// MTYP as received on the free US feed (issue #444). The comment in KIS's legacy sample says 1 regular and
+// 2 pre-market; on 2026-12-23 every record before the open carried 1, the regular session carried 2 apart from
+// opening stragglers, and after-hours carried 3. The session window is checked as well, whatever MTYP says.
+export const PRE_MARKET = "1";
+export const REGULAR_MARKET = "2";
 const finite = value => typeof value === "number" && Number.isFinite(value);
 
 // KIS real-time key: D = free US feed with no delay (R would be the day-session venue).
@@ -50,16 +55,30 @@ export function compactDate(isoDate) {
   return isoDate.replaceAll("-", "");
 }
 
+// UTC minus New York local time, taken from the 09:30 open so daylight saving follows the calendar.
+function newYorkOffset(session) {
+  return session.open ? Date.parse(session.open) - Date.parse(session.date + "T09:30:00Z") : null;
+}
+
+// Whether the Korean and New York date-time fields name one instant: null when either cannot be read.
+export function timesAgree(tick, session) {
+  const at = tickTime(tick), local = tickTime({ kymd: tick.xymd, khms: tick.xhms });   // local parsed as if KST
+  const offset = newYorkOffset(session);
+  return at === null || local === null || offset === null ? null : Math.abs(at - (local + 9 * 3_600_000 + offset)) <= 1000;
+}
+
 // Why a record cannot trigger an alert, in a fixed order; empty means it can.
 export function tickIssues(tick, session, now) {
   const at = tickTime(tick), issues = [];
-  if (tick.mtyp !== "1") issues.push("not_regular");
+  if (tick.mtyp !== REGULAR_MARKET) issues.push("not_regular");
   if (tick.xymd !== compactDate(session.date)) issues.push("other_date");
   if (!finite(tick.last) || tick.last <= 0) issues.push("price");
   if (!finite(tick.evol) || tick.evol <= 0) issues.push("volume");
   if (at === null) issues.push("time");
   else {
-    if (at < Date.parse(session.open) || at >= Date.parse(session.close)) issues.push("outside_session");
+    if (timesAgree(tick, session) !== true) issues.push("time_conflict");
+    if (!session.open || at < Date.parse(session.open) || at >= Date.parse(session.close)) issues.push("outside_session");
+    if (now >= Date.parse(session.close)) issues.push("received_after_close");
     if (now - at > MAX_TICK_AGE_MS) issues.push("stale");
     if (at - now > MAX_CLOCK_SKEW_MS) issues.push("future");
   }
@@ -72,25 +91,56 @@ export function validTick(tick, session, now) {
   return tickIssues(tick, session, now).length === 0;
 }
 
-// What a record may do to today's turnover: "add" a fresh regular trade or the fresh pre-market baseline,
-// mark a "gap" for a regular trade that had to be rejected, or be ignored (null).
-export function turnoverUse(tick, issues) {
+// What a record may do to today's turnover: "add" a fresh regular trade or a fresh pre-market baseline
+// stamped before the open, mark a "gap" for any record inside regular hours that had to be rejected (another
+// MTYP, delayed, unreadable or conflicting time, bad price) or a late regular trade, or be ignored (null).
+export function turnoverUse(tick, issues, session) {
   if (!issues.length) return "add";
   if (issues.includes("other_date")) return null;
-  if (tick.mtyp === "2") return issues.every(issue => issue === "not_regular" || issue === "outside_session") ? "add" : null;
-  if (tick.mtyp !== "1") return null;
-  return issues.some(issue => ["price", "time", "stale", "future"].includes(issue)) ? "gap" : null;
+  const at = tickTime(tick), broken = issues.some(issue => ["price", "time", "time_conflict", "stale", "future"].includes(issue));
+  if (at !== null && at < Date.parse(session.open)) {
+    return tick.mtyp === PRE_MARKET && !broken ? "add" : null;
+  }
+  if (at !== null && at >= Date.parse(session.close)) return null;
+  if (issues.length === 1 && issues[0] === "volume") return null;        // no trade to miss
+  return "gap";
 }
 
 const LAG_BUCKETS = [["future", -MAX_CLOCK_SKEW_MS], ["0-5s", 5_000], ["5-30s", MAX_TICK_AGE_MS], ["30-60s", 60_000],
   ["1-10m", 600_000], ["10-20m", 1_200_000], ["20m+", Infinity]];
 
+// Regular-session totals of one public sample symbol, from records that passed every alert check, to compare
+// with an independent source after the close. Never used for a watched asset.
+export function addToTape(tape, tick, issues, session, preMarketTvol) {
+  if (issues.length) return tape;
+  const at = tickTime(tick);
+  if (!tape) {
+    return { trades: 1, volume: tick.evol, open: tick.last, high: tick.last, low: tick.last, last: tick.last,
+      firstTvol: tick.tvol, lastTvol: tick.tvol, breaks: 0, lastAt: at,
+      fromOpen: tick.tvol === tick.evol || tick.tvol === preMarketTvol + tick.evol };
+  }
+  if (tick.tvol !== tape.lastTvol + tick.evol) tape.breaks++;     // missed, repeated or reordered trades
+  tape.trades++;
+  tape.volume += tick.evol;
+  tape.high = Math.max(tape.high, tick.last);
+  tape.low = Math.min(tape.low, tick.last);
+  tape.last = tick.last;
+  tape.lastTvol = tick.tvol;
+  tape.lastAt = at;
+  return tape;
+}
+
+// A tape is a whole session only with a proven start, a trade in the last minute and no break.
+export function tapeReport(tape, session) {
+  const { lastAt, fromOpen, ...totals } = tape;
+  const toClose = lastAt >= Date.parse(session.close) - 60_000;
+  return { ...totals, fromOpen, toClose, complete: fromOpen && toClose && totals.breaks === 0 };
+}
+
 // Aggregate reception counts for the public log: no symbol, price, pivot or raw record is kept.
 export class Diagnostics {
   constructor(session) {
     this.session = session;
-    // UTC minus New York local time, taken from the 09:30 open so daylight saving follows the calendar.
-    this.offset = session.open ? Date.parse(session.open) - Date.parse(session.date + "T09:30:00Z") : null;
     this.phases = new Map();
   }
 
@@ -121,10 +171,8 @@ export class Diagnostics {
     stats.lags.push(lag);
     const bucket = LAG_BUCKETS.find(([, limit]) => lag < limit || (limit > 0 && lag === limit))[0];
     stats.buckets[bucket] = (stats.buckets[bucket] ?? 0) + 1;
-    // Korean and New York date-time fields of one trade must name the same instant.
-    const local = tickTime({ kymd: tick.xymd, khms: tick.xhms });     // parsed as if it were KST
-    if (local === null || this.offset === null) stats.et.unread++;
-    else stats.et[Math.abs(at - (local + 9 * 3_600_000 + this.offset)) <= 1000 ? "match" : "differ"]++;
+    const agree = timesAgree(tick, this.session);
+    stats.et[agree === null ? "unread" : agree ? "match" : "differ"]++;
   }
 
   summary() {
@@ -217,23 +265,25 @@ export class TurnoverTracker {
     this.tamt = null;
     this.tvol = null;
     this.providerBad = this.base ? this.base.provider_ok === false : false;
+    this.gapped = false;
   }
 
   update(tick) {
     if (!finite(tick.tvol)) return;
-    if (tick.mtyp !== "1") {
-      if (!this.seenRegular && tick.mtyp === "2") this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
+    if (tick.mtyp !== REGULAR_MARKET) {
+      if (!this.seenRegular && tick.mtyp === PRE_MARKET) this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
       return;
     }
     if (!finite(tick.last) || !finite(tick.evol)) return;
     if (!this.seenRegular) {
       this.seenRegular = true;
-      if (this.connectedBeforeOpen) {
-        this.sumValid = true;
+      // Complete only from a proven start: a volume reset at this trade, or continuing the pre-market volume.
+      if (this.connectedBeforeOpen && !this.gapped) {
         if (tick.tvol === tick.evol) this.base = { tamt: 0, tvol: 0, provider_ok: null };
         else if (this.premarket && tick.tvol === this.premarket.tvol + tick.evol) {
           this.base = { tamt: this.premarket.tamt, tvol: this.premarket.tvol, provider_ok: null };
         }
+        this.sumValid = Boolean(this.base);
       }
     } else if (this.sumValid && this.lastTvol !== null && tick.tvol !== this.lastTvol + tick.evol) {
       this.sumValid = false;                    // a missed trade: the sum is no longer complete
@@ -254,7 +304,7 @@ export class TurnoverTracker {
   // A rejected regular trade: the sum of trades no longer covers the session.
   gap() {
     if (this.seenRegular) this.sumValid = false;
-    else this.connectedBeforeOpen = false;
+    else this.gapped = true;
   }
 
   providerValue() {
@@ -264,7 +314,7 @@ export class TurnoverTracker {
   }
 
   current() {
-    if (!this.seenRegular) return this.connectedBeforeOpen ? { usd: 0, source: "sum" } : null;
+    if (!this.seenRegular) return this.connectedBeforeOpen && !this.gapped ? { usd: 0, source: "sum" } : null;
     const provider = this.providerValue();
     if (provider !== null && !this.providerBad && (this.base.provider_ok === true || (this.sumValid && this.sum > 0))) {
       return { usd: provider, source: "provider" };

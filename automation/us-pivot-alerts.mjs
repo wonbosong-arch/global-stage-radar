@@ -5,7 +5,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
-  Diagnostics, SUBSCRIPTION_LIMIT, TurnoverTracker, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
+  Diagnostics, SUBSCRIPTION_LIMIT, TurnoverTracker, addToTape, tapeReport, alertKey, chartLink, compactDate, formatAlert, inBand, minuteIndex,
   parseFrame, selectWatch, sessionMinutes, splitSuspect, tickIssues, tickTime, trKey, turnoverComparisons, turnoverUse,
   worseSource,
 } from "./pivot-alerts-core.mjs";
@@ -18,6 +18,8 @@ const REFRESH_MS = 2 * 60_000;
 const SAVE_MS = 5 * 60_000;
 const SILENCE_MS = 120_000;               // also how long a turnover value stays current without a fresh trade
 const PROBE_MS = 90_000;
+// Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
+export const TURNOVER_SINCE = "2026-12-24";
 // Public large caps, subscribed only while the watch list leaves room: a reception sample that reveals no favorite.
 export const SAMPLE_KEYS = ["DNASAAPL", "DNASMSFT", "DNASNVDA"];
 const REPORT_MINUTES = [1, 3, 5, 15, 30, 60, 120];   // GitHub keeps ten notices per step
@@ -158,6 +160,8 @@ export class Watcher {
     this.counts = { ticks: 0, valid: 0, sent: 0, omitted: 0, excluded: 0, watched: 0, reconnects: 0 };
     this.stats = new Diagnostics(session);    // watched assets
     this.sample = new Diagnostics(session);   // public sample symbols
+    this.tape = {};                           // public sample symbol -> regular-session totals
+    this.preTvol = {};                        // public sample symbol -> last pre-market cumulative volume
     this.feed = { frames: 0, records: 0, unmatched: 0, accepted: 0, refused: 0 };
     this.connectedBeforeOpen = Date.now() < Date.parse(session.open);
     this.socket = null;
@@ -186,7 +190,7 @@ export class Watcher {
       for (const asset of chunk) {
         const own = days.filter(day => day.asset_id === asset.id);
         const today = own.find(day => day.us_date === this.session.date);
-        this.history.set(asset.id, own.filter(day => day.us_date < this.session.date));
+        this.history.set(asset.id, own.filter(day => day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
         if (!this.trackers.has(asset.id)) {
           this.trackers.set(asset.id, new TurnoverTracker({ connectedBeforeOpen: this.connectedBeforeOpen, saved: today }));
           const length = sessionMinutes(this.session);
@@ -254,7 +258,13 @@ export class Watcher {
       this.feed.records++;
       const asset = this.assets.get(tick.key);
       const issues = tickIssues(tick, this.session, now);
-      if (SAMPLE_KEYS.includes(tick.key)) this.sample.add(tick, issues, now);
+      if (SAMPLE_KEYS.includes(tick.key)) {
+        this.sample.add(tick, issues, now);
+        const name = tick.key.slice(4);
+        if (turnoverUse(tick, issues, this.session) === "add" && issues.length) this.preTvol[name] = tick.tvol;
+        const tape = addToTape(this.tape[name], tick, issues, this.session, this.preTvol[name]);
+        if (tape) this.tape[name] = tape;
+      }
       if (!asset) {
         if (!SAMPLE_KEYS.includes(tick.key)) this.feed.unmatched++;
         continue;
@@ -262,7 +272,7 @@ export class Watcher {
       this.stats.add(tick, issues, now);
       if (tick.xymd !== compactDate(this.session.date)) continue;
       this.counts.ticks++;
-      const use = turnoverUse(tick, issues);
+      const use = turnoverUse(tick, issues, this.session);
       if (use === "add") this.trackers.get(asset.id)?.update(tick);
       else if (use === "gap") this.trackers.get(asset.id)?.gap();
       if (issues.length) continue;
@@ -344,7 +354,8 @@ export class Watcher {
 
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
-      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary() });
+      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary(),
+      tape: Object.fromEntries(Object.entries(this.tape).map(([name, tape]) => [name, tapeReport(tape, this.session)])) });
   }
 
   async run(deadline) {
