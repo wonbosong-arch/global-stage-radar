@@ -686,6 +686,10 @@ async function requireWatchlistRead(request, env) {
   if (request.method !== "GET") throw new HttpError(405, "읽기 전용입니다.");
 }
 
+// A listing that is over, an unverified venue move or a close carried without a trade.
+const listingHold = row => row?.listing_status ? "ended" : row?.listing_transfer_pending === true ? "transfer"
+  : row?.quote_carried === true ? "no_quote" : null;
+
 async function ownerWatchlist(request, env) {
   await requireWatchlistRead(request, env);
   const owner = "owner";
@@ -703,6 +707,7 @@ async function ownerWatchlist(request, env) {
       currency: row?.currency ?? null, exchange: row?.exchange ?? null, market: row?.market ?? null,
       close: typeof row?.close === "number" ? row.close : null, last_daily_date: row?.last_daily_date ?? null,
       data_stale: row ? row.data_stale === true : null, stage_label: row?.stage_label ?? null,
+      hold: listingHold(row),
       level: level && { pivot: level.pivot, stop: level.stop, pivot_date: level.pivot_date, stop_date: level.stop_date,
         pivot_kind: level.pivot_kind, stop_kind: level.stop_kind, ref_date: level.ref_date, ref_close: level.ref_close,
         confirmed_at: level.confirmed_at } };
@@ -736,7 +741,9 @@ async function ownerStopInputs(request, env) {
   const items = [];
   // One bucket at a time: a bucket file holds many assets and is dropped before the next one is read.
   for (const { asset_id } of starred.results) {
-    if (!rows.get(asset_id)?.price_available) continue;
+    const row = rows.get(asset_id);
+    // No high or ATR from old or held prices: the private Site keeps its typed values and saved stops.
+    if (!row?.price_available || row.data_stale === true || listingHold(row)) continue;
     let inputs = null;
     try {
       inputs = stopInputs((await history(env, catalog.snapshot_id, asset_id)).daily);

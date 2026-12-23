@@ -22,6 +22,26 @@ const portfolioCore = (() => {
     return (now - at) / 86400000;
   }
 
+  // ---- Matching a holding to a GSR watchlist row (issue #456). GSR often leaves a row's currency empty, so a listed
+  // exchange code supplies it; a stated currency always wins and an unknown code supplies nothing. A Meritz market code
+  // that is confirmed (the order relay uses the same three) must also name the row's exchange. Anything but exactly one
+  // candidate is left unlinked.
+  const EXCHANGE_CURRENCY = { NAS: "USD", NYS: "USD", AMS: "USD", TSE: "JPY", HKS: "HKD", SHS: "CNY", SZS: "CNY", KRX: "KRW" };
+  const BROKER_VENUES = { "0321": "NYS", "0537": "NAS", "0066": "AMS" };
+  const watchCurrency = row => row.currency || (Object.hasOwn(EXCHANGE_CURRENCY, row.exchange) ? EXCHANGE_CURRENCY[row.exchange] : "");
+  // rows carry the currency from watchCurrency. A saved asset ID is the owner's own link and is taken as it is.
+  function matchWatch(item, rows) {
+    const linked = item.asset_id ? rows.find(row => row.id === item.asset_id) : null;
+    if (linked) return { row: linked, reason: null };
+    const named = rows.filter(row => row.symbol === item.symbol);
+    const venue = Object.hasOwn(BROKER_VENUES, item.market) ? BROKER_VENUES[item.market] : null;
+    const same = named.filter(row => row.currency === item.currency && (!venue || row.exchange === venue));
+    if (same.length === 1) return { row: same[0], reason: null };
+    return { row: null, reason: same.length ? "ambiguous" : named.length ? "mismatch" : "absent" };
+  }
+  // Old prices, an unverified venue move, carried closes and ended listings are not linked by ticker alone.
+  const watchHeld = row => row.data_stale === true || Boolean(row.hold);
+
   // Exchange rates are local currency units per 1 USD, entered by the owner with the time they were read.
   function fxRate(currency, fx, now) {
     if (currency === "USD") return { rate: 1, ok: true, stale: false, source: "base" };
@@ -745,6 +765,7 @@ const portfolioCore = (() => {
   return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, brokerOn, ratesOf, applyBroker, positions, cashBalances,
     feedHigh, stopContext, stopCandidate, tierStop, tierQuantity, stopRisk, valuate, performance, lowPosition,
     performanceRows, applyPerformanceRows, withToday,
-    manualReference, recordValuation, orderQuantity, splitSchedule, projection, parseCsv, previewImport, applyImport, toCsv, keyOf };
+    manualReference, recordValuation, orderQuantity, splitSchedule, projection, parseCsv, previewImport, applyImport, toCsv, keyOf,
+    watchCurrency, matchWatch, watchHeld };
 })();
 if (typeof module !== "undefined") module.exports = portfolioCore;

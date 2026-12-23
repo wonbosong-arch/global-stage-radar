@@ -240,7 +240,7 @@ const rows = [
   { id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 미국", exchange: "NAS", market: "United States", scope: "us-research",
     currency: "USD", price_available: true, close: 100, last_daily_date: "2026-12-18", stage_label: "Stage 2" },
   { id: "japan-research/TSE:BBB", symbol: "BBB", name: "가상 일본", exchange: "TSE", market: "Japan", scope: "japan-research",
-    currency: "JPY", price_available: true, close: 3000, last_daily_date: "2026-12-18", stage_label: "Stage 1" },
+    currency: "JPY", quote_carried: true, price_available: true, close: 3000, last_daily_date: "2026-12-18", stage_label: "Stage 1" },
   { id: "us-research/NAS:CCC", symbol: "CCC", name: "다른 계정 종목", exchange: "NAS", market: "United States", scope: "us-research",
     currency: "USD", price_available: true, close: 50, last_daily_date: "2026-12-18", stage_label: "Stage 3" },
 ];
@@ -287,6 +287,7 @@ const direct = await (await gsrCall("/api/owner-watchlist", { headers: read })).
 const bySymbol = items => Object.fromEntries(items.map(item => [item.symbol, item]));
 assert.deepEqual(direct.items.map(item => item.symbol).sort(), ["AAA", "BBB"], "only the owner's list, never another account's");
 assert.equal(bySymbol(direct.items).AAA.level.pivot, 105);
+assert.deepEqual([bySymbol(direct.items).AAA.hold, bySymbol(direct.items).BBB.hold], [null, "no_quote"], "a carried close is marked so it is not linked by ticker");
 // The other account's pivot (55) as a value: a bare 55 also matches the seconds of a read time.
 assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|"pivot":55\b/);
 // Stop inputs for the private Site's calculator: same secret and refusals, starred assets with saved bars only.
@@ -306,6 +307,14 @@ near(stopFeed.items[0].atr20, (17 * 4 + 44 + 2 * 29) / 20);
 // Highs no later session reached: 140, then the later of the two equal 125s, then the last session.
 assert.deepEqual(stopFeed.items[0].highs, [[barDay(10), 140], [barDay(25), 125], [barDay(29), 100]]);
 assert.deepEqual([stopFeed.items[0].from, stopFeed.items[0].date], [barDay(0), barDay(29)]);
+// Stale or held rows give no high or ATR, even with saved bars.
+const catalogKey = "snapshots/" + snapshotId + "/catalog.json.gz", savedCatalog = objects.get(catalogKey);
+for (const held of [{ data_stale: true }, { listing_status: "listing_ended" }, { listing_transfer_pending: true }, { quote_carried: true }]) {
+  objects.set(catalogKey, gzipSync(JSON.stringify({ rows: rows.map(row => row.symbol === "AAA" ? { ...row, ...held } : row), coverage: {},
+    sources: { china_notes: [] }, latest_daily: "2026-12-18", dashboard: null })));
+  assert.deepEqual((await (await gsrCall("/api/owner-watchlist/stop-inputs", { headers: read })).json()).items, [], JSON.stringify(held));
+}
+objects.set(catalogKey, savedCatalog);
 console.log("GSR read-only watchlist route passed.");
 
 // ---------- Private Site Worker ----------
