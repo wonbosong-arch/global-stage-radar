@@ -16,7 +16,7 @@ from kis_auth import safe_kis_error_code
 from kis_provider import DAILY_PATH, DAILY_TR_ID, KISOverseasPrices, request_with_token_recovery
 from nasdaq_p1_private_bundle import seal
 
-SYMBOLS = "SPY EWY EWJ EWT EWH FXI INDA EWG EWU EWA EWC EWZ EWW EWS".split()
+SYMBOLS = "GLD USO DBA DBB TLT IEF UUP FXE FXY".split()
 FIELDS = ("xymd", "open", "high", "low", "clos", "tvol", "tamt")
 ICE_PATH = "/uapi/overseas-price/v1/quotations/rights-by-ice"
 PERIOD_PATH = "/uapi/overseas-price/v1/quotations/period-rights"
@@ -102,14 +102,14 @@ def main():
     out = {"captured_at": datetime.utcnow().isoformat(timespec="seconds") + "Z", "symbols": {}}
     for symbol in SYMBOLS:
         item = out["symbols"][symbol] = {}
-        for exchange in ("NYS", "AMS"):
+        for exchange in ("AMS", "NAS", "NYS"):
             raw, pages = daily(client, symbol, exchange, "0")
             if raw:
                 break
         item["exchange"], item["raw"] = exchange, raw
         item["adjusted"], _ = daily(client, symbol, exchange, "1")
         item["ice"], ice_errors = ice_rights(client, symbol)
-        item["period"], period_errors = period_rights(client, symbol)
+        item["period"], period_errors = [], []
         item["errors"] = {"ice": ice_errors, "period": period_errors}
         span = f"{raw[0]['xymd']}..{raw[-1]['xymd']}" if raw else "-"
         print(f"{symbol} {exchange} raw={len(raw)} adj={len(item['adjusted'])} pages={pages} {span} "
