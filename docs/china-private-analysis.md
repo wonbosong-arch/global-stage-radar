@@ -19,7 +19,7 @@ Later replay: `python china_kis_stage.py --root /private/path --as-of 2026-11-03
 No provider/network calls occur. Changed price bytes require provenance refresh.
 
 Set `CHINA_PRIVATE_SNAPSHOT_DIR` to that folder and run Streamlit bound to
-`127.0.0.1`. In saved-data mode, use 국가 및 원자재 → 업종 보기 or select the
+`127.0.0.1`. In saved-data mode, use 국가/원자재 → 업종 보기 or select the
 market from 업종. The shared list and 3×3 charts use the saved KIS history. The
 mainland scope retains the original 30 sector ETFs. The same price snapshot can
 include additional Shanghai and Shenzhen research ETFs, identified by venue in

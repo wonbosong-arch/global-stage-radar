@@ -281,15 +281,25 @@ function select(label, current, options, onChange, showLabel = true) {
     option.selected = value === current;
     input.append(option);
   }
+  // A chosen filter stands out; the "all" and "not applied" choices do not.
+  input.classList.toggle("is-set", input.selectedIndex > 0 && !/전체|미적용/.test(input.selectedOptions[0].textContent));
   input.addEventListener("change", () => onChange(input.value));
   wrapper.append(input);
   return wrapper;
 }
 
 function button(label, handler, attrs) {
-  const control = el("button", label, { type: "button", ...attrs });
+  const control = el("button", label instanceof Node ? null : label, { type: "button", ...attrs });
+  if (label instanceof Node) control.append(label);
   control.addEventListener("click", handler);
   return control;
+}
+
+// The tail of a button label that phones leave out.
+function wideLabel(text, tail) {
+  const label = document.createDocumentFragment();
+  label.append(text, el("span", tail, { class: "wide-only" }));
+  return label;
 }
 
 function check(label, checked, onChange) {
@@ -370,12 +380,30 @@ function favoriteButton(row) {
   return control;
 }
 
+// On phones the list scrolls with the page under a pinned chart, so choosing a row must not move the page.
+const phoneLayout = matchMedia("(max-width: 640px)");
+
 function selectAsset(row, { focus = false } = {}) {
   rememberTable();
   views[active].chosen = row.id;
   locationState();
   render();
-  if (focus) currentTable()?.querySelector('[aria-selected="true"] .asset-name')?.focus();
+  if (focus) currentTable()?.querySelector('[aria-selected="true"] .asset-name')?.focus({ preventScroll: phoneLayout.matches });
+}
+
+// The badge colour of a Stage label: advancing, pullback, turning up, base/top, bounce, declining or undecided.
+function stageTone(label) {
+  const stage = /Stage (\S+)/.exec(label ?? "")?.[1] ?? "";
+  return /^2[AB]?$/.test(stage) ? "up" : /^2[AB]?-$/.test(stage) ? "pull" : stage === "1+" ? "turn"
+    : /^4[AB]?-$/.test(stage) ? "bounce" : /^4[AB]?$/.test(stage) ? "down" : /^[13]/.test(stage) ? "flat" : "none";
+}
+
+// Tables show the short name ("2A") and keep "Stage" for screen readers.
+function stageTag(label, title = label) {
+  const text = /^Stage (\S+)/.exec(label);
+  const tag = el("span", text ? null : label, { class: "stage-tag", "data-stage": stageTone(label), title });
+  if (text) tag.append(el("span", "Stage ", { class: "visually-hidden" }), label.slice("Stage ".length));
+  return tag;
 }
 
 const tableFields = {
@@ -683,10 +711,10 @@ function makeTable(rows, chosen, click = selectAsset, state = null) {
         if (view === "stocks") {
           const stage = normalizedStage(value);
           const classified = /^Stage (?:1\/3|1\+|[1-4][AB]?-?)$/.test(stage);
-          td.textContent = classified ? stage : "보류";
+          td.append(stageTag(classified ? stage : "보류", value || "판정 보류"));
           if (!classified) td.title = value || "판정 보류";
         } else {
-          td.textContent = value || "판정 보류";
+          td.append(stageTag(value || "판정 보류"));
           if (["markets", "sectors"].includes(view) && value) td.title = value;
         }
       } else if (key === "market_cap_usd") {
@@ -818,6 +846,20 @@ function dashSpark(summary, label) {
   return box;
 }
 
+// The completed week and the latest price date share one place at the top right of every menu.
+function showDates() {
+  const week = catalog.dashboard?.week_end;
+  const day = (label, value) => {
+    const text = date(value);
+    const node = el("span", label + " ");
+    node.append(el("span", text.slice(0, 5), { class: "as-of-year" }), text.slice(5));
+    return node;
+  };
+  const box = document.getElementById("as-of");
+  box.replaceChildren(...(week ? [day("완료 주봉", week)] : []), day("가격", catalog.latest_daily));
+  if (week) box.append(dashInfo("Stage와 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다."));
+}
+
 function dashInfo(text) {
   const wrap = el("span", null, { class: "dash-info" });
   const note = el("span", text, { class: "dash-info-text", role: "note" });
@@ -841,9 +883,6 @@ function dashKpi(label, summary, view, sampleNote) {
     + summary.fixed + "개 기준이라 마지막 값(" + dashRatio(fixed) + ")이 현재 비율과 다를 수 있습니다. 제외 " + excluded
     + "개(이력 부족·오래된 데이터)." + (sampleNote ? " " + sampleNote : "")));
   card.append(head, dashSpark(summary, label));
-  const foot = div("dash-kpi-foot");
-  foot.append(el("small", "12주 고정 표본 " + summary.fixed + "개" + (numeric(fixed) ? " · 마지막 " + dashRatio(fixed) : ""), { class: "dash-note" }));
-  card.append(foot);
   return card;
 }
 
@@ -940,6 +979,7 @@ function globalSectorCard(data) {
     const first = el("td");
     first.append(name);
     tr.append(first);
+    const highest = Math.max(0, ...item.entries.map(entry => entry.ret[period]).filter(numeric));
     for (const country of countries) {
       const td = el("td");
       const entry = item.entries.find(candidate => candidate.country === country);
@@ -947,11 +987,12 @@ function globalSectorCard(data) {
       if (row && numeric(entry.ret[period])) {
         const link = button(pct(entry.ret[period]), () => goTo(row), { class: "dash-link dash-num " + (tone(entry.ret[period]) || "neutral"),
           title: assetName(row) + " · " + entry.currency + " 기준" });
+        if (highest > 0 && entry.ret[period] === highest) link.classList.add("lead");
         td.append(link);
       } else td.append(el("span", entry ? "—" : "", { class: "muted" }));
       tr.append(td);
     }
-    const stage = el("td", item.stage2_markets + " / " + item.markets, { class: "dash-num" });
+    const stage = el("td", item.stage2_markets + " / " + item.markets, { class: "dash-num" + (item.stage2_markets ? "" : " zero") });
     const change = el("td");
     if (numeric(item.delta)) {
       const move = el("span", item.delta === 0 ? "0" : (item.delta > 0 ? "▲ " : "▼ ") + Math.abs(item.delta),
@@ -1016,7 +1057,7 @@ function marketCard(data) {
     tr.children[1].append(dashPct(item.ret1w));
     tr.children[2].append(dashPct(item.ret4w));
     tr.children[3].append(dashPct(item.ret26));
-    tr.children[4].append(el("span", item.stage || "판정 보류", { class: "dash-stage" }));
+    tr.children[4].append(stageTag(item.stage || "판정 보류"));
     tr.children[5].append(dashMove(item.change));
     body.append(tr);
   }
@@ -1046,7 +1087,7 @@ function leadershipCard(title, entries, info) {
     tr.children[0].append(dashLink(row));
     tr.children[1].append(dashPct(item.ret1w));
     tr.children[2].append(dashPct(item.ret26));
-    tr.children[3].append(el("span", item.stage || "—", { class: "dash-stage" }));
+    tr.children[3].append(stageTag(item.stage || "—"));
     const move = div("dash-rank");
     const points = Math.round(item.change);
     move.append(el("span", (points > 0 ? "▲ " : "▼ ") + Math.abs(points) + "%p", { class: "dash-move " + (points > 0 ? "positive" : "negative") }));
@@ -1071,7 +1112,7 @@ function flowCard(title, kind, dash) {
     const summary = dash[group];
     const open = dashboardState[kind] === group;
     const tr = el("tr");
-    tr.append(el("td"), el("td", String(summary[kind]), { class: "dash-num" }), el("td", "/ 비교 " + summary.compared + "개", { class: "muted" }));
+    tr.append(el("td"), el("td", String(summary[kind]), { class: "dash-num" + (summary[kind] ? "" : " zero") }), el("td", "/ 비교 " + summary.compared + "개", { class: "muted" }));
     const toggle = button(label + (summary[key].length ? (open ? " ▾" : " ▸") : ""), () => {
       dashboardState[kind] = open ? "" : group;
       render();
@@ -1104,13 +1145,10 @@ function overview() {
     node.append(notice("이 스냅샷에는 주간 대시보드 집계가 없습니다. 다음 게시 후 표시됩니다."));
     return node;
   }
-  const bar = div("dash-bar");
-  bar.append(el("strong", "완료 주봉 기준일 " + date(dash.week_end)), el("span", "가격 기준일 " + date(catalog.latest_daily)));
   const stockTotal = dash.stock_markets.reduce((sum, [, count]) => sum + count, 0);
   const top = dash.stock_markets[0];
   const biasText = top && stockTotal ? "종목 표본 " + (marketNames[top[0]] || top[0]) + " " + Math.round(top[1] / stockTotal * 100)
     + "% · 전 세계 상장종목 전체를 대표하지 않습니다." : "";
-  bar.append(dashInfo("모든 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다."));
   const kpis = div("dash-kpis");
   kpis.append(dashKpi("Stage 2 시장", dash.markets, "markets", "국가 대표 ETF 기준."),
     dashKpi("Stage 2 업종", dash.sectors, "sectors", "국가별 대표 업종 ETF 기준."),
@@ -1125,7 +1163,7 @@ function overview() {
     leadershipCard("주도력 약화 업종", dash.leadership.weakening, info + "직전 주 Stage 2였고 백분위가 내린 업종입니다."));
   const flows = div("dash-pair");
   flows.append(flowCard("Stage 2 신규 진입", "entries", dash), flowCard("Stage 2 이탈", "exits", dash));
-  node.append(bar, kpis, globalSectorCard(dash.global_sectors), marketCard(dash.market_table), tools, leaders, flows);
+  node.append(kpis, globalSectorCard(dash.global_sectors), marketCard(dash.market_table), tools, leaders, flows);
   return node;
 }
 
@@ -1222,12 +1260,11 @@ function statusKpi(label, value, note) {
 
 function runtimeStatus() {
   const node = div("section analysis-page compact-workspace dashboard-workspace status-workspace");
-  node.append(el("h1", "데이터 상태", { class: "workspace-heading" }));
+  node.append(el("h1", title.status, { class: "workspace-heading" }));
   const jobs = Object.entries(catalog.status).map(([key, status]) => ({ key, status, state: jobState(key, status) }));
   const count = name => jobs.filter(job => job.state[0] === name).length;
   const bar = div("dash-bar");
   bar.append(el("strong", "스냅샷 게시 " + (catalog.as_of || "—").replace("T", " ").slice(0, 16)),
-    el("span", "가격 기준일 " + date(catalog.latest_daily)),
     dashInfo("수집 기준일(시장 거래일)과 스냅샷 게시 시각은 서로 다릅니다. 상태는 저장소에 기록된 수집 결과와 게시 시각을 비교한 값이며, 기록이 없는 항목은 확인 불가로 표시합니다."));
   const kpis = div("dash-kpis");
   kpis.append(statusKpi("전체 수집 작업", jobs.length, "저장된 수집 기록이 있는 작업"),
@@ -1436,6 +1473,22 @@ function setCandidateMode(state, mode) {
   state.scroll = [0, 0];
 }
 
+// Phones fold the filters behind one button that names what is applied; wider screens hide the button (theme.css).
+let filtersOpen = false;
+function filterToggle(panel) {
+  const applied = [...panel.querySelectorAll("select.is-set")].map(input => input.selectedOptions[0].textContent)
+    .concat([...panel.querySelectorAll(".candidate-checks input:checked")].map(input => input.parentElement.textContent));
+  const control = button(null, () => { filtersOpen = !filtersOpen; show(); }, { class: "filter-toggle" });
+  const show = () => {
+    control.textContent = filtersOpen ? "접기" : applied.length ? applied[0] + (applied.length > 1 ? " +" + (applied.length - 1) : "") : "필터";
+    control.setAttribute("aria-expanded", String(filtersOpen));
+    control.classList.toggle("is-set", !filtersOpen && applied.length > 0);
+    panel.classList.toggle("filters-open", filtersOpen);
+  };
+  show();
+  return control;
+}
+
 function listViewControls(current, onChange) {
   const group = el("div", null, { class: "list-view-controls", role: "group", "aria-label": "보기 방식" });
   for (const [mode, label] of Object.entries(listModes)) {
@@ -1590,7 +1643,9 @@ function listPage() {
       }, { "aria-pressed": String(state.chosen === row?.id) });
       pick.disabled = !row;
       const values = div("global-quote-values");
-      values.append(el("strong", symbol), el("small", row?.stage_label || "—"),
+      const stage = el("small");
+      stage.append(stageTag(row?.stage_label || "—"));
+      values.append(el("strong", symbol), stage,
         el("strong", pct(row?.ret26_pct), { class: tone(row?.ret26_pct),
           title: "26주 수익률" }));
       quote.append(pick, values);
@@ -1673,7 +1728,7 @@ function listPage() {
   }
   if (!isFavorites) {
     const checks = compactWorkspace ? div("candidate-checks") : filter;
-    checks.append(check(isStage2 ? "신규" : isPension ? "신규 진입만" : "신규 Stage 2 진입만", state.fresh, value => update("fresh", value)));
+    checks.append(check(isPension ? "신규 진입만" : "신규", state.fresh, value => update("fresh", value)));
     if (isStage2) {
       const rs = check("RS", rsHigh13On(), value => {
         update("rsHigh13", value);
@@ -1684,7 +1739,7 @@ function listPage() {
       checks.append(rs);
     }
     // The screener has no favorites-only filter (favorites keep their own menu and the star).
-    if (!isStage2) checks.append(check("관심 목록만", state.favorite, value => update("favorite", value)));
+    if (!isStage2) checks.append(check(["markets", "sectors", "stocks"].includes(active) ? "관심" : "관심 목록만", state.favorite, value => update("favorite", value)));
     if (compactWorkspace) filter.append(checks);
   }
   filterBox.append(filter);
@@ -1707,6 +1762,7 @@ function listPage() {
       modes.append(button(label, () => update("display", mode, false), { "aria-pressed": String(mode === state.display) }));
     }
   }
+  if (compactWorkspace) filterBox.append(filterToggle(filterBox));
   filterBox.append(modes);
   if (!matches.length) {
     node.append(notice(isFavorites && !favorites.size ? "조건에 해당하는 자산이 없습니다. 다른 메뉴에서 ☆를 눌러 관심종목을 추가하세요." : "조건에 해당하는 자산이 없습니다."));
@@ -2054,7 +2110,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   heading.title = [label, ...fields, stage].join(" · ");
   heading.append(el("h2", label));
   for (const field of fields) heading.append(el("span", field));
-  heading.append(el("strong", stage));
+  heading.append(el("strong", stage, { class: "stage-tag", "data-stage": stageTone(stage) }));
   if (active === "stage2" && !shared && isReentry(row, views.stage2.candidateMode)) {
     heading.append(el("strong", "재진입", { class: "reentry-entry" }));
     heading.title += " · 재진입";
@@ -2064,7 +2120,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
   if (picker) head.append(picker);
   head.append(heading);
   if (marketAsset && (row.asset_type_norm === "market_etf" || isHongKongIndex(row))) {
-    head.append(button("업종 보기 →", () => {
+    head.append(button(wideLabel("업종 보기", " →"), () => {
       const market = isHongKongIndex(row) ? hkLarge : row.market;
       const hasMarket = catalog.rows.some(item => category(item) === "sectors" && inMarket(item, market, "sectors"));
       openView("sectors", { market: hasMarket ? market : "", sector: "", stage: "", query: "",
@@ -2072,7 +2128,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
     }, { class: "drilldown" }));
   }
   if (category(row) === "sectors") {
-    head.append(button("종목 보기 →", () => {
+    head.append(button(wideLabel("종목 보기", " →"), () => {
       const { exact, market } = linkedStockMarket(row);
       openView("stocks", { market, route: exact ? row.symbol : null, sectorRoute: !exact,
         sector: exact ? "" : row.sector ?? "", query: "", stage: "", scope: "", favorite: false, fresh: false,
@@ -2101,7 +2157,7 @@ function chartCard(row, state, compact = false, shared = null, picker = null) {
       const actions = div("chart-actions");
       const drilldown = head.querySelector(".drilldown");
       if (drilldown) actions.append(drilldown);
-      actions.append(button("+ 비교에 추가", () => {
+      actions.append(button(wideLabel("+ 비교", "에 추가"), () => {
         comparison[comparison[0] && comparison[0] !== row.id ? 1 : 0] = row.id;
         openView("compare");
       }, { class: "compare-action", "aria-label": "비교에 추가" }));
@@ -2265,7 +2321,7 @@ function breakoutPrice(value, currency) {
 }
 
 // Charts are always drawn in the light design (white surface), whatever the device or browser dark setting.
-const LIGHT_CHART_PALETTE = Object.freeze({ rs: "#000000", text: "#34455f" });
+const LIGHT_CHART_PALETTE = Object.freeze({ rs: "#000000", text: "#59616b" });
 function chartPalette() {
   return LIGHT_CHART_PALETTE;
 }
@@ -2399,8 +2455,18 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     const slots = weekly ? data.length : span + 1;
     const candle = Math.max(1, Math.min(9, (right - left) / slots * .65));
     context.fillStyle = palette.text;
+    context.save();
+    context.strokeStyle = "#eef1f3";
+    context.lineWidth = 1;
+    for (const value of tick.values) {
+      context.beginPath();
+      context.moveTo(left, y(value));
+      context.lineTo(right, y(value));
+      context.stroke();
+    }
+    context.restore();
     for (const [i, label] of labels.entries()) context.fillText(label, 2, y(tick.values[i]) + 4, left - 5);
-    const [up, down] = ["#218576", "#c65058"];
+    const [up, down] = ["#0f7a4f", "#c2373f"];
     canvas.dataset.candleUp = up;
     canvas.dataset.candleDown = down;
     for (const bar of data) {
@@ -2487,6 +2553,8 @@ function plot(canvas, output, rows, scale, period, axis, breakout, rs = null, le
     context.fillStyle = palette.text;
     const compactVolume = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
     for (let step = 0; step <= 3; step++) {
+      // Small charts label only the ends of the volume axis so the numbers do not overlap.
+      if (height < 330 && step % 3) continue;
       const value = maxVolume * step / 3;
       context.fillText(compactVolume.format(value), 2, volumeY(value) + 3, left - 5);
     }
@@ -2720,9 +2788,9 @@ function comparisonPage() {
   const node = div("section compact-workspace compare-workspace");
   const state = views.compare;
   const available = sorted(catalog.rows.filter(row => row.price_available), "symbol");
-  const title = heading("차트 비교");
-  title.classList.add("workspace-heading");
-  node.append(title);
+  const page = heading(title.compare);
+  page.classList.add("workspace-heading");
+  node.append(page);
   if (!available.length) {
     node.append(notice("비교할 수 있는 차트가 없습니다."));
     return node;
@@ -2964,8 +3032,10 @@ async function load() {
   if (snapshot.status === "rejected") {
     const retry = button("다시 확인", load);
     const diagnostic = el("p", null, { class: "muted" });
-    main.replaceChildren(heading("Global Stage Radar"), notice(snapshot.reason.message), diagnostic, retry);
-    if (snapshot.reason.status === 503) main.append(initialSnapshotForm());
+    const page = div("section compact-workspace");
+    page.append(heading("Global Stage Radar"), notice(snapshot.reason.message), diagnostic, retry);
+    if (snapshot.reason.status === 503) page.append(initialSnapshotForm());
+    main.replaceChildren(page);
     get("/api/runtime").then(result => {
       const status = available => available ? "정상" : "확인 실패";
       diagnostic.textContent = "Sites 실행 " + status(result.worker) + " · 외부 API " + status(result.external_http) +
@@ -2979,7 +3049,7 @@ async function load() {
     levelMemo.clear();
   }
   catalog = snapshot.value;
-  document.getElementById("as-of").textContent = "가격 기준 " + date(catalog.latest_daily);
+  showDates();
   if (saved.status === "fulfilled") favorites = new Set(saved.value);
   else favoritesError = saved.reason.message;
   render();
