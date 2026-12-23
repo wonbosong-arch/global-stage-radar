@@ -287,7 +287,8 @@ const direct = await (await gsrCall("/api/owner-watchlist", { headers: read })).
 const bySymbol = items => Object.fromEntries(items.map(item => [item.symbol, item]));
 assert.deepEqual(direct.items.map(item => item.symbol).sort(), ["AAA", "BBB"], "only the owner's list, never another account's");
 assert.equal(bySymbol(direct.items).AAA.level.pivot, 105);
-assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|55/);
+// The other account's pivot (55) as a value: a bare 55 also matches the seconds of a read time.
+assert.doesNotMatch(JSON.stringify(direct), /CCC|someone|"pivot":55\b/);
 // Stop inputs for the private Site's calculator: same secret and refusals, starred assets with saved bars only.
 const barDay = index => new Date(Date.UTC(2026, 9, 1 + index)).toISOString().slice(0, 10);
 const aaaBars = Array.from({ length: 30 }, (_, i) => [barDay(i), 98, 100 + (i === 10 ? 40 : i === 20 ? 25 : i === 25 ? 25 : 0), 96, 98, 1000]);
@@ -605,13 +606,17 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         currencies: [{ currency: "USD", cash: 1234.5, estimated: 1300, cash_usd: 1234.5 }, { currency: "JPY", cash: 16000, estimated: 17000, cash_usd: 100 }],
         buying_power: [{ currency: "USD", amount: 987.65 }], fx: fxInfo(),
         usd: { cash: 1334.5, holdings: 2156, total: 3490.5, partial: false, excluded_currencies: [], excluded_holdings: [] } } };
-      await page.route("**/api/meritz", route => route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) }));
+      await page.route("**/api/meritz", async route => {
+        // Slow enough that the read on open and the one after a click are both seen loading.
+        await new Promise(done => setTimeout(done, 150));
+        await route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) });
+      });
       await page.goto(origin + "/?view=records");
       await page.getByRole("heading", { name: "기록", exact: true }).waitFor();
       const meritz = page.locator(".pf-card").filter({ has: page.getByRole("heading", { name: "메리츠 해외주식 · 읽기 전용" }) });
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText(/^조회 \d/).waitFor();
-      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      await meritz.getByText("잔고를 불러오는 중입니다.").waitFor({ state: "detached" });
       await meritz.getByText("참고(합계 미포함): 달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD)" }).getByText("3,490.50 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "예수금 소계" }).getByText("1,334.50 USD").waitFor();
@@ -646,7 +651,7 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText("메리츠 서버에 연결하지 못했습니다. 이전 조회값을 표시합니다.").waitFor();
       await meritz.getByText(/^이전 조회 \d/).waitFor();
-      assert.equal(await meritz.getByText("잔고를 불러오는 중입니다.").count(), 0);
+      await meritz.getByText("잔고를 불러오는 중입니다.").waitFor({ state: "detached" });
       if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-meritz-" + width + ".png", fullPage: true });
       await page.unroute("**/api/meritz");
       assert.deepEqual(failures, [], "no page error after Meritz reads");

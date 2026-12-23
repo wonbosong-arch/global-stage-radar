@@ -10,11 +10,11 @@ nothing is ever sent to the broker without a click on a confirmed order.
 - `포트폴리오`: total value, the loss if every stop is hit (% and amount), what would be
   left and where that stands against the record low; holdings with the loss, stop and
   share of the holding per tier; the stop plan of the chosen holding right beside the
-  table; performance in % and USD, editable by hand; the Meritz comparison. Any part of
+  table; performance in % and USD, editable by hand; the Meritz cash and total. Any part of
   a holding's row selects it. Stop plans are drafts until `손절 계획 저장`.
 - `주문`: the order form (limit, stop, account weight or shares, split) with its effect on
   the account, and the Meritz plan slice by slice with today's orders. The account
-  weight is a share of this ledger's total, rounded down to whole lots. `메모로 저장`
+  weight is a share of the portfolio total, rounded down to whole lots. `메모로 저장`
   keeps a plan in the ledger only. `?view=meritz` still opens it.
 - `기록`: opening holdings, cash, trades, external flows, corrections, exchange rates,
   CSV, past peak and trough, and the full Meritz balance.
@@ -81,11 +81,25 @@ node owner-portfolio-site/check.mjs  # fictional data; RADAR_PORTFOLIO_BROWSER=0
 
 ## 메리츠 해외주식 잔고 · 읽기 전용
 
-The record screen shows the broker snapshot separately from the manual
-ledger. It never modifies holdings, stops, FX records or plans, and cannot send
-orders, amendments, cancels or FX. A failed/partial read is not a zero balance.
-The most recent successful read is timestamped and kept in the current page
-only. No account responses are persisted server-side or logged.
+Owner decision (2026-12-23): the balance is read on every open and is the reference for
+holdings, cash and exchange rates. Entry dates and stop plans stay the owner's. This is
+read-only: it cannot send orders, amendments, cancels or FX.
+
+- The last good balance (symbols, quantities, average and last prices, cash, rates and the
+  read time; no account number) is stored in the owner's record in D1 (`broker`). A failed
+  read is never a zero balance: the stored one stays in use, with its time and the error.
+- Several rows of one stock are added up at the weighted average price. A holding in a
+  currency the portfolio does not support is left out and named.
+- The first read leaves the entry date empty, or takes date and stop plan from a typed
+  holding of the same symbol. Later, a holding seen for the first time gets that day as
+  its entry date. One that comes back on a later day at another average price is a new
+  position: new date, no old stop plan.
+- The value of the day is recorded only together with a good read.
+- Typed holdings, trades and cash are kept but not counted meanwhile. `기록 → 계산 설정 →
+  메리츠 잔고를 자동으로 반영` switches back to them. Without a relay the typed ledger is used.
+
+`node owner-portfolio-site/check-sync.mjs` checks this with fictional data. No account
+response is logged.
 
 Owner decision (2026-12-20): the Meritz App Key and Secret never reach this Site; they are
 typed only on the owner's relay connect page and used there for one session, not stored

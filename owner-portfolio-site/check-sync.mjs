@@ -1,0 +1,171 @@
+// The Meritz balance as the reference for holdings and cash (README.md): the calculation, then the page in Chromium with
+// a stand-in /api/meritz. Every value is fictional. Run after `node owner-portfolio-site/build.mjs`;
+// RADAR_PORTFOLIO_BROWSER=0 skips the browser part.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Readable } from "node:stream";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
+const core = require("./src/portfolio-core.js");
+const at = new Date().toISOString();
+const holding = (symbol, qty, average, last, currency = "USD") => ({ code: symbol + ".X", symbol, market: "0537", kind: "보통", qty, currency, average, last, value: null, value_usd: null });
+const money = (currency, cash, estimated = cash) => ({ currency, cash, estimated, cash_usd: null });
+const snapshot = (holdings, currencies = [money("USD", 1000)], rates = []) => ({ status: "ok", fetched_at: at, holdings, currencies, buying_power: [],
+  fx: { rates, missing: [], error: null }, usd: { cash: 1000, holdings: 0, total: 1000, partial: false, excluded_currencies: [], excluded_holdings: [] } });
+const on = date => () => date;
+const apply = (state, data, date) => core.cleanState(core.applyBroker(state, data, on(date)));
+const plan = { tiers: [{ mode: "price", price: 90, qty_mode: "qty", qty: 5 }] };
+
+// ---------- Calculation ----------
+let state = core.cleanState({ ...core.emptyState(), cash: [{ currency: "USD", amount: 77 }],
+  holdings: [{ id: "h1", asset_id: null, symbol: "AAA", name: "", currency: "USD", qty: 1, avg_price: 1, entry_date: "2026-10-01", lot: 1 }], position_plans: { AAA: plan } });
+assert.equal(core.brokerOn(state), false, "the typed ledger is used until the first good read");
+state = apply(state, snapshot([holding("AAA", 10, 80, 100), holding("AAA", 30, 100, 100), holding("BBB", 5, null, null), holding("7203", 100, 2500, 3000, "JPY"), holding("VNM", 3, 10, 11, "VND")],
+  [money("USD", 1000), money("JPY", 15000), money("VND", 9)], [{ currency: "JPY", rate: 150, date: at.slice(0, 10), stale: false }]), "2026-12-01");
+let open = core.positions(state).list;
+assert.deepEqual(open.map(item => [item.key, item.qty, item.avg_price, item.entry_date]), [["AAA", 40, 95, "2026-10-01"], ["BBB", 5, null, null], ["7203.JPY", 100, 2500, null]],
+  "rows of one stock are added up, and typed entry dates are kept");
+assert.equal(state.position_plans.AAA.tiers.length, 1, "the typed stop plan is kept");
+assert.deepEqual(core.cashBalances(state).map(item => [item.currency, item.amount]), [["USD", 1000], ["JPY", 15000]], "Meritz cash replaces typed cash");
+assert.deepEqual(state.broker.skipped, ["VNM (VND)", "VND 현금"]);
+const quotes = new Map(open.map(item => [item.key, { price: item.last }]));
+const value = core.valuate(state, quotes, Date.now(), state.position_plans);
+assert.equal(Math.round(value.equity_usd), 40 * 100 + 100 * 3000 / 150, "converted with the rate of the read");
+assert(value.missing >= 1, "a holding without a price is reported, not counted as zero");
+// A later read: a new holding is dated, a missing one keeps its plan, and the same average price means the same position.
+state = apply(state, snapshot([holding("CCC", 1, 10, 10)]), "2026-12-02");
+assert.deepEqual([state.broker_entries.CCC.entry_date, state.broker_entries.CCC.auto], ["2026-12-02", true]);
+assert.equal(state.broker_entries.AAA.gone, "2026-12-02");
+const missing = state;
+state = apply(missing, snapshot([holding("AAA", 40, 95, 100)]), "2026-12-05");
+assert.deepEqual([state.broker_entries.AAA.entry_date, state.position_plans.AAA.tiers.length, state.broker_entries.AAA.gone], ["2026-10-01", 1, null]);
+state = apply(missing, snapshot([holding("AAA", 7, 120, 121)]), "2026-12-05");
+assert.deepEqual([state.broker_entries.AAA.entry_date, state.broker_entries.AAA.auto, state.position_plans.AAA], ["2026-12-05", true, undefined], "bought again: a new position");
+state = apply(missing, snapshot([holding("AAA", 7, 120, 121)]), "2026-12-02");
+assert.equal(state.broker_entries.AAA.entry_date, "2026-10-01", "back on the same day is still the same position");
+state.settings.broker_sync = false;
+assert.deepEqual(core.positions(state).list.map(item => [item.symbol, item.qty]), [["AAA", 1]], "switched off: the typed ledger again");
+assert.deepEqual(core.cashBalances(state).map(item => item.amount), [77]);
+assert.throws(() => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [{ key: "A", symbol: "A", currency: "USD", qty: -1 }], cash: [], fx: {} } }));
+
+// ---------- Page ----------
+if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
+  const { chromium } = require("playwright");
+  const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-site/dist/server/index.js")));
+  const owner = "owner@example.invalid";
+  const browser = await chromium.launch();
+  try {
+    await Promise.all([1440, 390].map(async width => {
+      const db = new DatabaseSync(":memory:");
+      for (const file of ["0000_owner_portfolio.sql", "0001_meritz_fx.sql", "0002_meritz_orders.sql"])
+        db.exec((await readFile(new URL("./drizzle/" + file, import.meta.url), "utf8")).replaceAll("--> statement-breakpoint", ""));
+      const prepare = sql => {
+        const query = db.prepare(sql);
+        const bound = (...args) => ({ all: async () => ({ results: query.all(...args) }), first: async () => query.get(...args) ?? null, run: async () => ({ meta: { changes: Number(query.run(...args).changes) } }) });
+        return { ...bound(), bind: bound };
+      };
+      const items = [{ asset_id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 회사", currency: "USD", exchange: "NAS", close: 99, last_daily_date: "2026-12-22", data_stale: false, level: null }];
+      const env = { RADAR_OWNER_EMAIL: owner, DB: { prepare }, RADAR_GSR_URL: "https://gsr.example.invalid", RADAR_GSR_BYPASS_TOKEN: "b", RADAR_WATCHLIST_READ_SECRET: "w",
+        GSR_FETCH: async url => Response.json({ items: String(url).endsWith("stop-inputs")
+          ? [{ asset_id: "us-research/NAS:AAA", from: "2025-01-02", date: "2026-12-22", atr20: 4, highs: [["2026-11-10", 130], ["2026-12-10", 112]] }] : items }) };
+      const server = createServer(async (incoming, outgoing) => {
+        const options = { method: incoming.method, headers: { ...incoming.headers, "oai-authenticated-user-email": owner } };
+        if (incoming.method !== "GET") Object.assign(options, { body: Readable.toWeb(incoming), duplex: "half" });
+        const response = await site.fetch(new Request("http://" + incoming.headers.host + incoming.url, options), env);
+        outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+        outgoing.end(Buffer.from(await response.arrayBuffer()));
+      });
+      await new Promise(done => server.listen(0, "127.0.0.1", done));
+      const origin = "http://127.0.0.1:" + server.address().port;
+      const saved = async () => JSON.parse(db.prepare("SELECT body FROM owner_portfolio").get()?.body ?? "null");
+      const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+      page.setDefaultTimeout(8000);
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.stack));
+      let reply = { status: 200, body: { status: "unconfigured" } }, reads = 0, hold = null;
+      await page.route("**/api/meritz", async route => {
+        reads += 1;
+        const answer = reply;
+        await hold;
+        await route.fulfill({ status: answer.status, contentType: "application/json", body: JSON.stringify(answer.body) });
+      });
+      const shot = name => process.env.RADAR_SHOTS ? page.screenshot({ path: process.env.RADAR_SHOTS + "/sync-" + name + "-" + width + ".png", fullPage: true }) : null;
+      const until = async (test, label) => { for (let i = 0; i < 100; i += 1) { if (await test()) return; await page.waitForTimeout(50); } assert.fail(label); };
+      const main = page.locator("main");
+      try {
+        // Not connected, then failing: the page says so and never shows an empty account as a result.
+        await page.goto(origin + "/");
+        await main.getByText("메리츠 연결 설정이 등록되지 않았습니다.").waitFor();
+        reply = { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } };
+        await page.reload();
+        await main.getByText("메리츠 잔고를 가져오지 못했습니다: 중계 서버에 연결하지 못했습니다.").waitFor();
+        assert.equal(await main.getByText("모든 손절이 걸리면").count(), 0, "no zero figures without a balance");
+        assert.equal(await saved(), null, "a failed read stores nothing");
+        await shot("failed");
+        // Retry fills holdings and cash without typing, and records the day.
+        reply = { status: 200, body: snapshot([holding("AAA", 10, 80, 100), holding("BBB", 5, 40, 50)], [money("USD", 1000, 800)]) };
+        await main.getByRole("button", { name: "다시 시도" }).click();
+        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        await until(async () => (await saved())?.valuations.length === 1, "the value of the day is recorded");
+        assert.equal((await saved()).valuations[0].value_usd, 2250);
+        await main.getByText("매수일을 적으면 고점이 자동으로 채워집니다: AAA, BBB").waitFor();
+        await shot("filled");
+        // The entry date fills the high since entry; a read during the save does not lose it.
+        if (width < 760) { await page.locator(".holding .fold-head").first().click(); await page.getByRole("button", { name: "손절 계획 고치기" }).click(); }
+        else await page.getByText("AAA", { exact: true }).first().click();
+        await page.getByLabel("매수일").fill("2026-12-01");
+        await page.getByLabel("매수일").blur();
+        await until(async () => (await saved()).broker_entries.AAA.entry_date === "2026-12-01", "the entry date is saved");
+        await until(() => page.getByLabel("매수 이후 고점").evaluate(node => Number(node.value || node.placeholder) === 112), "the high since entry fills itself");
+        await shot("plan");
+        // While a read is slow the last balance is on screen, and a save made meanwhile survives it.
+        let release;
+        hold = new Promise(done => { release = done; });
+        reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)]) };
+        await page.reload();
+        await main.getByText("메리츠 잔고를 새로 가져오는 중입니다.", { exact: false }).waitFor();
+        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        release(); hold = null;
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
+        await until(async () => (await saved()).broker_entries.CCC?.auto === true, "a new holding is dated by itself");
+        assert.equal((await saved()).broker_entries.AAA.entry_date, "2026-12-01");
+        assert.ok((await saved()).broker_entries.BBB.gone);
+        // Failure afterwards keeps the last balance.
+        reply = { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } };
+        await page.reload();
+        await main.getByText(/가져오지 못했습니다: .* 잔고로 계산합니다\./).waitFor();
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
+        assert.equal((await saved()).broker.holdings.length, 2);
+        // The order form sells what Meritz holds.
+        await page.goto(origin + "/?view=orders&id=AAA");
+        await main.getByRole("button", { name: "매도", exact: true }).click();
+        await main.getByText("보유 20주", { exact: false }).first().waitFor();
+        assert.equal(await main.getByText("기록상", { exact: false }).count(), 0);
+        await shot("order");
+        // The switch in the records goes back to the typed ledger.
+        await page.goto(origin + "/?view=records");
+        await main.getByText("보유 종목, 현금, 환율은 메리츠에서 가져오므로", { exact: false }).waitFor();
+        await main.getByText("계좌 밖에서 들어오거나 나간 돈만 기록합니다.", { exact: false }).waitFor();
+        await shot("records");
+        await page.getByLabel("메리츠 잔고를 자동으로 반영").click();
+        await until(async () => (await saved()).settings.broker_sync === false, "the setting is saved");
+        await page.goto(origin + "/");
+        await main.getByText("아직 보유 종목이 없습니다.", { exact: false }).waitFor();
+        assert.ok(reads >= 5);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
+        assert.deepEqual(errors, []);
+      } finally {
+        await page.close();
+        server.close();
+      }
+    }));
+  } finally {
+    await browser.close();
+  }
+}
+console.log("Meritz balance sync checks passed" + (process.env.RADAR_PORTFOLIO_BROWSER === "0" ? " (calculation only)." : " (calculation; 1440 and 390 px)."));

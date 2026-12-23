@@ -102,21 +102,22 @@
   const weights = ["2", "5", "8", "10"];
   const forms = new Map();
   const textOf = value => typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+  const marketOf = target => markets[target.row?.exchange] ?? marketNames[target.position?.market] ?? "";
   function formOf(state, target) {
     if (!forms.has(target.key)) {
       const saved = state.order_plans[target.key];
       const gap = saved && saved.count > 1 ? saved.duration / saved.count : 5;
       forms.set(target.key, saved ? { side: saved.side, limit: textOf(saved.limit), stop: textOf(saved.stop), by: saved.qty !== null ? "qty" : "pct", pct: textOf(saved.pct), qty: textOf(saved.qty),
-        count: String(saved.count), gap: String(Number(gap.toFixed(2))), lot: String(saved.lot), start: saved.start, slices: S.clone(saved.slices), market: markets[target.row?.exchange] ?? "" }
+        count: String(saved.count), gap: String(Number(gap.toFixed(2))), lot: String(saved.lot), start: saved.start, slices: S.clone(saved.slices), market: marketOf(target) }
         : { side: "buy", limit: textOf(target.close), stop: textOf(target.row?.level?.stop), by: "pct", pct: "", qty: "", count: "1", gap: "5", lot: String(target.position?.lot ?? 1),
-          start: "09:30", slices: [], market: markets[target.row?.exchange] ?? "" });
+          start: "09:30", slices: [], market: marketOf(target) });
     }
     return forms.get(target.key);
   }
   // What the typed text amounts to right now. A weight is a share of the ledger's total value and rounds down to whole lots;
   // it follows the limit price, a typed quantity stays.
   function measure(state, value, target, form) {
-    const fx = S.core.fxRate(target.currency || "USD", state.settings.fx, Date.now());
+    const fx = S.core.fxRate(target.currency || "USD", S.core.ratesOf(state), Date.now());
     const nav = value.complete && value.total_usd > 0 ? value.total_usd : null, limit = S.typed(form.limit), lot = S.typed(form.lot) ?? 1;
     const result = S.core.orderQuantity({ mode: form.by, pct: S.typed(form.pct), qty: S.typed(form.qty), nav_usd: nav, fx_rate: fx.rate, limit, lot });
     const count = Math.trunc(S.typed(form.count) ?? 1), gap = S.typed(form.gap) ?? 0;
@@ -157,7 +158,7 @@
     const section = S.el("section", "order-form", null, { "aria-label": "주문 입력" });
     const title = S.el("h1", "", target.symbol);
     if (target.name) title.append(S.el("small", "", " " + target.name));
-    const facts = [target.close === null ? "저장된 가격 없음" : (target.row ? "저장 종가 " : "직접 입력한 가격 ") + S.stopText(target.close, code) + (target.closeDate ? " (" + S.dayLabel(target.closeDate) + (target.stale ? ", 오래됨" : "") + ")" : ""),
+    const facts = [target.close === null ? "저장된 가격 없음" : (target.row ? "저장 종가 " : target.position?.broker ? "메리츠 조회가 " : "직접 입력한 가격 ") + S.stopText(target.close, code) + (target.closeDate ? " (" + S.dayLabel(target.closeDate) + (target.stale ? ", 오래됨" : "") + ")" : ""),
       target.row?.level?.pivot ? "확정 피벗 " + S.stopText(target.row.level.pivot, code) : null].filter(Boolean);
     section.append(S.box("order-title", S.box("", title, S.el("p", "hint", facts.join(", "))), app.button("종목 바꾸기", () => app.openView("orders", { chosen: null }), { class: "link" })),
       S.segment("매매 구분", form.side, [["buy", "매수"], ["sell", "매도"]], side => { form.side = side; form.slices = []; app.render(); }));
@@ -178,7 +179,7 @@
     }
     section.append(line("계좌 비중", S.live("o-pct", shownPct, next => { form.by = "pct"; form.pct = next; form.slices = []; }, { "aria-label": "계좌 비중(%)" }), "%", pctHint, form.side === "buy" ? quick : null),
       line("수량", S.live("o-qty", form.by === "qty" ? form.qty : ok ? String(m.result.qty) : "", next => { form.by = "qty"; form.qty = next; form.slices = []; }, { "aria-label": "수량(주)" }), "주",
-        form.side === "sell" ? row ? "보유 " + app.number(row.qty) + "주" : "이 장부에는 보유 물량이 없습니다" : "", form.side === "sell" && row ? quick : null));
+        form.side === "sell" ? row ? "보유 " + app.number(row.qty) + "주" : "보유 물량이 없습니다" : "", form.side === "sell" && row ? quick : null));
     if (code !== "USD") section.append(line("거래단위", S.live("o-lot", form.lot, set("lot"), { "aria-label": "거래단위" }), "주"));
     const split = () => S.box("grid2", S.labelled("분할 횟수", S.live("o-count", form.count, set("count"), { "aria-label": "분할 횟수" }), "회"),
       S.labelled("간격(분)", S.live("o-gap", form.gap, set("gap"), { "aria-label": "간격(분)" }), "분"));
@@ -225,11 +226,11 @@
     const cash = value.cash.find(item => item.currency === code)?.amount ?? 0, moved = form.side === "buy" ? cash - m.result.amount : cash + m.result.amount;
     const money = amount => code === "USD" ? S.usd(amount) : S.stopText(amount, code) + " " + code;
     const risk = row("모든 손절 시 손실", arrow(pct(after.risk_before), pct(after.risk_after), "risk"));
-    const rest = () => [row(target.symbol + " 비중", arrow(S.plain(after.weight_before), S.plain(after.weight_after))), risk, row("기록상 " + (code === "USD" ? "" : code + " ") + "현금", arrow(money(cash), money(moved)))];
+    const rest = () => [row(target.symbol + " 비중", arrow(S.plain(after.weight_before), S.plain(after.weight_after))), risk, row((S.core.brokerOn(S.store.state) ? "" : "기록상 ") + (code === "USD" ? "" : code + " ") + "현금", arrow(money(cash), money(moved)))];
     const head = [S.el("b", "", "주문 금액"), S.el("b", "", money(m.result.amount) + (code !== "USD" && m.result.amount_usd !== null ? " (" + S.usd(m.result.amount_usd) + ")" : ""))];
     const node = app.narrow() ? S.box("effect", S.fold("effect", head[0], head[1], () => S.box("", ...rest().filter(item => item !== risk))), risk) : S.box("effect", S.box("kv big", ...head), ...rest());
     if (after.risk_after === null && after.note) node.append(S.el("p", "warn-text", after.note));
-    if (form.side === "buy" && moved < 0) node.append(S.el("p", "down strong", "기록상 현금보다 큰 주문입니다. 수량을 줄이세요."));
+    if (form.side === "buy" && moved < 0) node.append(S.el("p", "down strong", (S.core.brokerOn(S.store.state) ? "" : "기록상 ") + "현금보다 큰 주문입니다. 수량을 줄이세요."));
     return node;
   }
 

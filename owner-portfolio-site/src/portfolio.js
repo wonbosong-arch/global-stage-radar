@@ -50,6 +50,7 @@
         ui.plans = {}; ui.records = null;
         loadFeed();
         Object.assign(store, { status: "ready", locked: false, version: body.version, state: body.state, updated: body.updated_at, error: "" });
+        syncBroker();
       } catch (error) {
         Object.assign(store, { status: "error", error: error.message });
       } finally {
@@ -70,7 +71,9 @@
     if (app) app.render();
   }
 
-  async function save(mutate, message = "저장했습니다.") {
+  // A click while the automatic balance update is being stored waits for it instead of being dropped, and the other way round.
+  async function save(mutate, message = "저장했습니다.", sync = false) {
+    if (sync) { while (store.saving) await store.pending; } else if (store.saving === "sync") await store.pending;
     if (store.saving || !store.state) return false;
     let next;
     try {
@@ -82,23 +85,25 @@
       rerender();
       return false;
     }
-    store.saving = true;
-    ui.noticeText = null;
-    rerender();
-    try {
-      const body = await request("/api/portfolio", { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ version: store.version, state: next }) });
-      Object.assign(store, { version: body.version, state: body.state, updated: body.updated_at });
-      ui.notice = message;
-      return true;
-    } catch (error) {
-      ui.notice = error.message;
-      if (error.status === 409) store.status = "stale";
-      return false;
-    } finally {
-      store.saving = false;
-      rerender();
-    }
+    store.saving = sync ? "sync" : true;
+    if (!sync) { ui.noticeText = null; rerender(); }
+    store.pending = (async () => {
+      try {
+        const body = await request("/api/portfolio", { method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ version: store.version, state: next }) });
+        Object.assign(store, { version: body.version, state: body.state, updated: body.updated_at });
+        if (message) ui.notice = message;
+        return true;
+      } catch (error) {
+        if (error.status === 409) store.status = "stale";
+        ui.notice = error.message;
+        return false;
+      } finally {
+        store.saving = false;
+        rerender();
+      }
+    })();
+    return store.pending;
   }
 
   // ---- GSR watchlist (read-only, fetched by this Site's server from GSR): starred assets, saved delayed close and
@@ -137,6 +142,10 @@
         stale: !Number.isFinite(age) || age > core.STALE_DAYS };
     }
     const row = catalogRow(position);
+    if (position.broker && finite(position.last)) {
+      const at = store.state.broker?.at, age = (Date.now() - Date.parse(at)) / 86400000;
+      return { price: position.last, date: stamp(at), source: "메리츠", stale: !(age < 1), row };
+    }
     if (!row || !finite(row.close)) return { price: null, source: "가격 없음", stale: false };
     return { price: row.close, date: row.last_daily_date || "날짜 없음", source: "GSR 저장 종가", stale: row.data_stale === true || watchFailed(), row };
   }
@@ -150,7 +159,9 @@
     return result;
   }
   function valuation(state = store.state, plans = state.position_plans) {
-    return core.valuate(state, quotes(state, plans), Date.now(), plans);
+    const value = core.valuate(state, quotes(state, plans), Date.now(), plans);
+    for (const row of value.rows) row.name ||= catalogRow(row)?.name ?? "";
+    return value;
   }
 
   // ---- Small builders.
@@ -228,7 +239,27 @@
     return app.el("p", ui.notice, { class: "pf-status", role: "status" });
   }
 
-  // ---- 증권사 원본 스냅샷: 손절/주문계획에 쓰는 수동 장부와 합산하지 않는다.
+  // ---- 메리츠 잔고: read on every open (owner decision 2026-12-23) and used as holdings and cash. Read-only: no order.
+  const zones = { USD: "America/New_York", JPY: "Asia/Tokyo", HKD: "Asia/Hong_Kong", CNY: "Asia/Shanghai", EUR: "Europe/Berlin", GBP: "Europe/London" };
+  const marketDate = code => new Date().toLocaleDateString("sv", { timeZone: zones[code] ?? "Asia/Seoul" });
+  async function syncBroker() {
+    const b = store.broker ??= {};
+    if (b.loading) return;
+    await refreshBroker();
+    if (b.error || b.state !== "ok" || !store.state?.settings.broker_sync) return;
+    const before = new Set(core.performanceRows(store.state).map(row => row.key));
+    const saved = await save(next => {
+      Object.assign(next, core.applyBroker(next, b.snapshot, marketDate));
+      const value = valuation(next);
+      const valuations = core.recordValuation(next, value, today(), new Date(b.snapshot.fetched_at).toLocaleDateString("sv"));
+      if (valuations) next.valuations = valuations;
+    }, "", true);
+    // An open record editor gets the new day too; without it, finishing the edit would remove that day.
+    if (saved && ui.records) {
+      for (const row of core.performanceRows(store.state)) if (!before.has(row.key) && !ui.records.some(item => item.key === row.key)) ui.records.push(recordDraft(row));
+      rerender();
+    }
+  }
   async function refreshBroker() {
     const b = store.broker ??= {};
     if (b.loading) return;
@@ -251,10 +282,11 @@
     const b = store.broker ??= {};
     const node = app.div("pf-card");
     const head = app.div("pf-card-head");
-    const btn = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", refreshBroker);
+    const btn = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", syncBroker);
     btn.disabled = !!b.loading;
     head.append(app.el("h2", "메리츠 해외주식 · 읽기 전용"), btn);
-    node.append(head, app.el("p", "메리츠 원본 조회입니다. 아래 수동 장부·손절 위험·주문 계획에는 자동 반영하지 않습니다."));
+    node.append(head, app.el("p", store.state.settings.broker_sync ? "이 잔고가 포트폴리오의 보유 종목과 현금이 됩니다. 조회만 하며 주문은 보내지 않습니다."
+      : "메리츠 원본 조회입니다. 포트폴리오는 직접 적은 기록으로 계산합니다."));
     if (b.loading) node.append(app.el("p", "잔고를 불러오는 중입니다.", {role:"status"}));
     if (b.state === "unconfigured") node.append(app.notice("메리츠 연결 설정이 아직 등록되지 않았습니다."));
     if (b.error) node.append(app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")));
@@ -422,6 +454,22 @@
     });
   }
 
+  const syncButton = (className, label = "메리츠 잔고 불러오기") => {
+    const button = app.button(store.broker?.loading ? "불러오는 중" : label, syncBroker, { class: className });
+    button.disabled = Boolean(store.broker?.loading);
+    return button;
+  };
+  // Where the holdings come from and how fresh they are; a failed read keeps the last good balance and says so.
+  function brokerLine(state) {
+    const b = store.broker ?? {}, on = core.brokerOn(state);
+    if (!state.settings.broker_sync) return null;
+    const last = on ? " " + stamp(state.broker.at) + " 잔고로 계산합니다." : "";
+    if (b.error) return box("sync", app.notice("메리츠 잔고를 가져오지 못했습니다: " + b.error + last), syncButton("btn", "다시 시도"));
+    if (b.state === "unconfigured") return on || !core.positions(state).list.length ? app.notice("메리츠 연결 설정이 등록되지 않았습니다." + last) : null;
+    if (!on) return null;
+    return box("sync", el("span", "hint", b.loading ? "메리츠 잔고를 새로 가져오는 중입니다. 지금은 " + stamp(state.broker.at) + " 기준입니다." : "메리츠 잔고 " + stamp(state.broker.at) + " 기준"),
+      b.loading ? null : syncButton("link small", "다시 맞추기"));
+  }
   function portfolioView() {
     const blocked = gate("내 포트폴리오");
     if (blocked) return blocked;
@@ -433,10 +481,14 @@
     const problems = [store.watch?.status === "ok" ? null : watchStatus(), store.feed?.status === "error"
       ? app.notice("GSR에서 고점과 ATR을 가져오지 못했습니다: " + store.feed.error + ". 저장해 둔 스탑 가격으로 계산합니다.") : null,
       value.errors.length ? app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")) : null].filter(Boolean);
-    node.append(...[noticeLine(), ...problems].filter(Boolean), summarySection(value, record));
+    node.append(...[noticeLine(), brokerLine(state), ...problems].filter(Boolean));
+    if (value.rows.length || value.total_usd !== 0) node.append(summarySection(value, record));
     if (!value.rows.length) {
-      node.append(box("empty", el("h2", "", "보유 종목"), el("p", "", "아직 보유 종목이 없습니다. 기록 화면에서 초기 보유나 거래를 넣으면 여기에 나옵니다."),
-        app.button("기록 화면 열기", () => app.openView("records"), { class: "btn primary" })));
+      const b = store.broker ?? {}, off = !state.settings.broker_sync || b.state === "unconfigured";
+      node.append(box("empty", el("h2", "", "보유 종목"), el("p", "", core.brokerOn(state) ? "메리츠에 보유 종목이 없습니다."
+        : b.loading ? "메리츠에서 보유 종목을 가져오고 있습니다." : off ? "아직 보유 종목이 없습니다. 기록 화면에서 초기 보유나 거래를 넣으면 여기에 나옵니다." : "메리츠 잔고를 가져오면 보유 종목이 여기에 나옵니다."),
+      b.loading ? null : box("actions", off || b.error ? null : syncButton("btn primary"), core.brokerOn(state) ? null : app.button("기록 화면 열기", () => app.openView("records"), { class: "btn" }))));
+      if (value.total_usd !== 0) node.append(performanceSection(state, record), brokerCompare(value));
       return node;
     }
     const chosen = value.rows.find(row => row.key === ui.selected) ?? value.rows[0];
@@ -446,7 +498,7 @@
       node.append(grid);
     }
     const dates = value.rows.map(row => row.quote.row?.last_daily_date).filter(Boolean).sort();
-    node.append(el("p", "foot", "가격은 " + (dates.length ? "GSR 저장 종가(" + dayLabel(dates.at(-1)) + ")" : "직접 입력한 값") + " 기준이며 실시간이 아닙니다."
+    node.append(el("p", "foot", (core.brokerOn(state) ? "가격은 메리츠에서 조회한 때의 값이며 실시간이 아닙니다." : "가격은 " + (dates.length ? "GSR 저장 종가(" + dayLabel(dates.at(-1)) + ")" : "직접 입력한 값") + " 기준이며 실시간이 아닙니다.")
       + (store.watch?.status === "ok" ? " GSR 관심종목 " + store.watch.items.length + "개 · 갱신 " + stamp(store.watch.fetched_at) + "." : "")));
     return node;
   }
@@ -462,13 +514,14 @@
     const narrow = app.narrow();
     const low = core.lowPosition(record, value.risk_pct);
     const figure = (label, main, sub, className = "") => box("fig " + className, el("span", "", label), el("strong", "", main), sub ? el("small", "", sub) : null);
+    const planned = value.rows.some(row => uncovered(row) < row.qty);
     const section = el("section", "summary", null, { "aria-label": "계좌 요약" });
     section.append(el("h1", "sr", "내 포트폴리오"), box("figs",
       figure("총 평가액", usd(value.total_usd), "", "total"),
-      figure("모든 손절이 걸리면", "−" + (value.risk_pct ?? 0).toFixed(2) + "%", narrow ? usd(-value.risk_usd) : "(" + usd(-value.risk_usd) + ")", "risk"),
+      ...!planned ? [value.rows.length ? figure("모든 손절이 걸리면", "손절 계획 없음", "", "none") : null] : [figure("모든 손절이 걸리면", "−" + (value.risk_pct ?? 0).toFixed(2) + "%", narrow ? usd(-value.risk_usd) : "(" + usd(-value.risk_usd) + ")", "risk"),
       figure("그때 남는 평가액", usd(value.after_risk_usd)),
       low ? figure("그때 " + dayLabel(low.date) + " 저점 대비", percent(low.after_pct), "지금은 " + percent(low.now_pct), low.after_pct < 0 ? "down" : "")
-        : figure("그때 저점 대비", "기록 부족", "평가액 기록이 이틀 이상 필요합니다", "none")));
+        : figure("그때 저점 대비", "기록 부족", "평가액 기록이 이틀 이상 필요합니다", "none")]));
     if (value.rows.length && !(narrow && value.rows.length > 6)) section.append(weightBar(value));
     const alerts = box("alerts");
     const missing = value.rows.filter(row => uncovered(row) > 0).map(row => row.symbol + " " + app.number(uncovered(row)) + "주");
@@ -477,6 +530,8 @@
     else if (value.rows.length) alerts.append(el("span", "good", "보유 물량 전체에 손절이 있습니다"));
     const hit = value.rows.filter(row => row.risk.breached_qty > 0).map(row => row.symbol);
     if (hit.length) alerts.append(el("span", "down", "이미 스탑 아래: " + hit.join(", ")));
+    const undated = value.rows.filter(row => row.broker && !row.entry_date).map(row => row.symbol);
+    if (undated.length) alerts.append(el("span", "", "매수일을 적으면 고점이 자동으로 채워집니다: " + undated.join(", ")));
     if (value.stale) alerts.append(el("span", "warn-text", "오래된 가격이나 환율이 섞여 있습니다"));
     const close = value.rows.map(row => ({ row, stop: nearest(row) })).filter(item => item.stop !== null)
       .map(item => ({ symbol: item.row.symbol, gap: gap(item.stop, item.row.price) })).filter(item => item.gap > -nearLimit).sort((a, b) => b.gap - a.gap);
@@ -543,7 +598,7 @@
     }
     const gains = value.rows.reduce((sum, row) => sum + (row.gain_usd ?? 0), 0);
     foot.append(el("th", "", "합계", { scope: "row" }), el("td", "", usd(value.equity_usd)), el("td", toneOf(gains), signedUsd(gains).replace("$", "")),
-      el("td", "", "", { colspan: "4" }), el("td", "risk", ui.risk === "pct" ? "−" + (value.risk_pct ?? 0).toFixed(2) + "%" : usd(-value.risk_usd)));
+      el("td", "", "", { colspan: "4" }), el("td", "risk", value.rows.every(row => uncovered(row) >= row.qty) ? "—" : ui.risk === "pct" ? "−" + (value.risk_pct ?? 0).toFixed(2) + "%" : usd(-value.risk_usd)));
     tfoot.append(foot);
     tableNode.append(thead, tbody, tfoot);
     section.append(box("section-head", el("h2", "", "보유 종목"), riskSwitch()), box("scroll", tableNode),
@@ -583,6 +638,24 @@
     return section;
   }
 
+  // Meritz does not say when a holding was bought. Saved shortly after the last change, not on each key: a redraw in the
+  // middle would move the cursor back to the first part of the date.
+  function entryDate(row) {
+    const field = app.el("input", null, { type: "date", "aria-label": "매수일", "data-k": "entry", min: "1990-01-01", max: today() });
+    field.value = row.entry_date ?? "";
+    let timer = null;
+    const commit = () => {
+      clearTimeout(timer);
+      const date = field.value;
+      if (date === (row.entry_date ?? "") || (date && (date < "1990-01-01" || date > today()))) return;
+      if (!date && field.validity.badInput) return;
+      save(next => { next.broker_entries[row.key] = { entry_date: date || null, auto: false, gone: null }; }, row.symbol + " 매수일을 저장했습니다.");
+    };
+    field.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(commit, 1200); });
+    field.addEventListener("blur", commit);
+    return labelled("매수일", field, "", row.entry_auto ? "처음 확인한 날입니다. 다르면 고치세요" : row.entry_date ? "" : "적으면 매수 이후 고점이 자동으로 채워집니다");
+  }
+
   // ---- Stop plan of one holding: tiers 1 to 4, each with its own method, value and quantity. Plans, not broker orders.
   function stopPanel(row, value) {
     const draft = draftOf(row.key), context = row.context, code = row.currency, risk = row.risk;
@@ -598,6 +671,7 @@
     panel.append(box("cover", box("kv strong", el("b", "", "손절이 걸린 물량 " + plain(covered / row.qty * 100, 0)), el("span", "", app.number(covered) + " / " + app.number(row.qty) + "주")), track));
     if (row.price !== null) panel.append(scale(row, risk));
 
+    if (row.broker) panel.append(entryDate(row));
     const hint = (auto, own) => own !== null && own.trim() !== "" ? "직접 입력, 지우면 자동" : auto ? auto : "자동 값 없음, 직접 적으세요";
     panel.append(box("grid2",
       labelled("매수 이후 고점", live("high", draft.high ?? editText(context.auto_high?.price, code), next => { draft.high = next; },
@@ -605,10 +679,10 @@
       labelled("ATR(20일)", live("atr", draft.atr ?? editText(context.auto_atr, code), next => { draft.atr = next; },
         { "aria-label": "ATR(20일)", placeholder: editText(context.auto_atr, code) }), "", hint(context.auto_atr !== null ? "자동, 고칠 수 있음" : "", draft.atr))));
     if (!row.quote.feed && store.feed?.status === "ok") panel.append(el("p", "hint", row.quote.row ? "GSR에 이 종목의 저장된 일봉이 없습니다."
-      : "GSR 관심종목에 별표하면 현재가, 고점, ATR이 자동으로 채워집니다."));
+      : "GSR 관심종목에 별표하면 " + (row.broker ? "" : "현재가, ") + "고점, ATR이 자동으로 채워집니다."));
     if (row.price === null || row.quote.source === "수동 입력" || ui.open.price) {
       panel.append(labelled("현재가 직접 입력", live("price", draft.price, next => { draft.price = next; draft.price_at = null; }, { "aria-label": "현재가 직접 입력" }), "",
-        "비우면 GSR 저장 종가를 씁니다"));
+        row.broker ? "비우면 메리츠 조회가를 씁니다" : "비우면 GSR 저장 종가를 씁니다"));
     } else panel.append(app.button("현재가 직접 입력", () => { ui.open.price = true; app.render(); }, { class: "link small" }));
 
     const list = app.div("tiers");
@@ -775,7 +849,7 @@
     node.append(box("actions", app.button("기록 추가", () => { rows.push({ key: null, date: "", value: "", flow: "0", auto: null, source: null, locked: false }); ui.recordCount += 1; app.render(); }, { class: "btn line-blue" }),
       changed ? app.button("자동 기록으로 되돌리기", () => { for (const row of rows) if (row.auto !== null) row.value = String(row.auto); app.render(); }, { class: "btn" }) : null,
       app.button("취소", () => { ui.records = null; app.render(); }, { class: "btn" })),
-    el("p", "hint", "입금은 그대로, 출금은 앞에 −를 붙여 적습니다. 입출금은 수익에서 빼고, 기록상 현금에는 더하거나 뺍니다. '수정 마치기'를 눌러야 저장됩니다."));
+    el("p", "hint", "입금은 그대로, 출금은 앞에 −를 붙여 적습니다. 입출금은 수익에서 뺍니다. " + (core.brokerOn(state) ? "" : "기록상 현금에는 더하거나 뺍니다. ") + "'수정 마치기'를 눌러야 저장됩니다."));
     return node;
   }
   function saveRecords() {
@@ -789,10 +863,11 @@
 
   // ---- 메리츠 잔고와 비교: the broker's own total next to this ledger; nothing is merged.
   function brokerCompare(value) {
+    if (core.brokerOn(store.state)) return brokerBalance(value);
     const b = store.broker ??= {};
     const total = b.snapshot?.usd?.total, diff = finite(total) ? total - value.total_usd : null;
     const difference = diff === null ? "조회 전" : Math.abs(diff) < 0.5 ? "차이 없음" : usd(Math.abs(diff)) + (diff > 0 ? " 많음" : " 적음");
-    const button = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", refreshBroker, { class: "btn" });
+    const button = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", syncBroker, { class: "btn" });
     button.disabled = Boolean(b.loading);
     const body = () => box("broker", b.state === "unconfigured" ? app.notice("메리츠 연결 설정이 아직 등록되지 않았습니다.") : null,
       b.error ? app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")) : null,
@@ -805,7 +880,24 @@
     return node;
   }
 
+  // With Meritz as the reference: what the total is made of.
+  function brokerBalance(value) {
+    const snapshot = store.broker?.snapshot;
+    // Unsettled trades: the holdings already changed, the cash follows on settlement day.
+    const due = (snapshot?.currencies ?? []).filter(item => finite(item.estimated) && Math.abs(item.estimated - item.cash) >= 1);
+    const body = () => box("broker", pair("보유 주식", usd(value.equity_usd)), ...value.cash.map(item => pair(item.currency + " 현금", item.currency === "USD" ? usd(item.amount) : money(item.amount, item.currency))),
+      ...due.map(item => pair(item.currency + " 결제 후 예상 현금", item.currency === "USD" ? usd(item.estimated) : money(item.estimated, item.currency))),
+      due.length ? el("p", "warn-text", "아직 결제되지 않은 매매가 있어 총 평가액이 잠시 실제와 다를 수 있습니다.") : null,
+      box("actions", syncButton("btn", "다시 맞추기"), app.button("잔고 자세히 보기", () => app.openView("records"), { class: "btn" })));
+    const node = el("section", "", null, { "aria-label": "메리츠 잔고" });
+    if (app.narrow()) node.append(fold("broker", el("h2", "", "메리츠 잔고"), el("b", "", "현금 " + usd(value.cash_usd)), body));
+    else node.append(el("h2", "", "메리츠 잔고"), body());
+    return node;
+  }
+
   function autoRecord(state, value) {
+    // With Meritz as the reference the day is recorded together with a good read, never from an old or a missing one.
+    if (core.brokerOn(state) || (state.settings.broker_sync && store.broker?.state !== "unconfigured")) return;
     if (ui.recorded || store.saving) return;
     ui.recorded = true;
     const basis = value.rows.map(row => row.quote.date).filter(Boolean).sort().at(-1) || null;
@@ -818,12 +910,13 @@
     const blocked = gate("기록");
     if (blocked) return blocked;
     const state = store.state, value = valuation(state);
-    const node = box("page", el("h1", "", "기록"), noticeLine(), watchStatus(), value.errors.length ? app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")) : null,
+    const node = box("page", el("h1", "", "기록"), noticeLine(), brokerLine(state), watchStatus(), value.errors.length ? app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")) : null,
       cashStrip(value), entrySection(state), brokerPanel(), referenceCard(state, value));
     return node;
   }
   function referenceCard(state, value) {
-    const card = box("pf-card", el("h2", "", "성과 계산 설정"), app.check("이자를 수익에 포함", state.settings.include_interest, checked => save(next => { next.settings.include_interest = checked; },
+    const card = box("pf-card", el("h2", "", "계산 설정"), app.check("메리츠 잔고를 자동으로 반영", state.settings.broker_sync, checked => save(next => { next.settings.broker_sync = checked; },
+      checked ? "메리츠 잔고로 계산합니다." : "직접 적은 기록으로 계산합니다.").then(ok => { if (ok && checked) syncBroker(); })), app.check("이자를 수익에 포함", state.settings.include_interest, checked => save(next => { next.settings.include_interest = checked; },
       checked ? "이자를 수익에 포함합니다." : "이자를 수익에서 뺍니다.")), el("p", "muted", "배당은 항상 수익에 포함하고, 외부 입출금은 항상 뺍니다. 잔고 수정은 입출금도 수익도 아닌 보정입니다."));
     card.append(manualExtremes(state, value));
     return card;
@@ -831,7 +924,7 @@
 
   function cashStrip(value) {
     const node = app.div("pf-cash");
-    node.append(app.el("b", "기록상 통화별 현금"), app.el("small", "증권사 주문가능액이 아닙니다"));
+    node.append(app.el("b", core.brokerOn(store.state) ? "메리츠 통화별 현금" : "기록상 통화별 현금"), app.el("small", "증권사 주문가능액이 아닙니다"));
     if (!value.cash.length) node.append(app.el("span", "기록 없음", { class: "muted" }));
     for (const item of value.cash) {
       const fx = item.fx.ok ? (item.currency === "USD" ? "" : " ≈ " + money(item.value_usd) + (item.fx.stale ? " (환율 오래됨)" : ""))
@@ -869,6 +962,8 @@
   // ---- Data entry: initial holdings, cash, trades, external moves, corrections, valuations, exchange rates, CSV.
   const entryTabs = [["holdings", "초기 보유"], ["cash", "현금"], ["transactions", "거래"], ["flows", "외부 입출금"],
     ["adjustments", "잔고 수정"], ["valuations", "평가액 기록"], ["fx", "환율"], ["csv", "CSV"]];
+  // Entries that Meritz replaces; hidden, not deleted, while it is the reference.
+  const ledgerOnly = ["holdings", "cash", "adjustments", "fx"];
   const currencyOptions = core.CURRENCIES.map(code => [code, code]);
 
   function entrySection(state) {
@@ -876,7 +971,10 @@
     card.append(app.el("h2", "입력·기록"));
     const tabs = app.div("pf-tabs");
     tabs.setAttribute("role", "tablist");
-    for (const [key, label] of entryTabs) {
+    const linked = core.brokerOn(state), shown = linked ? entryTabs.filter(([key]) => !ledgerOnly.includes(key)).sort(([a], [b]) => (b === "flows") - (a === "flows")) : entryTabs;
+    if (!shown.some(([key]) => key === ui.entry)) ui.entry = shown[0][0];
+    if (linked) card.append(app.el("p", "보유 종목, 현금, 환율은 메리츠에서 가져오므로 적지 않아도 됩니다. 입금하거나 출금했을 때만 기록하세요. 그래야 수익으로 잘못 계산되지 않습니다.", { class: "muted" }));
+    for (const [key, label] of shown) {
       const tab = app.button(label, () => { ui.entry = key; app.render(); }, { role: "tab", "aria-selected": String(ui.entry === key) });
       tabs.append(tab);
     }
@@ -1056,12 +1154,13 @@
   function orderTarget(state) {
     const id = app.views.orders.chosen;
     if (!id) return null;
-    const row = watchRows().find(item => item.id === id);
-    const position = core.positions(state).list.find(item => item.key === id || (row && catalogRow(item)?.id === row.id));
+    const open = core.positions(state).list, held = open.find(item => item.key === id);
+    const row = watchRows().find(item => item.id === id) ?? (held ? catalogRow(held) : null);
+    const position = held ?? open.find(item => row && catalogRow(item)?.id === row.id);
     if (row) return { key: row.id, row, symbol: row.symbol, name: row.name, currency: currencyOf(row), position,
       close: finite(row.close) ? row.close : null, closeDate: row.last_daily_date, stale: row.data_stale === true };
     if (position) return { key: position.key, row: null, symbol: position.symbol, name: position.name, currency: position.currency, position,
-      close: state.position_plans[position.key]?.price_override?.price ?? null, closeDate: null, stale: false };
+      close: state.position_plans[position.key]?.price_override?.price ?? position.last ?? null, closeDate: null, stale: false };
     const ticker = /^ticker:([A-Z][A-Z0-9.]{0,11})$/.exec(id)?.[1];
     return ticker ? { key: id, row: null, symbol: ticker, name: "", currency: "USD", position: null, close: null, closeDate: null, stale: false } : null;
   }
