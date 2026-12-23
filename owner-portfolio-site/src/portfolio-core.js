@@ -106,7 +106,9 @@ const portfolioCore = (() => {
   }
   function cleanValuation(item) {
     return { date: day(item?.date, "평가일"), value_usd: num(item.value_usd, "평가액", { min: 0, exclusiveMin: true }),
-      source: item.source === "auto" ? "auto" : "manual", price_basis: day(item.price_basis, "가격 기준일", true) };
+      source: item.source === "auto" ? "auto" : "manual", price_basis: day(item.price_basis, "가격 기준일", true),
+      // The automatic value an edited record replaced, so the owner can go back to it.
+      ...(positive(item.auto_usd) && item.source !== "auto" ? { auto_usd: item.auto_usd } : {}) };
   }
   function cleanTier(item, index) {
     const mode = TIER_MODES.includes(item?.mode) ? item.mode : "price";
@@ -256,48 +258,47 @@ const portfolioCore = (() => {
     return [...cash].map(([code, amount]) => ({ currency: code, amount }));
   }
 
-  // ---- Stops. The effective stop is always a saved price; calculated methods only offer a candidate (never lowered
-  // automatically). Long risk per tier = (current price − stop) × assigned quantity, in the listing currency.
-  function initialStop(avgPrice, { pct = null, price = null }) {
-    if (!positive(avgPrice)) return { error: "평균 진입가가 필요합니다." };
-    if (price !== null && price !== undefined) {
-      if (!positive(price) || price >= avgPrice) return { error: "초기 손절가는 평균 진입가보다 낮아야 합니다." };
-      return { price, pct: (1 - price / avgPrice) * 100 };
-    }
-    if (!positive(pct) || pct >= 100) return { error: "초기 손절 %는 0보다 크고 100보다 작아야 합니다." };
-    return { pct, price: avgPrice * (1 - pct / 100) };
+  // ---- Stops (owner decision 2026-12-23). Each tier has its own method, value and quantity. ATR, high and cost stops
+  // are recalculated from the current inputs, so they follow the high and ATR (an ATR stop can also go down when only
+  // the ATR grows); a typed price stays. When an input is missing, the price saved with the tier is used and marked.
+  // Long risk per tier = (current price − stop) × assigned quantity, in the listing currency.
+
+  // feed.highs holds [date, high] for each session whose high no later session reached (GSR stop inputs), so the first
+  // one on or after the entry day is the highest high since entry, entry day included as in the owner's sheet.
+  function feedHigh(feed, entryDate) {
+    if (!feed || !entryDate || !Array.isArray(feed.highs) || !(feed.from <= entryDate)) return null;
+    const found = feed.highs.find(([date]) => date >= entryDate);
+    return found && positive(found[1]) ? { price: found[1], date: found[0] } : null;
   }
 
-  // Highest daily high after the entry day. The entry session is excluded because its high may precede the fill.
-  function highSinceEntry(bars, entryDate) {
-    if (!entryDate) return null;
-    let best = null;
-    for (const bar of bars || []) {
-      const date = String(bar[0]).slice(0, 10);
-      const high = finite(bar[2]) ? bar[2] : bar[4];
-      if (date > entryDate && finite(high) && (!best || high > best.price)) best = { price: high, date };
-    }
-    return best;
+  function stopContext(position, plan, feed) {
+    const autoHigh = feedHigh(feed, position.entry_date);
+    const autoAtr = positive(feed?.atr20) ? feed.atr20 : null;
+    return { auto_high: autoHigh, auto_atr: autoAtr, feed_date: feed?.date ?? null, high: plan?.high ?? autoHigh, atr: plan?.atr_override ?? autoAtr,
+      atr_mult: plan?.atr_mult ?? 3, trail_pct: plan?.trail_pct ?? 10, initial_pct: plan?.initial_pct ?? null, avg_price: position.avg_price };
   }
 
   function stopCandidate(tier, context) {
     const high = context.high?.price;
+    let result = null;
     if (tier.mode === "atr") {
       const mult = tier.atr_mult ?? context.atr_mult;
-      return positive(high) && positive(context.atr) && positive(mult) ? high - context.atr * mult : null;
-    }
-    if (tier.mode === "pct") {
+      if (positive(high) && positive(context.atr) && positive(mult)) result = high - context.atr * mult;
+    } else if (tier.mode === "pct") {
       const pct = tier.pct ?? context.trail_pct;
-      return positive(high) && positive(pct) && pct < 100 ? high * (1 - pct / 100) : null;
+      if (positive(high) && positive(pct)) result = high * (1 - pct / 100);
+    } else if (tier.mode === "initial") {
+      const pct = tier.pct ?? context.initial_pct;
+      if (positive(context.avg_price) && positive(pct)) result = context.avg_price * (1 - pct / 100);
     }
-    if (tier.mode === "initial") return context.initial?.price ?? null;
-    return null;
+    return positive(result) ? result : null;
   }
 
-  // Applying a calculated candidate never lowers a long stop that is already saved.
-  function applyCandidate(saved, candidate) {
-    if (!positive(candidate)) return saved ?? null;
-    return positive(saved) ? Math.max(saved, candidate) : candidate;
+  function tierStop(tier, context) {
+    const saved = positive(tier.price) ? tier.price : null;
+    if (!tier.mode || tier.mode === "price") return { stop: saved, from_saved: false };
+    const candidate = stopCandidate(tier, context);
+    return candidate === null ? { stop: saved, from_saved: saved !== null } : { stop: candidate, from_saved: false };
   }
 
   function tierQuantity(tier, holdingQty, lot = 1) {
@@ -308,17 +309,17 @@ const portfolioCore = (() => {
     return finite(tier.qty) ? tier.qty : null;
   }
 
-  function stopRisk(position, price, plan) {
+  function stopRisk(position, price, plan, context = stopContext(position, plan, null)) {
     const tiers = (plan?.tiers || []).map((tier, index) => {
       const qty = tierQuantity(tier, position.qty, position.lot);
-      const stop = positive(tier.price) ? tier.price : null;
+      const { stop, from_saved } = tierStop(tier, context);
       let status, loss = null;
       if (!qty) status = "empty";
       else if (stop === null) status = "unset";
       else if (!positive(price)) status = "no_price";
       else if (price <= stop) status = "breached";
       else { status = "ok"; loss = (price - stop) * qty; }
-      return { tier: index + 1, qty: qty || 0, stop, status, loss };
+      return { tier: index + 1, qty: qty || 0, stop, from_saved, status, loss };
     });
     const assigned = tiers.reduce((sum, tier) => sum + tier.qty, 0);
     const errors = [];
@@ -340,9 +341,12 @@ const portfolioCore = (() => {
       const price = positive(quote.price) ? quote.price : null;
       const local = price === null ? null : price * position.qty;
       const usd = local !== null && fx.ok ? local / fx.rate : null;
-      const risk = stopRisk(position, price, plans[position.key]);
+      const context = stopContext(position, plans[position.key], quote.feed);
+      const risk = stopRisk(position, price, plans[position.key], context);
+      const gain = price !== null && positive(position.avg_price) ? price - position.avg_price : null;
       const riskUsd = risk.loss !== null && fx.ok ? risk.loss / fx.rate : null;
-      return { ...position, price, quote, fx, value_local: local, value_usd: usd, risk, risk_usd: riskUsd };
+      return { ...position, price, quote, fx, value_local: local, value_usd: usd, risk, risk_usd: riskUsd, context,
+        gain_usd: gain !== null && fx.ok ? gain * position.qty / fx.rate : null, gain_pct: gain === null ? null : gain / position.avg_price * 100 };
     });
     const cash = cashBalances(state).map(item => {
       const fx = fxRate(item.currency, state.settings.fx, now);
@@ -379,15 +383,16 @@ const portfolioCore = (() => {
       ...state.adjustments.map(item => ({ date: item.date, usd: item.amount_usd })),
       ...(state.settings.include_interest ? [] : interest.map(tx => ({ date: tx.date, usd: tx.currency === "USD" ? tx.amount : tx.amount_usd }))),
     ];
-    let index = 100;
+    let index = 100, movedTotal = 0;
     valuations.forEach((valuation, position) => {
-      if (position === 0) { points.push({ date: valuation.date, index, estimated: false }); return; }
+      if (position === 0) { points.push({ date: valuation.date, index, usd: 0, estimated: false }); return; }
       const previous = valuations[position - 1];
       const events = neutral.filter(event => event.date > previous.date && event.date <= valuation.date);
       if (events.some(event => !finite(event.usd))) missing.push(valuation.date);
       const moved = events.reduce((sum, event) => sum + (finite(event.usd) ? event.usd : 0), 0);
+      movedTotal += moved;
       index *= (valuation.value_usd - moved) / previous.value_usd;
-      points.push({ date: valuation.date, index, estimated: events.some(event => event.date < valuation.date) || missing.includes(valuation.date) });
+      points.push({ date: valuation.date, index, usd: valuation.value_usd - valuations[0].value_usd - movedTotal, estimated: events.some(event => event.date < valuation.date) || missing.includes(valuation.date) });
     });
     if (points.length < 2) return { points, missing, enough: false };
     let peak = points[0];
@@ -396,8 +401,72 @@ const portfolioCore = (() => {
     let trough = after[0];
     for (const point of after) if (point.index < trough.index) trough = point;
     const last = points.at(-1);
-    return { points, missing, enough: true, peak, trough, last, drawdown_pct: (last.index / peak.index - 1) * 100,
+    let low = points[0];
+    for (const point of points) if (point.index < low.index) low = point;
+    const netFlow = state.flows.filter(flow => flow.date > points[0].date && flow.date <= last.date)
+      .reduce((sum, flow) => sum + (flow.kind === "deposit" ? flow.amount_usd : -flow.amount_usd), 0);
+    return { points, missing, enough: true, peak, trough, last, low, net_flow_usd: netFlow, peak_usd: Math.max(...points.map(point => point.usd)), drawdown_pct: (last.index / peak.index - 1) * 100,
       recovery_pct: (last.index / trough.index - 1) * 100, estimated: points.some(point => point.estimated) };
+  }
+
+  // Where the account stands against the lowest point of its record: now, and if every planned stop is hit.
+  function lowPosition(result, riskPct) {
+    if (!result.enough) return null;
+    const now = result.last.index / result.low.index;
+    return { date: result.low.date, now_pct: (now - 1) * 100, after_pct: finite(riskPct) ? (now * (1 - riskPct / 100) - 1) * 100 : null };
+  }
+
+  // The performance record as one editable row per date: the valuation and that day's net external move in USD.
+  // A day with several moves or a non-USD one keeps them as they are (flow_locked); they are edited in 기록.
+  function performanceRows(state) {
+    const dates = [...new Set([...state.valuations.map(item => item.date), ...state.flows.map(item => item.date)])].sort();
+    return dates.map(date => {
+      const valuation = state.valuations.find(item => item.date === date);
+      const flows = state.flows.filter(item => item.date === date);
+      return { key: date, date, value: valuation?.value_usd ?? null, source: valuation?.source ?? null,
+        auto: valuation?.source === "auto" ? valuation.value_usd : valuation?.auto_usd ?? null,
+        flow: flows.reduce((sum, item) => sum + (item.kind === "deposit" ? item.amount_usd : -item.amount_usd), 0),
+        flow_locked: flows.length > 1 || flows.some(item => item.currency !== "USD") };
+    });
+  }
+
+  // Applies edited rows ({ key, date, value, flow }); a missing key is a removed row, a null key a new one.
+  function applyPerformanceRows(state, rows, makeId) {
+    const next = JSON.parse(JSON.stringify(state));
+    const original = new Map(performanceRows(state).map(row => [row.key, row]));
+    const kept = new Set(rows.map(row => row.key));
+    const dropFlows = new Set();
+    for (const [key, row] of original) if (!kept.has(key) && !row.flow_locked) dropFlows.add(key);
+    next.valuations = [];
+    const added = [];
+    for (const row of rows) {
+      const before = original.get(row.key) ?? null;
+      const date = day(row.date, "기록");
+      const saved = before ? state.valuations.find(item => item.date === before.key) : null;
+      if (finite(row.value)) {
+        if (saved && saved.value_usd === row.value && before.date === date) next.valuations.push(saved);
+        else {
+          const auto = before && before.date === date ? before.auto : null;
+          next.valuations.push(auto !== null && auto === row.value
+            ? { date, value_usd: row.value, source: "auto", price_basis: saved?.price_basis ?? null }
+            : { date, value_usd: row.value, source: "manual", ...(auto !== null ? { auto_usd: auto } : {}) });
+        }
+      }
+      const flow = finite(row.flow) ? row.flow : 0;
+      if (before?.flow_locked || (before && before.flow === flow && before.date === date)) continue;
+      if (before) dropFlows.add(before.key);
+      if (flow !== 0) added.push({ id: makeId(), date, kind: flow > 0 ? "deposit" : "withdrawal", currency: "USD", amount: Math.abs(flow),
+        note: state.flows.find(item => item.date === before?.key)?.note ?? "" });
+    }
+    next.flows = [...next.flows.filter(item => !dropFlows.has(item.date)), ...added];
+    return cleanState(next);
+  }
+
+  // The record with today's value as it stands now, for display; a value typed for today is kept.
+  function withToday(state, valuation, today) {
+    if (!valuation.complete || !(valuation.total_usd > 0)) return state;
+    if (state.valuations.some(item => item.date === today && item.source === "manual")) return state;
+    return { ...state, valuations: [...state.valuations.filter(item => item.date !== today), { date: today, value_usd: valuation.total_usd, source: "auto" }] };
   }
 
   // Manual past peak and trough: reference values only, not adjusted for external moves.
@@ -599,7 +668,8 @@ const portfolioCore = (() => {
   }
 
   return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, positions, cashBalances,
-    initialStop, highSinceEntry, stopCandidate, applyCandidate, tierQuantity, stopRisk, valuate, performance,
+    feedHigh, stopContext, stopCandidate, tierStop, tierQuantity, stopRisk, valuate, performance, lowPosition,
+    performanceRows, applyPerformanceRows, withToday,
     manualReference, recordValuation, orderQuantity, splitSchedule, projection, parseCsv, previewImport, applyImport, toCsv, keyOf };
 })();
 if (typeof module !== "undefined") module.exports = portfolioCore;
