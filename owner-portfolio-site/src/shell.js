@@ -1,11 +1,14 @@
-// Page shell for the private portfolio Site: the small set of builders portfolio.js expects, the two-view menu,
+// Page shell for the private portfolio Site: the small set of builders portfolio.js expects, the three-view menu,
 // the address bar state (?view=, ?id=) and the header search over the GSR watchlist and holdings.
 (() => {
   const main = document.getElementById("main");
   const nav = document.getElementById("navigation");
   const params = new URLSearchParams(location.search);
-  const views = { portfolio: { chosen: null }, orders: { chosen: null } };
-  let active = Object.hasOwn(views, params.get("view")) ? params.get("view") : "portfolio";
+  const views = { portfolio: { chosen: null }, orders: { chosen: null }, records: { chosen: null } };
+  // An address kept from before the order screens were joined still opens the orders.
+  const viewOf = name => name === "meritz" ? "orders" : Object.hasOwn(views, name ?? "") ? name : "portfolio";
+  let active = viewOf(params.get("view"));
+  const phone = matchMedia("(max-width:760px)");
   views[active].chosen = params.get("id");
 
   function el(tag, text, props) {
@@ -50,7 +53,15 @@
     for (const item of nav.querySelectorAll("button")) {
       if (item.dataset.view === active) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
     }
+    document.body.dataset.view = active;
+    // Every change redraws the view; the box or button in use (data-k) gets the cursor back where it was.
+    const used = document.activeElement, key = main.contains(used) ? used.dataset.k : null, plan = main.querySelector(".plan")?.scrollTop ?? 0;
+    const range = key && used.tagName === "INPUT" && used.type === "text" ? [used.selectionStart, used.selectionEnd] : null;
     main.replaceChildren(window.ownerPortfolio.views[active]());
+    const panel = main.querySelector(".plan");
+    if (panel && plan) panel.scrollTop = plan;
+    const again = key ? [...main.querySelectorAll("[data-k]")].find(node => node.dataset.k === key) : null;
+    if (again) { again.focus({ preventScroll: true }); if (range && again.type === "text") again.setSelectionRange(...range); }
   }
   function openView(view, changes = {}) {
     active = view;
@@ -69,7 +80,7 @@
   });
   window.addEventListener("popstate", () => {
     const url = new URL(location.href);
-    active = Object.hasOwn(views, url.searchParams.get("view")) ? url.searchParams.get("view") : "portfolio";
+    active = viewOf(url.searchParams.get("view"));
     views[active].chosen = url.searchParams.get("id");
     render();
   });
@@ -102,6 +113,7 @@
   form.addEventListener("submit", event => { event.preventDefault(); if (matches[0]) pick(matches[0]); });
   document.addEventListener("pointerdown", event => { if (!form.contains(event.target)) list.hidden = true; });
 
-  window.ownerPortfolio.connect({ el, div, button, select, check, notice, number, render, openView, views, active: () => active });
+  window.ownerPortfolio.connect({ el, div, button, select, check, notice, number, render, openView, views, active: () => active, narrow: () => phone.matches });
+  phone.addEventListener("change", render);
   render();
 })();

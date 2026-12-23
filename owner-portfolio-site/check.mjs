@@ -86,20 +86,23 @@ const quotes = new Map([["AAA", { price: 100 }], ["BBB", { price: 3000 }], ["CCC
   assert.equal(core.valuate(old, quotes, now).stale, true);
 }
 {
-  // Initial stop % and price recalculate each other; a price at or above the entry is refused.
-  near(core.initialStop(80, { pct: 10 }).price, 72);
-  near(core.initialStop(80, { price: 76 }).pct, 5);
-  assert.ok(core.initialStop(80, { price: 80 }).error);
-  // Candidates: ATR = high − ATR × multiple; trailing = high × (1 − %). Applying never lowers a saved stop.
-  const context = { high: { price: 120 }, atr: 4, atr_mult: 3, trail_pct: 10 };
-  near(core.stopCandidate({ mode: "atr" }, context), 108);
-  near(core.stopCandidate({ mode: "pct" }, context), 108);
-  near(core.stopCandidate({ mode: "atr", atr_mult: 2 }, { ...context, atr: 8 }), 104);
-  assert.equal(core.applyCandidate(108, 104), 108, "a larger ATR never lowers the stop");
-  assert.equal(core.applyCandidate(100, 104), 104);
-  // The entry-day high is excluded (it may precede the fill).
-  const daily = [["2026-11-02", 80, 130, 79, 82], ["2026-11-03", 82, 95, 81, 94], ["2026-11-04", 94, 99, 92, 98]];
-  assert.deepEqual(core.highSinceEntry(daily, "2026-11-02"), { price: 99, date: "2026-11-04" });
+  // Owner's sheet (2026-12-23): high since entry − 3 × ATR(20), high × 0.88, average cost × 0.92.
+  const position = { qty: 100, lot: 1, avg_price: 192.35, entry_date: "2026-11-02" };
+  const feed = { from: "2026-10-01", date: "2026-12-18", atr20: 9.65, highs: [["2026-10-20", 300], ["2026-11-02", 269.33], ["2026-12-18", 250]] };
+  const context = core.stopContext(position, { tiers: [] }, feed);
+  assert.deepEqual(context.high, { price: 269.33, date: "2026-11-02" }, "the entry day counts, an earlier high does not");
+  near(core.stopCandidate({ mode: "atr", atr_mult: 3 }, context), 240.38);
+  near(core.stopCandidate({ mode: "pct", pct: 12 }, context), 237.0104);
+  near(core.stopCandidate({ mode: "initial", pct: 8 }, context), 176.962);
+  assert.equal(core.feedHigh({ ...feed, from: "2026-11-03" }, "2026-11-02"), null, "bars that start after the entry cannot give the high");
+  // A calculated stop follows its inputs both ways; a typed price stays; without inputs the saved price is used and marked.
+  const plan = { tiers: [{ mode: "atr", atr_mult: 3, price: 200, qty_mode: "share", share: 50 }, { mode: "price", price: 230, qty_mode: "qty", qty: 30 }] };
+  near(core.stopRisk(position, 260, plan, context).loss, (260 - 240.38) * 50 + 30 * 30);
+  near(core.stopRisk(position, 260, plan, core.stopContext(position, plan, { ...feed, atr20: 12 })).tiers[0].stop, 233.33);
+  const missing = core.stopRisk(position, 260, plan, core.stopContext(position, plan, null));
+  assert.deepEqual([missing.tiers[0].stop, missing.tiers[0].from_saved], [200, true]);
+  // A typed high or ATR wins over the automatic one.
+  near(core.stopCandidate({ mode: "atr", atr_mult: 2 }, core.stopContext(position, { high: { price: 280, date: null }, atr_override: 10 }, feed)), 260);
 }
 {
   // Performance: a deposit-only day returns 0; a flow between valuations is estimated; interest is excluded by default.
@@ -131,6 +134,22 @@ const quotes = new Map([["AAA", { price: 100 }], ["BBB", { price: 3000 }], ["CCC
   near(dd.drawdown_pct, -10);
   near(dd.recovery_pct, 20);
   assert.equal(dd.trough.date, "2026-12-03");
+  // Where the account stands against its record low, now and if every stop is hit.
+  const low = core.lowPosition(dd, 10);
+  assert.equal(low.date, "2026-12-03");
+  near(low.now_pct, 20);
+  near(low.after_pct, 8);
+  // Editing the record: a changed value is manual and remembers the automatic one; going back restores it; a new flow is a USD move.
+  let ids = 0;
+  const recorded = core.cleanState({ ...core.emptyState(), valuations: [{ date: "2026-12-01", value_usd: 100, source: "auto" }, { date: "2026-12-02", value_usd: 120, source: "auto" }],
+    flows: [{ id: "k", date: "2026-12-01", kind: "deposit", currency: "KRW", amount: 1400, amount_usd: 1 }] });
+  const editRows = change => core.performanceRows(recorded).map(row => ({ key: row.key, date: row.date, value: row.value, flow: row.flow, ...change(row) }));
+  const changed = core.cleanState(core.applyPerformanceRows(recorded, editRows(row => row.date === "2026-12-02" ? { value: 130, flow: -20 } : {}), () => "n" + (++ids)));
+  assert.deepEqual([changed.valuations[1].value_usd, changed.valuations[1].source, changed.valuations[1].auto_usd], [130, "manual", 120]);
+  assert.deepEqual(changed.flows.map(item => [item.date, item.kind, item.currency, item.amount]).sort(), [["2026-12-01", "deposit", "KRW", 1400], ["2026-12-02", "withdrawal", "USD", 20]]);
+  const restored = core.cleanState(core.applyPerformanceRows(changed, core.performanceRows(changed).map(row => ({ key: row.key, date: row.date, value: row.auto ?? row.value, flow: row.flow })), () => "n" + (++ids)));
+  assert.deepEqual([restored.valuations[1].value_usd, restored.valuations[1].source], [120, "auto"]);
+  assert.deepEqual(core.applyPerformanceRows(recorded, editRows(() => ({})), () => "x").valuations, recorded.valuations, "untouched rows stay as they were");
   // No invented history: one valuation is not enough.
   assert.equal(core.performance(core.cleanState({ ...core.emptyState(), valuations: [{ date: "2026-12-01", value_usd: 100 }] })).enough, false);
   // Manual past peak/trough: edited reference values, separate from the index.
@@ -291,7 +310,7 @@ console.log("GSR read-only watchlist route passed.");
 // ---------- Private Site Worker ----------
 const { default: site } = await import(pathToFileURL(resolve("owner-portfolio-site/dist/server/index.js")));
 const siteDb = new DatabaseSync(":memory:");
-for (const file of ["0000_owner_portfolio.sql", "0001_meritz_fx.sql"])
+for (const file of ["0000_owner_portfolio.sql", "0001_meritz_fx.sql", "0002_meritz_orders.sql"])
   siteDb.exec((await readFile("owner-portfolio-site/drizzle/" + file, "utf8")).replaceAll("--> statement-breakpoint", ""));
 let gsrDown = false;
 // GSR answer override for failure checks: "redirect" (302 to another host), "opaque" (an opaque redirect), "forbidden" (403).
@@ -330,6 +349,7 @@ const routes = [
   ["저장 PUT /api/portfolio", "/api/portfolio", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: 0, state: core.emptyState() }) }, 200],
   ["CSV 가져오기 미리보기", "/api/portfolio/import", jsonBody({ kind: "cash", csv: "currency,amount\nUSD,1\n", version: 1 }), 200],
   ["CSV 내보내기", "/api/portfolio/export?kind=holdings", {}, 200], ["GSR 관심종목 GET /api/watchlist", "/api/watchlist", {}, 200],
+  ["고점·ATR GET /api/stop-inputs", "/api/stop-inputs", {}, 200],
 ];
 for (const [label, path, options, ok] of routes) {
   await expect("owner", label, path, options, ok);
@@ -353,8 +373,12 @@ const first = await (await call("owner", "/api/watchlist")).json();
 assert.equal(first.status, "ok");
 assert.deepEqual(first.items.map(item => [item.symbol, item.level?.pivot ?? null]).sort(), [["AAA", 105], ["BBB", null]]);
 assert.doesNotMatch(JSON.stringify(first), /CCC|someone/);
-assert.ok(gsrRequests.every(request => request.method === "GET" && request.url === "https://gsr.example.invalid/api/owner-watchlist"),
-  "the Site only ever sends GET to the read route");
+assert.ok(gsrRequests.every(request => request.method === "GET" && /^https:\/\/gsr\.example\.invalid\/api\/owner-watchlist(\/stop-inputs)?$/.test(request.url)),
+  "the Site only ever sends GET to the two read routes");
+// High and ATR come through as GSR gives them; a failure is an empty list with a status, never an error page.
+const feedReply = await (await call("owner", "/api/stop-inputs")).json();
+assert.deepEqual([feedReply.status, feedReply.items.map(item => [item.asset_id, item.atr20])], ["ok", [["us-research/NAS:AAA", 8.5]]]);
+await expect("owner", "고점·ATR POST", "/api/stop-inputs", { method: "POST", body: "{}" }, 405);
 assert.equal((await gsrCall("/api/favorites/levels", { method: "PUT", headers: asOwner, body: level(108.5, 95) })).status, 200);
 const second = await (await call("owner", "/api/watchlist")).json();
 assert.equal(bySymbol(second.items).AAA.level.pivot, 108.5);
@@ -400,8 +424,17 @@ const recovered = await (await call("owner", "/api/watchlist")).json();
 assert.equal(recovered.status, "ok");
 assert.equal(bySymbol(recovered.items).AAA.level.pivot, 108.5);
 assert.equal(gsrDb.prepare("SELECT COUNT(*) AS n FROM favorites").get().n, before);
+async function quietly(run) {
+  const real = console.warn;
+  console.warn = () => {};
+  try { return await run(); } finally { console.warn = real; }
+}
 const wrongSecret = await (await site.fetch(new Request("https://portfolio.example.invalid/api/watchlist",
   { headers: { "oai-authenticated-user-email": "owner@example.invalid" } }), { ...env, RADAR_WATCHLIST_READ_SECRET: "guess" })).json();
+gsrMode = "forbidden";
+const feedFailed = await quietly(() => call("owner", "/api/stop-inputs"));
+gsrMode = null;
+assert.deepEqual([feedFailed.status, (await feedFailed.json()).items], [200, []]);
 assert.deepEqual([wrongSecret.status, wrongSecret.error, wrongSecret.error_kind], ["error", "GSR 응답 403", "http"]);
 console.log("Access matrix passed:");
 const matrix = new Map();
@@ -433,66 +466,135 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
     for (const width of [1440, 390]) {
       account = "owner";
       const context = await browser.newContext({ viewport: { width, height: 900 } });
+      context.setDefaultTimeout(8000);
       const page = await context.newPage();
       const failures = [];
       page.on("pageerror", error => failures.push(error.message));
       await page.goto(origin + "/?view=portfolio");
-      await page.getByRole("heading", { name: "내 포트폴리오" }).first().waitFor();
-      await page.getByText(/GSR 관심종목 2개 · 갱신/).first().waitFor();
-      // FX for JPY, then the table sorts by USD value: BBB 300,000 JPY = 2,000 USD before AAA 1,000 USD (GSR closes).
+      const narrow = width === 390, menu = name => page.locator("#navigation").getByRole("button", { name, exact: true }).click();
+      const figure = (label, scope = page) => scope.locator(".fig").filter({ hasText: label });
+      // Pick a holding: any cell of its row on a wide screen; on a phone its line, then the button that opens the plan.
+      const pick = async symbol => {
+        if (!narrow) return page.getByRole("table", { name: "보유 종목" }).locator("tbody tr").filter({ hasText: symbol }).locator("td").nth(3).click();
+        await page.locator(".holding .fold-head").filter({ hasText: symbol }).click();
+        await page.getByRole("button", { name: "손절 계획 고치기" }).click();
+      };
+      const savePlan = async () => { await page.getByRole("button", { name: "손절 계획 저장" }).click(); await page.getByText(/손절 계획을 저장했습니다/).waitFor(); };
+      const summary = page.getByRole("region", { name: "계좌 요약" }), stopPlan = page.getByRole("region", { name: "손절 계획" });
+      await summary.waitFor();
+      await page.getByText(/GSR 관심종목 2개/).first().waitFor();
+      // FX for JPY, then the list sorts by USD value: BBB 300,000 JPY = 2,000 USD before AAA 1,000 USD (GSR closes).
+      await menu("기록");
       await page.getByRole("tab", { name: "환율" }).click();
       await page.locator("form.pf-form-row select").first().selectOption("JPY");
       await page.getByLabel("1 USD당 금액").fill("150");
       await page.getByRole("button", { name: "환율 저장" }).click();
       await page.getByText("JPY 환율을 저장했습니다.").waitFor();
-      assert.deepEqual(await page.locator('table[aria-label="보유 종목"] tbody tr td:first-child b').allTextContents(), ["BBB", "AAA"]);
-      await page.locator(".pf-kpi").filter({ hasText: "총 평가액" }).getByText("3,000.00 USD").waitFor();
-      // BBB 1st tier 2,800 JPY × 50 → 10,000 JPY ≈ 66.67 USD; the rest unassessed.
-      await page.locator('table[aria-label="보유 종목"] tbody tr').first().click();
-      await page.getByRole("heading", { name: "BBB 상세" }).waitFor();
-      await page.getByLabel("1차 스탑 가격").fill("2800");
-      await page.getByLabel("1차 수량").fill("50");
-      await page.getByRole("button", { name: "스탑 계획 저장" }).click();
-      await page.getByText("BBB 스탑 계획을 저장했습니다.").waitFor();
-      await page.locator(".pf-kpi").filter({ hasText: "스탑 위험" }).getByText("66.67 USD · 2.22%").waitFor();
-      await page.locator(".pf-kpi").filter({ hasText: "스탑 위험" }).getByText("미산정 2종목").waitFor();
-      await page.getByLabel("초기 손절 %").fill("10");
-      assert.equal(await page.getByLabel("초기 손절 가격").inputValue(), "2250");
+      await menu("포트폴리오");
+      const names = narrow ? page.locator(".holding .fold-left b") : page.getByRole("table", { name: "보유 종목" }).locator("tbody .name b");
+      await names.first().waitFor();
+      assert.deepEqual(await names.allTextContents(), ["BBB", "AAA"]);
+      await figure("총 평가액", summary).getByText("$3,000").waitFor();
+      await page.getByText(/^손절 없는 물량: BBB 100주, AAA 10주/).waitFor();
+      // BBB: a typed 1st stop of 2,800 JPY on 50% of the holding → 10,000 JPY ≈ 66.67 USD = 2.22%; the other half stays without a stop.
+      await pick("BBB");
+      await stopPlan.getByRole("heading", { name: "BBB 손절 계획" }).waitFor();
+      await stopPlan.getByRole("button", { name: /^직접 입력/ }).click();
+      await stopPlan.getByLabel("1차 가격").fill("2800");
+      await stopPlan.getByLabel("1차 보유 물량 대비 %").fill("50");
+      assert.equal(await stopPlan.getByLabel("1차 수량").inputValue(), "50");
+      await figure("모든 손절이 걸리면", summary).getByText("−2.22%").waitFor();
+      await savePlan();
+      // Typing a share count changes the share the other way; 33% of 100 is 33 whole shares.
+      await stopPlan.getByLabel("1차 수량").fill("40");
+      assert.equal(await stopPlan.getByLabel("1차 보유 물량 대비 %").inputValue(), "40");
+      await stopPlan.getByRole("button", { name: "33%" }).click();
+      assert.equal(await stopPlan.getByLabel("1차 수량").inputValue(), "33");
+      await page.getByRole("button", { name: "되돌리기" }).click();
+      assert.equal(await stopPlan.getByLabel("1차 수량").inputValue(), "50");
+      // AAA: the high since entry (125) and ATR(20) (8.5) come from GSR. Each tier has its own method and quantity.
+      await pick("AAA");
+      await stopPlan.getByRole("heading", { name: "AAA 손절 계획" }).waitFor();
+      assert.deepEqual([await stopPlan.getByLabel("매수 이후 고점").inputValue(), await stopPlan.getByLabel("ATR(20일)").inputValue()], ["125", "8.5"]);
+      await stopPlan.getByRole("button", { name: /ATR ×3 99\.50/ }).click();
+      await stopPlan.getByRole("button", { name: "50%", exact: true }).click();
+      await stopPlan.getByRole("button", { name: /매수가 대비 −8% 73\.60/ }).click();
+      await stopPlan.getByRole("button", { name: "남은 전부" }).click();
+      assert.equal(await stopPlan.getByLabel("2차 수량").inputValue(), "5");
+      // (100 − 99.5) × 5 + (100 − 73.6) × 5 = 134.5 USD, with BBB's 66.67: 201.17 of 3,000 = 6.71%.
+      await figure("모든 손절이 걸리면", summary).getByText("−6.71%").waitFor();
+      await figure("그때 남는 평가액", summary).getByText("$2,799").waitFor();
+      // The 1st tier folds to one line while the 2nd is edited; a bigger multiple moves its stop; 5% off the high (118.75) is already passed.
+      await stopPlan.getByRole("button", { name: "1차 고치기" }).click();
+      await stopPlan.getByLabel("1차 ATR 배수").fill("4");
+      await stopPlan.getByText("91.00", { exact: true }).waitFor();
+      await stopPlan.getByLabel("1차 스탑 방식").selectOption("pct");
+      await stopPlan.getByLabel("1차 하락률").fill("5");
+      await stopPlan.getByText("118.75", { exact: true }).waitFor();
+      await page.getByText(/이미 스탑 아래/).first().waitFor();
+      await stopPlan.getByLabel("1차 하락률").fill("30");
+      await stopPlan.getByText("87.50", { exact: true }).waitFor();
+      await savePlan();
       if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-portfolio-" + width + ".png", fullPage: true });
+      await page.reload();
+      await figure("모든 손절이 걸리면", summary).getByText("−8.71%").waitFor();
+      // Amounts instead of shares of the account.
+      await page.getByRole("group", { name: "손실 표시" }).getByRole("button", { name: "금액" }).click();
+      await page.getByText(narrow ? /손절 시 −\$194\.50/ : "−$194.50").first().waitFor();
+      // Performance is edited by hand and the automatic value can come back.
+      const perf = page.getByRole("region", { name: "성과" });
+      if (narrow) await perf.locator(".fold-head").click();
+      await perf.getByRole("button", { name: "직접 수정" }).click();
+      await perf.getByRole("button", { name: "기록 추가" }).click();
+      await perf.getByLabel(/새 기록 날짜|날짜$/).last().fill("2026-12-01");
+      await perf.getByLabel(/평가액\(\$\)$/).last().fill("2500");
+      await perf.getByRole("button", { name: "수정 마치기" }).click();
+      await perf.locator(".fig").getByText("+20.0%").first().waitFor();
+      await figure("저점 대비", summary).getByText("+9.6%").waitFor();
       // Orders from the GSR watchlist: AAA shows the confirmed pivot and defaults the new-share stop to the GSR stop.
-      await page.locator("#navigation").getByRole("button", { name: "주문 관리" }).click();
-      await page.getByRole("table", { name: "GSR 관심종목" }).getByRole("button", { name: "AAA 주문 계획" }).click();
-      await page.getByRole("heading", { name: "AAA 주문 계획" }).waitFor();
-      await page.getByText(/GSR 확정 피벗 108\.5 USD · 구조적 손절 95 USD/).waitFor();
-      assert.equal(await page.getByLabel("신규 물량 스탑").inputValue(), "95");
-      assert.equal(await page.getByLabel("지정가").inputValue(), "100");
-      await page.locator(".pf-banner").filter({ hasText: "증권사로 주문을 보내거나" }).waitFor();
-      // 10% of 3,000 USD at 100 USD → 3 shares; 4 slices refused; quantity 400 → 100 × 4.
-      await page.getByLabel("포트폴리오 대비 주문 비중(%)").fill("10");
-      await page.getByLabel("포트폴리오 대비 주문 비중(%)").dispatchEvent("change");
-      await page.locator(".pf-fact").filter({ hasText: "주문 수량" }).getByText("3주").waitFor();
-      await page.getByLabel("분할 횟수").fill("4");
-      await page.getByLabel("분할 횟수").dispatchEvent("change");
-      await page.getByLabel("분할 시간(분)").fill("20");
-      await page.getByLabel("분할 시간(분)").dispatchEvent("change");
-      await page.getByText("총 수량이 분할 횟수보다 적습니다.").waitFor();
-      await page.getByLabel("수량(주)").fill("400");
-      await page.getByLabel("수량(주)").dispatchEvent("change");
+      await menu("주문");
+      await page.getByRole("button", { name: "AAA 주문" }).click();
+      const order = page.getByRole("region", { name: "주문 입력" });
+      await order.getByRole("heading", { name: /^AAA/ }).waitFor();
+      await order.getByText(/확정 피벗 108\.50/).waitFor();
+      assert.equal(await order.getByLabel("손절가").inputValue(), "95");
+      assert.equal(await order.getByLabel("지정가").inputValue(), "100");
+      await order.getByText(/계획을 만들어도 주문은 나가지 않습니다/).waitFor();
+      // 11.5% of 3,000 USD at 100 USD → 3 whole shares, 10% in fact; the weight follows a new limit price; a typed quantity moves the weight.
+      const weight = order.getByLabel("계좌 비중(%)"), quantity = order.getByLabel("수량(주)");
+      await weight.fill("11.5");
+      assert.equal(await quantity.inputValue(), "3");
+      await order.getByText("1주 단위로 맞춰 3주, 실제 10.00%").waitFor();
+      await order.getByLabel("지정가").fill("50");
+      assert.equal(await quantity.inputValue(), "6");
+      await order.getByLabel("지정가").fill("100");
+      await quantity.fill("6");
+      assert.equal(await weight.inputValue(), "20");
+      await order.getByRole("button", { name: "5%", exact: true }).click();
+      assert.equal(await quantity.inputValue(), "1");
+      await quantity.fill("400");
+      // Buy 400 × (100 − 95) = 2,000 USD added risk on top of 261.17: 8.71% → 75.37%.
+      await order.locator(".kv").filter({ hasText: "모든 손절 시 손실" }).getByText("75.37%").waitFor();
+      await order.getByText("기록상 현금보다 큰 주문입니다. 수량을 줄이세요.").waitFor();
+      if (narrow) await order.locator(".fold-head").filter({ hasText: "분할" }).first().click();
+      await order.getByLabel("분할 횟수").fill("4");
+      await order.getByLabel("간격(분)").fill("5");
+      await order.locator(".fold-head").filter({ hasText: "분할 기록 직접 남기기" }).click();
       const slices = await page.locator('table[aria-label="분할 일정"] tbody tr').evaluateAll(trs => trs.map(tr => [...tr.cells].slice(1, 3).map(td => td.textContent)));
       assert.deepEqual(slices, [["09:30", "100주"], ["09:35", "100주"], ["09:40", "100주"], ["09:45", "100주"]]);
-      // Buy 400 × (100 − 95) = 2,000 USD added risk on top of 66.67.
-      await page.locator(".pf-kpi").filter({ hasText: "계좌 스탑 위험" }).getByText("66.67 USD → 2,066.67 USD").waitFor();
       if (process.env.RADAR_SHOTS) await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-orders-" + width + ".png", fullPage: true });
-      await page.getByRole("button", { name: "계획 저장" }).click();
-      await page.getByText("AAA 주문 계획을 저장했습니다.").waitFor();
+      await order.getByRole("button", { name: "메모로 저장" }).click();
+      await page.getByText("AAA 주문 메모를 저장했습니다.").waitFor();
       // Search switches the asset; nothing carries over.
       await page.locator("#search").fill("BBB");
       await page.locator("#search-results [role=option]").first().click();
-      await page.getByRole("heading", { name: "BBB 주문 계획" }).waitFor();
-      assert.equal(await page.getByLabel("수량(주)").inputValue(), "");
-      assert.equal(await page.getByLabel("지정가").inputValue(), "3000");
-      await page.locator(".pf-picker").getByRole("button", { name: "AAA" }).click();
-      assert.equal(await page.getByLabel("수량(주)").inputValue(), "400");
+      await order.getByRole("heading", { name: /^BBB/ }).waitFor();
+      assert.equal(await quantity.inputValue(), "");
+      assert.equal(await order.getByLabel("지정가").inputValue(), "3000");
+      await order.getByRole("button", { name: "종목 바꾸기" }).click();
+      await page.getByRole("button", { name: "AAA 주문" }).click();
+      assert.equal(await quantity.inputValue(), "400");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no page-wide sideways scroll");
       // Meritz panel with fictional relay replies: success, empty holdings, error (regression: stamp() was out of scope).
       const fxInfo = (stale = false) => ({ source: "ECB 일별 기준환율", via: "Frankfurter", kind: "daily", fetched_at: "2026-12-21T01:00:00Z",
         error: stale ? "환율 출처에 연결하지 못했습니다." : null, missing: [],
@@ -504,8 +606,8 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         buying_power: [{ currency: "USD", amount: 987.65 }], fx: fxInfo(),
         usd: { cash: 1334.5, holdings: 2156, total: 3490.5, partial: false, excluded_currencies: [], excluded_holdings: [] } } };
       await page.route("**/api/meritz", route => route.fulfill({ status: meritzReply.status, contentType: "application/json", body: JSON.stringify(meritzReply.body) }));
-      await page.goto(origin + "/?view=portfolio");
-      await page.getByRole("heading", { name: "내 포트폴리오" }).first().waitFor();
+      await page.goto(origin + "/?view=records");
+      await page.getByRole("heading", { name: "기록", exact: true }).waitFor();
       const meritz = page.locator(".pf-card").filter({ has: page.getByRole("heading", { name: "메리츠 해외주식 · 읽기 전용" }) });
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText(/^조회 \d/).waitFor();

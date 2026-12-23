@@ -128,7 +128,7 @@ function cleanWatch(body) {
   if (!body || !Array.isArray(body.items)) throw new Error("GSR 응답 형식이 올바르지 않습니다.");
   return body.items.slice(0, 500).map(item => ({
     asset_id: short(item.asset_id, 120), symbol: short(item.symbol, 40), name: short(item.name, 80), currency: short(item.currency, 3),
-    close: number(item.close), last_daily_date: short(item.last_daily_date, 10), data_stale: item.data_stale === true,
+    exchange: short(item.exchange, 8), close: number(item.close), last_daily_date: short(item.last_daily_date, 10), data_stale: item.data_stale === true,
     stage_label: short(item.stage_label, 40),
     level: item.level ? { pivot: number(item.level.pivot), stop: number(item.level.stop), pivot_kind: short(item.level.pivot_kind, 20),
       stop_kind: short(item.level.stop_kind, 20), ref_date: short(item.level.ref_date, 10), confirmed_at: short(item.level.confirmed_at, 30) } : null,
@@ -145,14 +145,14 @@ class GsrError extends Error {
   }
 }
 
-async function readGsr(env) {
+async function readGsr(env, path = "/api/owner-watchlist", clean = cleanWatch, timeoutMs = watchTimeoutMs) {
   const base = typeof env.RADAR_GSR_URL === "string" ? env.RADAR_GSR_URL.replace(/\/+$/, "") : "";
   if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base)) throw new GsrError("config", "GSR 주소 설정이 없습니다.");
   if (!env.RADAR_GSR_BYPASS_TOKEN || !env.RADAR_WATCHLIST_READ_SECRET) throw new GsrError("config", "GSR 읽기 권한 설정이 없습니다.");
   let response;
   try {
-    response = await (env.GSR_FETCH ?? fetch)(base + "/api/owner-watchlist", {
-      method: "GET", redirect: "manual", signal: AbortSignal.timeout(watchTimeoutMs),
+    response = await (env.GSR_FETCH ?? fetch)(base + path, {
+      method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs),
       headers: { "OAI-Sites-Authorization": "Bearer " + env.RADAR_GSR_BYPASS_TOKEN, Authorization: "Bearer " + env.RADAR_WATCHLIST_READ_SECRET },
     });
   } catch (error) {
@@ -174,7 +174,7 @@ async function readGsr(env) {
     throw new GsrError("format", "GSR 응답 형식이 올바르지 않습니다.", response.status);
   }
   try {
-    return cleanWatch(body);
+    return clean(body);
   } catch {
     throw new GsrError("format", "GSR 응답 형식이 올바르지 않습니다.", response.status);
   }
@@ -201,6 +201,27 @@ async function watchlist(request, env) {
   }
 }
 
+// Highs and ATR(20) for the stop calculator, read apart from the list so a failure here never hides it. Not stored:
+// on failure each tier falls back to the stop price saved with the plan. The answer names no holding to GSR.
+const dayText = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+function cleanStopInputs(body) {
+  if (!body || !Array.isArray(body.items)) throw new Error("GSR 응답 형식이 올바르지 않습니다.");
+  return body.items.slice(0, 500).map(item => ({ asset_id: short(item.asset_id, 120), from: dayText(item.from), date: dayText(item.date),
+    atr20: number(item.atr20), highs: (Array.isArray(item.highs) ? item.highs : []).slice(0, 1500)
+      .filter(entry => Array.isArray(entry) && dayText(entry[0]) && number(entry[1]) !== null).map(entry => [entry[0], entry[1]]) }))
+    .filter(item => item.asset_id && item.from && item.date);
+}
+async function stopInputs(request, env) {
+  if (request.method !== "GET") throw new HttpError(405, "읽기 전용입니다.");
+  try {
+    return json({ status: "ok", items: await readGsr(env, "/api/owner-watchlist/stop-inputs", cleanStopInputs, 25000) });
+  } catch (error) {
+    const failure = error instanceof GsrError ? error : new GsrError("internal", "GSR 조회 처리 오류");
+    console.warn("GSR stop inputs read failed", JSON.stringify({ kind: failure.kind, status: failure.status }));
+    return json({ status: "error", error: failure.message, error_kind: failure.kind, items: [] });
+  }
+}
+
 async function handler(request, env) {
   const url = new URL(request.url);
   const ownerEmail = addressOf(env.RADAR_OWNER_EMAIL);
@@ -210,8 +231,10 @@ async function handler(request, env) {
   if (email !== ownerEmail) throw new HttpError(404, "페이지를 찾을 수 없습니다.");
   if (url.pathname === "/api/portfolio" || url.pathname.startsWith("/api/portfolio/")) return portfolio(request, env, url);
   if (url.pathname === "/api/watchlist") return watchlist(request, env);
+  if (url.pathname === "/api/stop-inputs") return stopInputs(request, env);
   if (url.pathname === "/api/meritz" || url.pathname === "/api/meritz/status")
     return meritzHandler(request, env, url.pathname.endsWith("/status"));
+  if (url.pathname === "/api/orders" || url.pathname.startsWith("/api/orders/")) return ordersHandler(request, env, url.pathname.slice("/api/orders/".length));
   if (request.method !== "GET") throw new HttpError(405, "허용되지 않은 작업입니다.");
   if (url.pathname === "/") return staticResponse(page, "text/html; charset=utf-8", true);
   if (url.pathname === "/app.js") return staticResponse(script, "text/javascript; charset=utf-8");

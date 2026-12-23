@@ -8,11 +8,9 @@
 
   let app = null;
   const store = { status: "idle", locked: null, check: null, message: "", version: 0, state: null, updated: null, error: "", saving: false };
-  const ui = { selected: null, entry: "holdings", importKind: "holdings", csv: "", preview: null, importError: "", draft: null,
-    draftKey: null, notice: "", recorded: false };
-  const historyMemo = new Map();
+  const ui = { selected: null, expanded: null, planOpen: false, tier: 0, plans: {}, records: null, recordCount: 10, risk: "pct", unit: "pct", open: {},
+    entry: "holdings", importKind: "holdings", csv: "", preview: null, importError: "", notice: "", recorded: false };
   const txNames = { buy: "매수", sell: "매도", dividend: "배당", interest: "이자", fx: "환전", fee: "수수료" };
-  const tierModeNames = { price: "가격 직접", atr: "ATR 방식", pct: "트레일링 %", initial: "초기 손절" };
   const sliceNames = { filled: "체결", unfilled: "미체결", unsent: "미발주" };
 
   const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -49,6 +47,8 @@
         const [body, watch] = await Promise.all([request("/api/portfolio"), request("/api/watchlist").catch(error => ({
           status: "error", error: error.message, items: [], last_success_at: null }))]);
         store.watch = watch;
+        ui.plans = {}; ui.records = null;
+        loadFeed();
         Object.assign(store, { status: "ready", locked: false, version: body.version, state: body.state, updated: body.updated_at, error: "" });
       } catch (error) {
         Object.assign(store, { status: "error", error: error.message });
@@ -56,6 +56,14 @@
         rerender();
       }
     })();
+  }
+
+  // Highs and ATR(20) of the starred assets. They arrive after the page: the plan shows saved prices until then.
+  async function loadFeed() {
+    store.feed = null;
+    try { store.feed = await request("/api/stop-inputs"); }
+    catch (error) { store.feed = { status: "error", error: error.message, items: [] }; }
+    rerender();
   }
 
   function rerender() {
@@ -97,7 +105,7 @@
   // confirmed pivot/stop. GSR stays the only source; nothing here can change it. No live quotes.
   function watchRows() {
     return (store.watch?.items || []).map(item => ({ id: item.asset_id, symbol: item.symbol, name: item.name, currency: item.currency || "",
-      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, level: item.level, stage: item.stage_label }));
+      close: item.close, last_daily_date: item.last_daily_date, data_stale: item.data_stale === true, level: item.level, stage: item.stage_label, exchange: item.exchange }));
   }
   function catalogRow(item) {
     const rows = watchRows();
@@ -132,17 +140,17 @@
     if (!row || !finite(row.close)) return { price: null, source: "가격 없음", stale: false };
     return { price: row.close, date: row.last_daily_date || "날짜 없음", source: "GSR 저장 종가", stale: row.data_stale === true || watchFailed(), row };
   }
-  function quotes(state) {
+  function quotes(state, plans) {
+    const feeds = new Map((store.feed?.items || []).map(item => [item.asset_id, item]));
     const result = new Map();
-    for (const position of core.positions(state).list) result.set(position.key, quoteOf(position, state.position_plans[position.key]));
+    for (const position of core.positions(state).list) {
+      const row = catalogRow(position);
+      result.set(position.key, { row, ...quoteOf(position, plans[position.key]), feed: row ? feeds.get(row.id) ?? null : null });
+    }
     return result;
   }
-  function valuation(state = store.state) {
-    return core.valuate(state, quotes(state), Date.now());
-  }
-  // This Site has no price history: the highest high since entry and ATR(20) are entered by hand.
-  function bars() {
-    return [];
+  function valuation(state = store.state, plans = state.position_plans) {
+    return core.valuate(state, quotes(state, plans), Date.now(), plans);
   }
 
   // ---- Small builders.
@@ -159,9 +167,6 @@
   }
   function numberInput(value, attrs = {}) {
     return input(finite(value) ? String(value) : "", { inputmode: "decimal", ...attrs });
-  }
-  function choice(label, current, options, onChange) {
-    return app.select(label, current, options, onChange);
   }
   function kpi(label, value, flags = [], tone = "") {
     const node = app.div("pf-kpi" + (tone ? " " + tone : ""));
@@ -296,43 +301,532 @@
     return node;
   }
 
-  // ---- 내 포트폴리오
+  // ---- 포트폴리오 (design confirmed by the owner 2026-12-23)
+  const SVG = "http://www.w3.org/2000/svg";
+  const tierTitles = { atr: "ATR 스탑", pct: "고점 대비 %", initial: "매수가 대비 %", price: "직접 입력" };
+  const tierFields = { atr: ["ATR 배수", "배"], pct: ["하락률", "%"], initial: ["하락률", "%"], price: ["가격", ""] };
+  const tierDefaults = { atr: "3", pct: "12", initial: "8", price: "" };
+  const nearLimit = 5;
+
+  function el(tag, className, text, props) {
+    return app.el(tag, text, className ? { class: className, ...props } : props);
+  }
+  function box(className, ...children) {
+    const node = app.div(className);
+    node.append(...children.filter(child => child !== null && child !== undefined && child !== false));
+    return node;
+  }
+  function pair(label, value, className = "") {
+    return box("kv " + className, el("span", "", label), el("b", "", value));
+  }
+  function segment(label, current, options, onPick) {
+    const node = app.div("seg");
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-label", label);
+    for (const [key, caption] of options) node.append(app.button(caption, () => onPick(key), { "aria-pressed": String(key === current) }));
+    return node;
+  }
+  // Text boxes keep what is typed; every key redraws the numbers and the shell puts the cursor back (data-k).
+  function live(key, value, onInput, attrs = {}) {
+    const node = app.el("input", null, { type: "text", inputmode: "decimal", autocomplete: "off", "data-k": key, ...attrs });
+    node.value = value ?? "";
+    node.addEventListener(attrs.type === "date" ? "change" : "input", () => { onInput(node.value); app.render(); });
+    return node;
+  }
+  function labelled(label, control, unit = "", hint = "") {
+    const wrap = el("label", "fld", label);
+    wrap.append(box("fld-row", control, unit ? el("span", "", unit) : null));
+    if (hint) wrap.append(el("small", "", hint));
+    return wrap;
+  }
+  function chevron(open) {
+    const svg = document.createElementNS(SVG, "svg"), path = document.createElementNS(SVG, "path");
+    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "chev" + (open ? " open" : ""));
+    path.setAttribute("d", "M3 6l5 5 5-5");
+    svg.append(path);
+    return svg;
+  }
+  // A section that folds; on phones the key number stays visible in the folded line.
+  function fold(key, left, right, body, className = "") {
+    const open = ui.open[key] === true;
+    const head = app.button(null, () => { ui.open[key] = !open; app.render(); }, { class: "fold-head", "aria-expanded": String(open), "data-k": "fold-" + key });
+    const lead = el("span", "fold-left"), tail = el("span", "fold-right");
+    lead.append(...[left].flat()); tail.append(...[right].flat().filter(item => item !== null && item !== undefined));
+    head.append(lead, tail, chevron(open));
+    return box("fold " + className, head, open ? body() : null);
+  }
+
+  const sign = value => value < 0 ? "−" : "+";
+  function usd(value, unknown = "미산정") {
+    if (!finite(value)) return unknown;
+    const places = Math.abs(value) >= 1000 || Number.isInteger(value) ? 0 : 2;
+    return (value < 0 ? "−$" : "$") + Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places });
+  }
+  const signedUsd = value => (value < 0 ? "" : "+") + usd(value);
+  const percent = (value, places = 1) => finite(value) ? sign(value) + Math.abs(value).toFixed(places) + "%" : "—";
+  const plain = (value, places = 1) => finite(value) ? Number(value.toFixed(places)) + "%" : "—";
+  function stopText(value, code) {
+    if (!finite(value)) return "—";
+    const places = value >= 1000 ? 0 : digits(code);
+    return value.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places });
+  }
+  const editText = (value, code) => finite(value) ? String(Number(value.toFixed(digits(code) || 2))) : "";
+  const dayLabel = date => date ? Number(date.slice(5, 7)) + "월 " + Number(date.slice(8, 10)) + "일" : "";
+  const positive = value => finite(value) && value > 0;
+  const typed = value => { const parsed = toNumber(typeof value === "string" ? value.trim() : value); return positive(parsed) ? parsed : null; };
+
+  // ---- Stop plan drafts: what is typed, per holding, until it is saved.
+  function draftFrom(plan) {
+    const tiers = (plan?.tiers || []).filter(tier => tier.price !== null || tier.qty || tier.share).map(tier => {
+      const value = tier.mode === "atr" ? tier.atr_mult ?? plan.atr_mult ?? 3 : tier.mode === "pct" ? tier.pct ?? plan.trail_pct ?? 10
+        : tier.mode === "initial" ? tier.pct ?? plan.initial_pct : tier.price;
+      return { mode: tier.mode, value: value === null || value === undefined ? "" : String(value), by: tier.qty_mode,
+        amount: String((tier.qty_mode === "share" ? tier.share : tier.qty) ?? ""), saved: tier.price };
+    });
+    return { high: plan?.high ? String(plan.high.price) : null, high_date: plan?.high?.date ?? null, atr: finite(plan?.atr_override) ? String(plan.atr_override) : null,
+      price: plan?.price_override ? String(plan.price_override.price) : "", price_at: plan?.price_override?.as_of ?? null, tiers };
+  }
+  function planFrom(draft, saved) {
+    const price = typed(draft.price), high = typed(draft.high), kept = saved?.price_override;
+    return { ...saved, high: high === null ? null : { price: high, date: saved?.high?.price === high ? saved.high.date : null }, atr_override: typed(draft.atr),
+      atr_mult: saved?.atr_mult ?? 3, trail_pct: saved?.trail_pct ?? 10, initial_pct: saved?.initial_pct ?? null, method: saved?.method ?? "atr",
+      price_override: price === null ? null : { price, as_of: kept?.price === price ? kept.as_of : draft.price_at ??= nowStamp() },
+      tiers: draft.tiers.map(tier => {
+        const value = typed(tier.value), amount = toNumber(tier.amount);
+        return { mode: tier.mode, price: tier.mode === "price" ? value : tier.saved ?? null, atr_mult: tier.mode === "atr" ? value : null,
+          pct: tier.mode === "pct" || tier.mode === "initial" ? value : null, qty_mode: tier.by, qty: tier.by === "qty" && amount >= 0 ? amount : null,
+          share: tier.by === "share" && amount >= 0 ? amount : null };
+      }) };
+  }
+  const comparable = draft => JSON.stringify({ ...draft, high: draft.high || null, atr: draft.atr || null, price_at: null, high_date: null });
+  const draftOf = key => ui.plans[key] ??= draftFrom(store.state.position_plans[key]);
+  const dirty = key => ui.plans[key] !== undefined && comparable(ui.plans[key]) !== comparable(draftFrom(store.state.position_plans[key]));
+  function currentPlans(state) {
+    const plans = { ...state.position_plans };
+    for (const key of Object.keys(ui.plans)) if (dirty(key)) plans[key] = planFrom(ui.plans[key], state.position_plans[key]);
+    return plans;
+  }
+
+  function savePlan(row) {
+    const plan = planFrom(draftOf(row.key), store.state.position_plans[row.key]);
+    // An empty box would otherwise be saved as "no value" and silently turn into the default.
+    if (plan.tiers.some(tier => tier.mode !== "price" && (tier.mode === "atr" ? tier.atr_mult : tier.pct) === null)) {
+      ui.notice = "비어 있는 배수나 하락률을 채운 뒤 저장하세요."; app.render(); return;
+    }
+    const check = core.stopRisk(row, row.price, plan, core.stopContext(row, plan, row.quote.feed));
+    if (check.errors.length) { ui.notice = check.errors.join(" ") + " 저장하지 않았습니다."; app.render(); return; }
+    // The price worked out now is kept with the tier: it is used when GSR cannot be read next time.
+    plan.tiers.forEach((tier, index) => { const stop = check.tiers[index].stop; tier.price = stop === null ? null : Number(stop.toFixed(4)); });
+    save(next => { next.position_plans[row.key] = plan; }, row.symbol + " 손절 계획을 저장했습니다.").then(ok => {
+      if (ok) { delete ui.plans[row.key]; app.render(); }
+    });
+  }
+
   function portfolioView() {
     const blocked = gate("내 포트폴리오");
     if (blocked) return blocked;
     const state = store.state;
-    const value = valuation(state);
-    autoRecord(state, value);
-    const node = app.div("section analysis-page pf-page");
-    const head = app.div("pf-head");
-    head.append(app.el("h1", "내 포트폴리오", { class: "workspace-heading" }),
-      app.el("span", "본인 전용 · 위험 계산은 수동 장부 기준", { class: "pf-badge" }));
-    node.append(head);
-    const status = noticeLine();
-    if (status) node.append(status);
-    const watchLine = watchStatus();
-    if (watchLine) node.append(watchLine);
-    node.append(brokerPanel());
-    node.append(summary(value), cashStrip(value), performanceCard(state, value));
-    if (value.errors.length) node.append(app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")));
-    node.append(holdingsSplit(state, value), entrySection(state));
+    autoRecord(state, valuation(state));
+    const value = valuation(state, currentPlans(state));
+    const record = core.performance(core.withToday(state, value, today()));
+    const node = box("page");
+    const problems = [store.watch?.status === "ok" ? null : watchStatus(), store.feed?.status === "error"
+      ? app.notice("GSR에서 고점과 ATR을 가져오지 못했습니다: " + store.feed.error + ". 저장해 둔 스탑 가격으로 계산합니다.") : null,
+      value.errors.length ? app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")) : null].filter(Boolean);
+    node.append(...[noticeLine(), ...problems].filter(Boolean), summarySection(value, record));
+    if (!value.rows.length) {
+      node.append(box("empty", el("h2", "", "보유 종목"), el("p", "", "아직 보유 종목이 없습니다. 기록 화면에서 초기 보유나 거래를 넣으면 여기에 나옵니다."),
+        app.button("기록 화면 열기", () => app.openView("records"), { class: "btn primary" })));
+      return node;
+    }
+    const chosen = value.rows.find(row => row.key === ui.selected) ?? value.rows[0];
+    if (app.narrow()) node.append(holdingList(value), performanceSection(state, record), brokerCompare(value));
+    else {
+      const grid = box("pg", holdingTable(value, chosen), box("plan", stopPanel(chosen, value)), box("rest", performanceSection(state, record), brokerCompare(value)));
+      node.append(grid);
+    }
+    const dates = value.rows.map(row => row.quote.row?.last_daily_date).filter(Boolean).sort();
+    node.append(el("p", "foot", "가격은 " + (dates.length ? "GSR 저장 종가(" + dayLabel(dates.at(-1)) + ")" : "직접 입력한 값") + " 기준이며 실시간이 아닙니다."
+      + (store.watch?.status === "ok" ? " GSR 관심종목 " + store.watch.items.length + "개 · 갱신 " + stamp(store.watch.fetched_at) + "." : "")));
     return node;
   }
 
-  function summary(value) {
-    const strip = app.div("pf-kpis");
-    const missing = value.missing ? "가격·환율 누락 " + value.missing + "건 제외" : "";
-    const stale = value.stale ? "오래된 가격·환율 포함" : "";
-    const unassessed = value.unassessed_positions ? "미산정 " + value.unassessed_positions + "종목" : "";
-    const breached = value.breached_positions ? "스탑 이탈·미청산 " + value.breached_positions + "종목" : "";
-    strip.append(
-      kpi("총 평가액(USD)", money(value.total_usd), [missing, stale], value.complete && !value.stale ? "" : "pf-warn"),
-      kpi("주식 비중", share(value.equity_pct), [missing]),
-      kpi("스탑 위험(USD·계좌 대비)", money(value.risk_usd) + " · " + share(value.risk_pct), [unassessed, breached],
-        unassessed || breached ? "pf-warn" : ""),
-      kpi("위험 차감 후 평가액(USD)", money(value.after_risk_usd), [unassessed ? "미산정 물량 위험 미포함" : "", missing]),
-    );
-    return strip;
+  const lossText = (row, value, loss) => !finite(loss) || !row.fx.ok ? "미산정" : ui.risk === "pct" && value.total_usd > 0
+    ? "−" + (loss / row.fx.rate / value.total_usd * 100).toFixed(2) + "%" : usd(-loss / row.fx.rate);
+  // Shares with no counted stop: unassigned, without a price, or already below the stop (listed apart).
+  const uncovered = row => row.risk.errors.length ? row.qty : row.risk.unassessed_qty;
+  const nearest = row => row.price === null ? null : row.risk.tiers.filter(tier => tier.status === "ok").reduce((best, tier) => best === null || tier.stop > best ? tier.stop : best, null);
+  const gap = (stop, price) => (stop / price - 1) * 100;
+
+  function summarySection(value, record) {
+    const narrow = app.narrow();
+    const low = core.lowPosition(record, value.risk_pct);
+    const figure = (label, main, sub, className = "") => box("fig " + className, el("span", "", label), el("strong", "", main), sub ? el("small", "", sub) : null);
+    const section = el("section", "summary", null, { "aria-label": "계좌 요약" });
+    section.append(el("h1", "sr", "내 포트폴리오"), box("figs",
+      figure("총 평가액", usd(value.total_usd), "", "total"),
+      figure("모든 손절이 걸리면", "−" + (value.risk_pct ?? 0).toFixed(2) + "%", narrow ? usd(-value.risk_usd) : "(" + usd(-value.risk_usd) + ")", "risk"),
+      figure("그때 남는 평가액", usd(value.after_risk_usd)),
+      low ? figure("그때 " + dayLabel(low.date) + " 저점 대비", percent(low.after_pct), "지금은 " + percent(low.now_pct), low.after_pct < 0 ? "down" : "")
+        : figure("그때 저점 대비", "기록 부족", "평가액 기록이 이틀 이상 필요합니다", "none")));
+    if (value.rows.length && !(narrow && value.rows.length > 6)) section.append(weightBar(value));
+    const alerts = box("alerts");
+    const missing = value.rows.filter(row => uncovered(row) > 0).map(row => row.symbol + " " + app.number(uncovered(row)) + "주");
+    if (value.missing) alerts.append(el("span", "pill warn", "가격이나 환율이 없는 " + value.missing + "건은 총 평가액에서 빠져 있습니다"));
+    if (missing.length) alerts.append(el("span", "pill warn", "손절 없는 물량: " + missing.join(", ") + ". 위 손실에는 빠져 있습니다"));
+    else if (value.rows.length) alerts.append(el("span", "good", "보유 물량 전체에 손절이 있습니다"));
+    const hit = value.rows.filter(row => row.risk.breached_qty > 0).map(row => row.symbol);
+    if (hit.length) alerts.append(el("span", "down", "이미 스탑 아래: " + hit.join(", ")));
+    if (value.stale) alerts.append(el("span", "warn-text", "오래된 가격이나 환율이 섞여 있습니다"));
+    const close = value.rows.map(row => ({ row, stop: nearest(row) })).filter(item => item.stop !== null)
+      .map(item => ({ symbol: item.row.symbol, gap: gap(item.stop, item.row.price) })).filter(item => item.gap > -nearLimit).sort((a, b) => b.gap - a.gap);
+    if (value.rows.length) alerts.append(el("span", "", "손절에 가까운 종목: " + (close.slice(0, 3).map(item => item.symbol + "\u00a0" + percent(item.gap))
+      .concat(close.length > 3 ? [nearLimit + "% 이내 " + (close.length - 3) + "종목 더"] : []).join(", ") || "없음")));
+    section.append(alerts);
+    return section;
+  }
+
+  function weightBar(value) {
+    const parts = value.rows.filter(row => row.weight > 0).map(row => [row.symbol, row.weight, row.name || row.symbol]);
+    const cash = value.total_usd > 0 ? value.cash_usd / value.total_usd * 100 : 0;
+    const bar = el("div", "bar" + (parts.length > 6 ? " many" : ""), null, { role: "img",
+      "aria-label": "계좌 구성: " + parts.map(([, weight, name]) => name + " " + plain(weight)).concat("현금 " + plain(cash)).join(", ") });
+    const from = [0x1b, 0x2f, 0x52], to = [0xc3, 0xd4, 0xf0];
+    parts.forEach(([symbol, weight], index) => {
+      const mix = parts.length > 1 ? index / (parts.length - 1) : 0;
+      const part = el("div", mix < 0.5 ? "" : "light", symbol);
+      part.style.flexGrow = String(weight);
+      part.style.background = "rgb(" + from.map((start, at) => Math.round(start + (to[at] - start) * mix)).join(",") + ")";
+      bar.append(part);
+    });
+    if (cash > 0) { const part = el("div", "cash", "현금"); part.style.flexGrow = String(cash); bar.append(part); }
+    return bar;
+  }
+
+  const riskSwitch = () => box("switch", el("span", "", "손실 표시"), segment("손실 표시 단위", ui.risk, [["pct", "%"], ["usd", "금액"]], key => { ui.risk = key; app.render(); }));
+  const twoLines = (top, bottom, className = "") => box("two " + className, el("b", "", top), el("small", "", bottom));
+  const toneOf = value => !finite(value) ? "" : value < 0 ? "down" : "up";
+  const shareText = (qty, all) => plain(qty / all * 100);
+  function pick(key) {
+    ui.selected = key; ui.tier = 0;
+    app.render();
+  }
+  function tierCell(row, value, tier) {
+    if (!tier || !tier.qty) return "";
+    if (tier.stop === null) return twoLines("가격 없음", shareText(tier.qty, row.qty), "warn-text");
+    return twoLines(tier.status === "breached" ? "스탑 아래" : lossText(row, value, tier.loss), stopText(tier.stop, row.currency) + ", "
+      + (tier.qty === row.qty ? "전량" : Math.round(tier.qty / row.qty * 100) + "%"), tier.status === "breached" ? "down" : "");
+  }
+  const leftText = row => row.risk.errors.length ? "보유량 초과" : uncovered(row) > 0 ? shareText(uncovered(row), row.qty) + " 미설정" : "";
+  const totalLoss = (row, value) => row.risk.errors.length ? "배정 오류" : row.risk.loss > 0 ? lossText(row, value, row.risk.loss) : "손절 없음";
+
+  function holdingTable(value, chosen) {
+    const section = el("section", "hold", null, { "aria-label": "보유 종목" });
+    const tableNode = el("table", "t", null, { "aria-label": "보유 종목" });
+    const head = app.el("tr"), thead = app.el("thead"), tbody = app.el("tbody"), foot = app.el("tr"), tfoot = app.el("tfoot");
+    for (const caption of ["종목", "평가액, 비중", "손익($)", "1차 손실", "2차 손실", "3차 손실", "4차 손실", "모두 걸리면"]) head.append(el("th", "", caption, { scope: "col" }));
+    thead.append(head);
+    for (const row of value.rows) {
+      const tr = el("tr", row.key === chosen.key ? "on" : "");
+      const name = app.button(null, event => { event.stopPropagation(); pick(row.key); }, { class: "name", "aria-pressed": String(row.key === chosen.key), "data-k": "row-" + row.key });
+      const sub = el("small", "");
+      sub.append(el("span", "cut", row.name || row.currency), el("span", "", app.number(row.qty) + "주"));
+      name.append(el("b", "", row.symbol), sub);
+      const th = app.el("th", null, { scope: "row" });
+      th.append(name);
+      const cells = [twoLines(row.value_usd === null ? (row.price === null ? "가격 없음" : "환율 없음") : usd(row.value_usd), plain(row.weight)),
+        finite(row.gain_usd) ? twoLines(signedUsd(row.gain_usd).replace("$", ""), percent(row.gain_pct), toneOf(row.gain_usd)) : "—",
+        ...[0, 1, 2, 3].map(index => tierCell(row, value, row.risk.tiers[index])), twoLines(totalLoss(row, value), leftText(row), "risk")];
+      tr.append(th, ...cells.map(cell => { const td = app.el("td"); td.append(cell); return td; }));
+      tr.addEventListener("click", () => pick(row.key));
+      tbody.append(tr);
+    }
+    const gains = value.rows.reduce((sum, row) => sum + (row.gain_usd ?? 0), 0);
+    foot.append(el("th", "", "합계", { scope: "row" }), el("td", "", usd(value.equity_usd)), el("td", toneOf(gains), signedUsd(gains).replace("$", "")),
+      el("td", "", "", { colspan: "4" }), el("td", "risk", ui.risk === "pct" ? "−" + (value.risk_pct ?? 0).toFixed(2) + "%" : usd(-value.risk_usd)));
+    tfoot.append(foot);
+    tableNode.append(thead, tbody, tfoot);
+    section.append(box("section-head", el("h2", "", "보유 종목"), riskSwitch()), box("scroll", tableNode),
+      el("p", "hint", "차수 칸의 위는 현재가에서 스탑까지의 손실, 아래는 스탑 가격과 보유 물량 중 비율입니다. 손실 %는 총 평가액 대비입니다. 줄을 누르면 그 종목의 손절 계획이 열립니다."));
+    return section;
+  }
+
+  function holdingList(value) {
+    const section = el("section", "hold", null, { "aria-label": "보유 종목" });
+    section.append(box("section-head", el("h2", "", "보유 종목"), riskSwitch()));
+    for (const row of value.rows) {
+      const open = ui.expanded === row.key;
+      const left = el("span", "fold-left"), right = el("span", "fold-right");
+      left.append(el("b", "", row.symbol), el("small", "", " " + app.number(row.qty) + "주, 비중 " + plain(row.weight)),
+        el("small", "line " + toneOf(row.gain_usd), finite(row.gain_usd) ? signedUsd(row.gain_usd).replace("$", "") + " (" + percent(row.gain_pct) + ")" : "손익 미산정"));
+      right.append(el("b", "", row.value_usd === null ? "가격 없음" : usd(row.value_usd)),
+        el("small", "line risk", row.risk.loss > 0 ? "손절 시 " + totalLoss(row, value) : totalLoss(row, value)));
+      const head = app.button(null, () => { ui.expanded = open ? null : row.key; ui.planOpen = false; ui.selected = row.key; ui.tier = 0; app.render(); },
+        { class: "fold-head", "aria-expanded": String(open), "data-k": "row-" + row.key });
+      head.append(left, right, chevron(open));
+      const item = box("fold holding" + (open ? " on" : ""), head);
+      if (open) {
+        const body = app.div("holding-body"), close = nearest(row);
+        body.append(pair("가장 가까운 손절까지", close === null ? "없음" : percent(gap(close, row.price)), close !== null && gap(close, row.price) > -nearLimit ? "risk" : ""));
+        row.risk.tiers.forEach((tier, index) => {
+          if (tier.qty) body.append(pair(index + 1 + "차 " + stopText(tier.stop, row.currency) + ", " + app.number(tier.qty) + "주 (" + shareText(tier.qty, row.qty) + ")",
+            tier.status === "breached" ? "스탑 아래" : tier.stop === null ? "가격 없음" : lossText(row, value, tier.loss), tier.status === "breached" ? "down" : ""));
+        });
+        if (leftText(row)) body.append(el("b", "warn-text", row.risk.errors.length ? row.risk.errors.join(" ")
+          : app.number(uncovered(row)) + "주 (" + shareText(uncovered(row), row.qty) + ") 미설정"));
+        body.append(app.button(ui.planOpen ? "손절 계획 접기" : "손절 계획 고치기", () => { ui.planOpen = !ui.planOpen; app.render(); }, { class: "btn line-blue", "aria-expanded": String(ui.planOpen) }));
+        item.append(body);
+        if (ui.planOpen) item.append(stopPanel(row, value));
+      }
+      section.append(item);
+    }
+    return section;
+  }
+
+  // ---- Stop plan of one holding: tiers 1 to 4, each with its own method, value and quantity. Plans, not broker orders.
+  function stopPanel(row, value) {
+    const draft = draftOf(row.key), context = row.context, code = row.currency, risk = row.risk;
+    const panel = el("section", "stop", null, { "aria-label": "손절 계획" });
+    const title = app.div("");
+    title.append(el("h2", "", row.symbol + " 손절 계획"), el("p", "", (row.name ? row.name + " " : "") + app.number(row.qty) + "주, 평균 " + stopText(row.avg_price, code) + (code === "USD" ? "" : " " + code)));
+    panel.append(box("stop-head", title, app.button("주문하기", () => openOrders(row.quote.row ? row.quote.row.id : row.key), { class: "link" })));
+
+    const covered = risk.tiers.filter(tier => tier.status === "ok").reduce((sum, tier) => sum + tier.qty, 0);
+    const track = app.div("track"), done = app.div("");
+    done.style.width = Math.min(100, covered / row.qty * 100) + "%";
+    track.append(done);
+    panel.append(box("cover", box("kv strong", el("b", "", "손절이 걸린 물량 " + plain(covered / row.qty * 100, 0)), el("span", "", app.number(covered) + " / " + app.number(row.qty) + "주")), track));
+    if (row.price !== null) panel.append(scale(row, risk));
+
+    const hint = (auto, own) => own !== null && own.trim() !== "" ? "직접 입력, 지우면 자동" : auto ? auto : "자동 값 없음, 직접 적으세요";
+    panel.append(box("grid2",
+      labelled("매수 이후 고점", live("high", draft.high ?? editText(context.auto_high?.price, code), next => { draft.high = next; },
+        { "aria-label": "매수 이후 고점", placeholder: editText(context.auto_high?.price, code) }), "", hint(context.auto_high ? "자동, " + dayLabel(context.feed_date) + "까지" : "", draft.high)),
+      labelled("ATR(20일)", live("atr", draft.atr ?? editText(context.auto_atr, code), next => { draft.atr = next; },
+        { "aria-label": "ATR(20일)", placeholder: editText(context.auto_atr, code) }), "", hint(context.auto_atr !== null ? "자동, 고칠 수 있음" : "", draft.atr))));
+    if (!row.quote.feed && store.feed?.status === "ok") panel.append(el("p", "hint", row.quote.row ? "GSR에 이 종목의 저장된 일봉이 없습니다."
+      : "GSR 관심종목에 별표하면 현재가, 고점, ATR이 자동으로 채워집니다."));
+    if (row.price === null || row.quote.source === "수동 입력" || ui.open.price) {
+      panel.append(labelled("현재가 직접 입력", live("price", draft.price, next => { draft.price = next; draft.price_at = null; }, { "aria-label": "현재가 직접 입력" }), "",
+        "비우면 GSR 저장 종가를 씁니다"));
+    } else panel.append(app.button("현재가 직접 입력", () => { ui.open.price = true; app.render(); }, { class: "link small" }));
+
+    const list = app.div("tiers");
+    const used = () => draft.tiers.reduce((sum, tier, index) => sum + (risk.tiers[index]?.qty || 0), 0);
+    draft.tiers.forEach((tier, index) => list.append(index === ui.tier ? openTier(row, value, draft, index) : closedTier(row, value, index)));
+    panel.append(list);
+
+    const left = row.qty - used();
+    if (left > 1e-9) panel.append(el("p", "warn-text strong", app.number(left) + "주가 아직 남아 있습니다."));
+    if (left < -1e-9) panel.append(el("p", "down strong", "보유량보다 " + app.number(-left) + "주 많습니다. 수량을 줄이세요.", { role: "alert" }));
+    if (draft.tiers.length < 4 && left > 1e-9) {
+      const options = app.div("grid2 adds");
+      for (const mode of ["atr", "pct", "initial", "price"]) {
+        const base = typed(tierDefaults[mode]);
+        const candidate = mode === "price" ? null : core.stopCandidate({ mode, atr_mult: mode === "atr" ? base : null, pct: base }, context);
+        const button = app.button(null, () => {
+          draft.tiers.push({ mode, value: tierDefaults[mode], by: "qty", amount: String(left), saved: null });
+          ui.tier = draft.tiers.length - 1;
+          app.render();
+        }, { class: "add" });
+        button.append(el("small", "", { atr: "ATR ×" + tierDefaults.atr, pct: "고점 대비 −" + tierDefaults.pct + "%", initial: "매수가 대비 −" + tierDefaults.initial + "%", price: "직접 입력" }[mode]),
+          el("b", "", mode === "price" ? "가격 적기" : candidate === null ? "값 입력 필요" : stopText(candidate, code)));
+        options.append(button);
+      }
+      panel.append(box("add-block", el("b", "", draft.tiers.length + 1 + "차 추가"), options));
+    } else if (draft.tiers.length < 4 && Math.abs(left) <= 1e-9) {
+      panel.append(el("p", "hint", "보유 물량을 모두 배정했습니다. " + (draft.tiers.length + 1) + "차를 더하려면 다른 차수의 물량을 줄이세요."));
+    }
+    if (draft.tiers.length > 1) panel.append(app.button("수량 똑같이 나누기", () => {
+      const lots = Math.floor(row.qty / row.lot), count = draft.tiers.length;
+      draft.tiers.forEach((tier, index) => { tier.by = "qty"; tier.amount = String((Math.floor(lots / count) + (index < lots % count ? 1 : 0)) * row.lot); });
+      app.render();
+    }, { class: "btn" }));
+
+    const total = risk.loss > 0 && row.fx.ok ? risk.loss / row.fx.rate : null;
+    panel.append(pair("손절 시 예상 손실", total === null ? "손절 없음" : "−" + (total / value.total_usd * 100).toFixed(2) + "% (" + usd(-total) + ")", "sum risk"));
+    if (dirty(row.key)) {
+      const saveButton = app.button(store.saving ? "저장 중" : "손절 계획 저장", () => savePlan(row), { class: "btn primary" });
+      saveButton.disabled = store.saving;
+      panel.append(box("actions sticky", saveButton, app.button("되돌리기", () => { delete ui.plans[row.key]; ui.tier = 0; app.render(); }, { class: "btn" })));
+    }
+    panel.append(el("p", "hint", "직접 관리하는 계획입니다. 증권사에 접수된 손절 주문이 아닙니다."));
+    return panel;
+  }
+
+  // Where the stops, the average cost and the price sit on one line.
+  function scale(row, risk) {
+    const stops = risk.tiers.filter(tier => tier.status === "ok").map(tier => tier.stop);
+    const low = Math.min(row.avg_price, row.price, ...stops), high = Math.max(row.avg_price, row.price);
+    const at = value => 6 + 88 * (value - low) / (high - low || 1);
+    const node = el("div", "scale", null, { role: "img", "aria-label": "손절가, 평균 매수가, 현재가의 위치" });
+    const put = (className, left, text) => { const part = el("div", className, text); part.style.left = left + "%"; node.append(part); return part; };
+    node.append(app.div("axis"));
+    if (stops.length) put("span", at(Math.min(...stops))).style.width = at(row.price) - at(Math.min(...stops)) + "%";
+    for (const stop of stops) put("mark", at(stop));
+    put("avg", at(row.avg_price)); put("avg-text", at(row.avg_price), "평균");
+    put("now", at(row.price)); put("now-text", Math.min(84, Math.max(16, at(row.price))), "현재 " + stopText(row.price, row.currency));
+    return node;
+  }
+
+  function closedTier(row, value, index) {
+    const tier = row.risk.tiers[index];
+    const button = app.button(null, () => { ui.tier = index; app.render(); }, { class: "tier-shut", "aria-expanded": "false", "aria-label": index + 1 + "차 고치기" });
+    const middle = el("span", "fold-left");
+    middle.append(el("b", "", stopText(tier.stop, row.currency)), el("small", "", tier.qty ? " " + app.number(tier.qty) + "주 (" + shareText(tier.qty, row.qty) + ")" : ""));
+    button.append(el("b", "", index + 1 + "차"), middle, el("b", tier.status === "breached" ? "down" : "risk",
+      tier.status === "breached" ? "스탑 아래" : !tier.qty ? "수량 없음" : lossText(row, value, tier.loss)), chevron(false));
+    return button;
+  }
+
+  function openTier(row, value, draft, index) {
+    const tier = draft.tiers[index], result = row.risk.tiers[index], code = row.currency, label = index + 1 + "차";
+    const node = el("div", "tier", null, { role: "group", "aria-label": label + " 손절" });
+    const method = app.select(label + " 스탑 방식", tier.mode, Object.entries(tierTitles), mode => {
+      tier.value = mode === "price" ? editText(result.stop, code) : tierDefaults[mode];
+      tier.mode = mode; tier.saved = null;
+      app.render();
+    }, false);
+    node.append(box("tier-head", el("b", "", label), method, app.button("삭제", () => { draft.tiers.splice(index, 1); ui.tier = Math.max(0, index - 1); app.render(); },
+      { class: "quiet", "aria-label": label + " 삭제" })));
+    const [field, unit] = tierFields[tier.mode];
+    const shown = app.div("tier-price");
+    shown.append(el("b", "", result.stop === null ? "값 입력 필요" : stopText(result.stop, code)), el("small", result.status === "breached" ? "down" : "",
+      result.stop === null || row.price === null ? "" : result.status === "breached" ? "현재가가 이미 스탑 아래" : percent(gap(result.stop, row.price)) + (result.from_saved ? ", 저장해 둔 값" : "")));
+    node.append(box("grid2 end", labelled(field, live("tier-value", tier.value, next => { tier.value = next; }, { "aria-label": label + " " + field }), unit || (code === "USD" ? "$" : code)), shown));
+
+    const actual = result.qty / row.qty * 100;
+    const setShare = next => { tier.by = "share"; tier.amount = next; };
+    const others = row.risk.tiers.reduce((sum, item, at) => sum + (at === index ? 0 : item.qty), 0);
+    node.append(box("grid2",
+      labelled("보유 물량 대비", live("tier-share", tier.by === "share" ? tier.amount : tier.amount === "" ? "" : String(Number(actual.toFixed(1))), setShare, { "aria-label": label + " 보유 물량 대비 %" }), "%"),
+      labelled("수량", live("tier-qty", tier.by === "qty" ? tier.amount : result.qty ? String(result.qty) : "", next => { tier.by = "qty"; tier.amount = next; }, { "aria-label": label + " 수량" }), "주")));
+    const wanted = tier.by === "share" ? typed(tier.amount) : null;
+    if (wanted !== null && Math.abs(wanted - actual) >= 0.05) node.append(el("p", "hint", result.qty
+      ? row.lot + "주 단위로 맞춰 " + app.number(result.qty) + "주, 실제 " + shareText(result.qty, row.qty) : row.lot + "주보다 작은 비중입니다"));
+    const quick = el("div", "quick", null, { role: "group", "aria-label": label + " 물량 빠르게 고르기" });
+    for (const amount of ["25", "33", "50"]) quick.append(app.button(amount + "%", () => { setShare(amount); app.render(); },
+      { "aria-pressed": String(tier.by === "share" ? tier.amount === amount : Math.abs(actual - Number(amount)) < 1e-9) }));
+    quick.append(app.button("남은 전부", () => { tier.by = "qty"; tier.amount = String(Math.max(0, row.qty - others)); app.render(); }));
+    node.append(quick, pair("걸리면 손실", result.stop === null || result.status === "breached" ? "—" : !result.qty ? "수량을 정하세요" : lossText(row, value, result.loss), "risk"));
+    return node;
+  }
+
+  // ---- 성과: the flow-adjusted record in % and USD, editable by the owner.
+  function performanceSection(state, record) {
+    const narrow = app.narrow();
+    const unit = segment("성과 표시 단위", ui.unit, [["pct", "%"], ["usd", "금액"]], key => { ui.unit = key; app.render(); });
+    const edit = ui.records ? app.button(store.saving ? "저장 중" : "수정 마치기", saveRecords, { class: "btn dark" })
+      : app.button("직접 수정", () => { ui.records = core.performanceRows(state).map(recordDraft); ui.recordCount = 10; app.render(); }, { class: "btn" });
+    const body = () => box("perf", narrow ? box("perf-tools", unit, edit) : null, record.enough ? performanceFigures(record) : el("p", "", "평가액 기록이 이틀 이상 있어야 성과를 계산할 수 있습니다. 모든 가격과 환율이 있으면 하루 한 번 자동으로 기록됩니다."),
+      record.estimated ? el("p", "hint", "입출금 직전 평가액이 없는 구간은 근사값입니다.") : null,
+      record.missing.length ? el("p", "warn-text", "USD 환산값이 없는 기록이 있어 성과가 정확하지 않습니다: " + record.missing.join(", ")) : null, ui.records ? recordEditor(state) : null);
+    if (narrow) {
+      const last = record.enough ? [el("b", toneOf(record.last.index - 100), percent(record.last.index - 100) + " " + signedUsd(record.last.usd))] : ["기록 부족"];
+      const node = el("section", "", null, { "aria-label": "성과" });
+      node.append(fold("perf", el("h2", "", "성과"), last, body));
+      return node;
+    }
+    const section = el("section", "", null, { "aria-label": "성과" });
+    section.append(box("section-head", el("h2", "", "성과"), box("perf-tools", unit, edit)), body());
+    return section;
+  }
+
+  function performanceFigures(record) {
+    const first = record.points[0], last = record.last, gain = last.index - 100, down = last.usd - record.peak_usd;
+    const figure = (label, ...parts) => { const strong = el("strong"); strong.append(...parts); return box("fig", el("span", "", label), strong); };
+    const figures = box("figs small", figure(dayLabel(first.date) + "부터", el("span", toneOf(gain), percent(gain)), " ", el("span", toneOf(last.usd), signedUsd(last.usd))),
+      figure("고점 대비", record.drawdown_pct > -0.05 ? "고점" : percent(record.drawdown_pct) + (down < -0.5 ? " (" + usd(down) + ")" : "")),
+      figure(record.net_flow_usd < 0 ? "중간 출금" : "중간 입금", usd(Math.abs(record.net_flow_usd))));
+    const pick = point => ui.unit === "usd" ? point.usd : point.index - 100;
+    const values = record.points.map(pick), low = Math.min(0, ...values), high = Math.max(0, ...values);
+    const start = Date.parse(first.date), span = Date.parse(last.date) - start || 1;
+    const y = value => 100 - 90 * (value - low) / (high - low || 1);
+    const svg = document.createElementNS(SVG, "svg"), zero = document.createElementNS(SVG, "line"), line = document.createElementNS(SVG, "polyline");
+    svg.setAttribute("viewBox", "0 0 520 110"); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("role", "img"); svg.setAttribute("class", "chart");
+    svg.setAttribute("aria-label", first.date + "부터 " + last.date + "까지의 성과, 기록 " + record.points.length + "개");
+    for (const [key, item] of Object.entries({ x1: 0, x2: 520, y1: y(0), y2: y(0) })) zero.setAttribute(key, String(item));
+    line.setAttribute("points", record.points.map((point, index) => ((Date.parse(point.date) - start) / span * 520).toFixed(1) + "," + y(values[index]).toFixed(1)).join(" "));
+    svg.append(zero, line);
+    return box("perf-main", figures, box("chart-box", el("small", "", ui.unit === "usd" ? signedUsd(high) : percent(high)), svg,
+      box("kv", el("small", "", dayLabel(first.date)), el("small", "", dayLabel(last.date)))));
+  }
+
+  const recordDraft = row => ({ key: row.key, date: row.date, value: row.value === null ? "" : String(row.value), flow: String(Number(row.flow.toFixed(2))),
+    auto: row.auto, source: row.source, locked: row.flow_locked, start: row });
+  function recordEditor(state) {
+    const node = app.div("editor");
+    const rows = ui.records;
+    node.append(box("rec rec-head", el("span", "", "날짜"), el("span", "", "평가액($)"), el("span", "", "입출금($)"), el("span", "", "기록"), el("span", "", "")));
+    const hidden = Math.max(0, rows.length - ui.recordCount);
+    if (hidden) node.append(app.button("이전 기록 " + hidden + "개 더 보기", () => { ui.recordCount += 30; app.render(); }, { class: "btn" }));
+    rows.slice(hidden).forEach((row, at) => {
+      const index = hidden + at, name = row.date || "새 기록";
+      const own = row.auto === null || toNumber(row.value) !== row.auto;
+      const tag = row.key === null ? "직접 추가" : row.value === "" ? "입출금만" : row.auto !== null && own ? "수정함" : row.auto !== null ? "자동" : "직접";
+      const flow = live("rec-flow-" + index, row.flow, next => { row.flow = next; }, { "aria-label": name + " 입출금($)" });
+      if (row.locked) { flow.disabled = true; flow.title = "여러 건이거나 외화라 기록 화면에서 고칩니다"; }
+      node.append(box("rec", live("rec-date-" + index, row.date, next => { row.date = next; }, { type: "date", "aria-label": name + " 날짜" }),
+        live("rec-value-" + index, row.value, next => { row.value = next; }, { "aria-label": name + " 평가액($)" }), flow,
+        el("span", tag === "수정함" || tag === "직접 추가" ? "blue" : "", tag),
+        app.button("삭제", () => { rows.splice(index, 1); app.render(); }, { class: "quiet", "aria-label": name + " 기록 삭제" })));
+    });
+    const changed = rows.some(row => row.auto !== null && toNumber(row.value) !== row.auto);
+    node.append(box("actions", app.button("기록 추가", () => { rows.push({ key: null, date: "", value: "", flow: "0", auto: null, source: null, locked: false }); ui.recordCount += 1; app.render(); }, { class: "btn line-blue" }),
+      changed ? app.button("자동 기록으로 되돌리기", () => { for (const row of rows) if (row.auto !== null) row.value = String(row.auto); app.render(); }, { class: "btn" }) : null,
+      app.button("취소", () => { ui.records = null; app.render(); }, { class: "btn" })),
+    el("p", "hint", "입금은 그대로, 출금은 앞에 −를 붙여 적습니다. 입출금은 수익에서 빼고, 기록상 현금에는 더하거나 뺍니다. '수정 마치기'를 눌러야 저장됩니다."));
+    return node;
+  }
+  function saveRecords() {
+    const signed = value => toNumber(String(value).trim().replace("−", "-"));
+    const rows = ui.records.map(row => ({ key: row.key, date: row.date, value: signed(row.value),
+      flow: row.start && signed(row.flow) === Number(row.start.flow.toFixed(2)) ? row.start.flow : signed(row.flow) }));
+    if (rows.some(row => Number.isNaN(row.value) || Number.isNaN(row.flow))) { ui.notice = "숫자가 아닌 칸이 있습니다."; app.render(); return; }
+    if (rows.some(row => row.value !== null && row.value <= 0)) { ui.notice = "평가액은 0보다 커야 합니다."; app.render(); return; }
+    save(next => Object.assign(next, core.applyPerformanceRows(next, rows, newId)), "성과 기록을 저장했습니다.").then(ok => { if (ok) { ui.records = null; app.render(); } });
+  }
+
+  // ---- 메리츠 잔고와 비교: the broker's own total next to this ledger; nothing is merged.
+  function brokerCompare(value) {
+    const b = store.broker ??= {};
+    const total = b.snapshot?.usd?.total, diff = finite(total) ? total - value.total_usd : null;
+    const difference = diff === null ? "조회 전" : Math.abs(diff) < 0.5 ? "차이 없음" : usd(Math.abs(diff)) + (diff > 0 ? " 많음" : " 적음");
+    const button = app.button(b.loading ? "조회 중" : "메리츠 잔고 불러오기", refreshBroker, { class: "btn" });
+    button.disabled = Boolean(b.loading);
+    const body = () => box("broker", b.state === "unconfigured" ? app.notice("메리츠 연결 설정이 아직 등록되지 않았습니다.") : null,
+      b.error ? app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")) : null,
+      finite(total) ? pair("메리츠 해외계좌" + (b.snapshot.usd.partial ? " (부분 합계)" : ""), usd(total)) : null, finite(total) ? pair("메리츠가 이 장부보다", difference) : null,
+      el("p", "hint", (b.snapshot ? stamp(b.snapshot.fetched_at) + " 조회. " : "") + "위 총액과 위험은 직접 기록한 장부로 계산합니다."),
+      box("actions", button, b.snapshot ? app.button("종목별로 보기", () => app.openView("records"), { class: "btn" }) : null));
+    const node = el("section", "", null, { "aria-label": "메리츠 잔고와 비교" });
+    if (app.narrow()) node.append(fold("broker", el("h2", "", "메리츠 잔고와 비교"), el("b", "", difference), body));
+    else node.append(el("h2", "", "메리츠 잔고와 비교"), body());
+    return node;
+  }
+
+  function autoRecord(state, value) {
+    if (ui.recorded || store.saving) return;
+    ui.recorded = true;
+    const basis = value.rows.map(row => row.quote.date).filter(Boolean).sort().at(-1) || null;
+    const next = core.recordValuation(state, value, today(), basis && /^\d{4}-\d{2}-\d{2}$/.test(basis) ? basis : null);
+    if (next) setTimeout(() => save(draft => { draft.valuations = next; }, "오늘 평가액을 기록했습니다."), 0);
+  }
+
+  // ---- 기록: what the daily screens are calculated from.
+  function recordsView() {
+    const blocked = gate("기록");
+    if (blocked) return blocked;
+    const state = store.state, value = valuation(state);
+    const node = box("page", el("h1", "", "기록"), noticeLine(), watchStatus(), value.errors.length ? app.notice("거래 기록 확인 필요: " + value.errors.join(" · ")) : null,
+      cashStrip(value), entrySection(state), brokerPanel(), referenceCard(state, value));
+    return node;
+  }
+  function referenceCard(state, value) {
+    const card = box("pf-card", el("h2", "", "성과 계산 설정"), app.check("이자를 수익에 포함", state.settings.include_interest, checked => save(next => { next.settings.include_interest = checked; },
+      checked ? "이자를 수익에 포함합니다." : "이자를 수익에서 뺍니다.")), el("p", "muted", "배당은 항상 수익에 포함하고, 외부 입출금은 항상 뺍니다. 잔고 수정은 입출금도 수익도 아닌 보정입니다."));
+    card.append(manualExtremes(state, value));
+    return card;
   }
 
   function cashStrip(value) {
@@ -345,50 +839,6 @@
       node.append(app.el("span", money(item.amount, item.currency) + fx, { class: item.fx.ok && !item.fx.stale ? "" : "pf-warn-text" }));
     }
     return node;
-  }
-
-  function sparkline(points) {
-    const width = 320, height = 64;
-    const values = points.map(point => point.index);
-    const low = Math.min(...values), high = Math.max(...values);
-    const x = index => points.length === 1 ? width / 2 : index / (points.length - 1) * width;
-    const y = valueAt => high === low ? height / 2 : height - (valueAt - low) / (high - low) * (height - 8) - 4;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-    svg.setAttribute("class", "pf-spark");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "기록된 성과지수 " + points.length + "개 지점");
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("points", points.map((point, index) => x(index).toFixed(1) + "," + y(point.index).toFixed(1)).join(" "));
-    svg.append(line);
-    return svg;
-  }
-
-  function performanceCard(state, value) {
-    const card = app.div("card pf-card");
-    const head = app.div("pf-card-head");
-    head.append(app.el("h2", "성과 (입출금 조정 지수)"),
-      app.check("이자 포함 총수익", state.settings.include_interest, checked => save(next => { next.settings.include_interest = checked; },
-        checked ? "이자 포함 총수익 지수로 바꿨습니다." : "현금 이자 제외 지수로 바꿨습니다.")));
-    card.append(head);
-    const result = core.performance(state);
-    if (!result.enough) {
-      card.append(app.el("p", "기록된 평가액이 " + result.points.length + "개라 지수를 계산할 수 없습니다. 기록을 시작한 날부터 하루 한 번 "
-        + "평가액이 자동 기록됩니다(모든 가격·환율이 있을 때만). 과거 수익률 이력은 만들지 않습니다.", { class: "muted" }));
-    } else {
-      const stats = app.div("pf-stats");
-      stats.append(
-        kpi("고점 대비 낙폭", share(result.drawdown_pct), ["고점 " + result.peak.date]),
-        kpi("고점 이후 저점 대비 회복률", share(result.recovery_pct), ["저점 " + result.trough.date]),
-        kpi("지수", result.last.index.toFixed(2), [result.points[0].date + " = 100"]),
-      );
-      card.append(stats, sparkline(result.points));
-      if (result.estimated) card.append(app.el("p", "추정 포함: 자금 이동 직전 평가액이 없는 구간은 이동을 그 구간 끝에 반영해 근사했습니다.", { class: "pf-warn-text" }));
-      if (result.missing.length) card.append(app.el("p", "USD 환산값이 없는 이자·수정 기록이 있어 지수가 부정확합니다: " + result.missing.join(", "), { class: "pf-warn-text" }));
-    }
-    card.append(app.el("p", "배당은 두 지수 모두 수익에 포함, 외부 입출금은 제외, 계좌 내 환전은 외부 흐름이 아닙니다. 잔고 수정은 입출금도 수익도 아닌 보정으로 처리합니다.", { class: "muted" }));
-    card.append(manualExtremes(state, value));
-    return card;
   }
 
   function manualExtremes(state, value) {
@@ -414,162 +864,6 @@
     if (finite(reference.recovery_pct)) parts.push("저점 대비 " + share(reference.recovery_pct));
     if (parts.length) box.append(app.el("p", "참고: " + parts.join(" · ") + " (입출금 영향 포함)", { class: "muted" }));
     return box;
-  }
-
-  function autoRecord(state, value) {
-    if (ui.recorded || store.saving) return;
-    ui.recorded = true;
-    const basis = value.rows.map(row => row.quote.date).filter(Boolean).sort().at(-1) || null;
-    const next = core.recordValuation(state, value, today(), basis && /^\d{4}-\d{2}-\d{2}$/.test(basis) ? basis : null);
-    if (next) setTimeout(() => save(draft => { draft.valuations = next; }, "오늘 평가액을 기록했습니다."), 0);
-  }
-
-  function holdingsSplit(state, value) {
-    const split = app.div("pf-split");
-    const list = app.div("card pf-card");
-    list.append(app.el("h2", "보유 종목"), app.el("p", "USD 환산 평가액 큰 순. 가격은 GSR 관심종목의 저장 종가(지연) 또는 수동 입력값입니다.", { class: "muted" }));
-    if (!value.rows.length) list.append(app.el("p", "보유 종목이 없습니다. 아래에서 초기 보유나 거래를 입력하세요.", { class: "muted" }));
-    else {
-      list.append(table([
-        [row => {
-          const cell = app.div("pf-name");
-          cell.append(app.el("b", row.symbol), app.el("small", row.name || row.currency));
-          return cell;
-        }, "종목"],
-        [row => row.value_usd === null ? (row.price === null ? "가격 없음" : "환율 없음") : money(row.value_usd) + (row.quote.stale || row.fx.stale ? " ⚠" : ""), "평가액"],
-        [row => share(row.weight), "비중"],
-        [row => riskCell(row), "스탑 위험"],
-      ], value.rows, { label: "보유 종목", selected: row => row.key === ui.selected,
-        onRow: row => { ui.selected = row.key; app.render(); } }));
-    }
-    split.append(list);
-    const chosen = value.rows.find(row => row.key === ui.selected);
-    if (chosen) split.append(detailPanel(state, chosen, value));
-    return split;
-  }
-
-  function riskCell(row) {
-    const parts = [];
-    if (row.risk.errors.length) return "배정 오류";
-    parts.push(row.risk_usd === null ? "미산정" : money(row.risk_usd));
-    if (row.risk.unassessed_qty > 0 && row.risk_usd !== null) parts.push("미산정 " + app.number(row.risk.unassessed_qty) + "주");
-    if (row.risk.breached_qty > 0) parts.push("이탈·미청산 " + app.number(row.risk.breached_qty) + "주");
-    return parts.join(" · ");
-  }
-
-  // ---- Holding detail: entry, high since entry, ATR(20) and the four stop tiers (plans, not broker orders).
-  function detailPanel(state, row, value) {
-    const plan = clone(state.position_plans[row.key] || {});
-    plan.tiers ||= [];
-    while (plan.tiers.length < 4) plan.tiers.push({ mode: "price", price: null, qty_mode: "qty", qty: null, share: null, atr_mult: null, pct: null });
-    plan.atr_mult ??= 3; plan.trail_pct ??= 10; plan.method ||= "atr";
-    const panel = app.div("card pf-card pf-detail");
-    const head = app.div("pf-card-head");
-    head.append(app.el("h2", row.symbol + " 상세"),
-      app.button("주문 계획 →", () => openOrders(row.quote.row ? row.quote.row.id : row.key)),
-      app.button("닫기", () => { ui.selected = null; app.render(); }, { "aria-label": "상세 닫기" }));
-    panel.append(head);
-    const daily = bars(row.quote.row);
-    const autoHigh = daily ? core.highSinceEntry(daily, row.entry_date) : null;
-    const high = plan.high || autoHigh;
-    const atr = finite(plan.atr_override) ? { atr: plan.atr_override, date: "수동" } : null;
-    const initial = finite(plan.initial_pct) ? core.initialStop(row.avg_price, { pct: plan.initial_pct }) : null;
-    const facts = app.div("pf-facts");
-    const fact = (label, text) => { const item = app.div("pf-fact"); item.append(app.el("span", label), app.el("b", text)); facts.append(item); };
-    fact("보유량", app.number(row.qty) + "주");
-    fact("평균 진입가", price(row.avg_price, row.currency));
-    fact("진입일", row.entry_date || "—");
-    fact("현재가", price(row.price, row.currency) + " · " + row.quote.source + (row.quote.date ? " " + row.quote.date : "") + (row.quote.stale ? " (오래됨)" : ""));
-    fact("진입 이후 장중 최고가", high ? price(high.price, row.currency) + " · 수동 " + (high.date || "") : "미입력 · 수동 입력");
-    fact("ATR (20)", atr ? price(atr.atr, row.currency) + " · 수동" : "미입력 · 수동 입력");
-    panel.append(facts, app.el("p", "이 Site에는 시세 이력이 없어 최고가와 ATR(20)을 직접 넣습니다. 최고가는 진입일 당일(체결 전일 수 있음)을 빼고, ATR은 직전 완료 일봉 기준 종목 통화 값으로 넣으세요.", { class: "muted" }));
-
-    const inputs = {
-      price: numberInput(plan.price_override?.price, { "aria-label": "현재가 수동 입력" }),
-      high: numberInput(plan.high?.price, { "aria-label": "최고가 수동 입력" }),
-      highDate: input(plan.high?.date, { type: "date", "aria-label": "최고가 날짜" }),
-      atr: numberInput(plan.atr_override, { "aria-label": "ATR 수동 입력" }),
-      mult: numberInput(plan.atr_mult, { "aria-label": "ATR 배수" }),
-      trail: numberInput(plan.trail_pct, { "aria-label": "트레일링 %" }),
-      initialPct: numberInput(initial?.pct ? Number(initial.pct.toFixed(4)) : null, { "aria-label": "초기 손절 %" }),
-      initialPrice: numberInput(initial?.price ? Number(initial.price.toFixed(4)) : null, { "aria-label": "초기 손절 가격" }),
-    };
-    // Initial stop % and price stay consistent: editing one recalculates the other from the average entry price.
-    const linkStatus = app.el("small", "", { class: "pf-warn-text" });
-    inputs.initialPct.addEventListener("input", () => {
-      const result = core.initialStop(row.avg_price, { pct: toNumber(inputs.initialPct.value) });
-      linkStatus.textContent = result.error || "";
-      inputs.initialPrice.value = result.error ? "" : String(Number(result.price.toFixed(4)));
-    });
-    inputs.initialPrice.addEventListener("input", () => {
-      const result = core.initialStop(row.avg_price, { price: toNumber(inputs.initialPrice.value) });
-      linkStatus.textContent = result.error || "";
-      inputs.initialPct.value = result.error ? "" : String(Number(result.pct.toFixed(4)));
-    });
-    const method = choice("스탑 후보 방식", plan.method, [["atr", "ATR 방식"], ["pct", "트레일링 %"]], next => { plan.method = next; });
-    const settings = app.div("pf-form-row");
-    settings.append(field("현재가 수동", inputs.price, "비우면 GSR 저장 종가"), field("최고가 수동", inputs.high), field("최고가 날짜", inputs.highDate),
-      field("ATR(20) 수동", inputs.atr, row.currency), field("ATR 배수", inputs.mult), field("트레일링 %", inputs.trail), method,
-      field("초기 손절 %", inputs.initialPct), field("초기 손절 가격", inputs.initialPrice, row.currency));
-    panel.append(settings, linkStatus);
-    const context = { high, atr: atr?.atr, atr_mult: plan.atr_mult, trail_pct: plan.trail_pct, initial };
-    const atrCandidate = core.stopCandidate({ mode: "atr" }, context);
-    const pctCandidate = core.stopCandidate({ mode: "pct" }, context);
-    panel.append(app.el("p", "ATR 스탑 후보 " + price(atrCandidate, row.currency) + " (최고가 − ATR × " + plan.atr_mult + ") · 트레일링 후보 "
-      + price(pctCandidate, row.currency) + " (최고가 × (1 − " + plan.trail_pct + "%)) · 선택 방식: " + (plan.method === "atr" ? "ATR" : "트레일링 %"), { class: "pf-candidates" }));
-
-    // Tiers.
-    const risk = core.stopRisk(row, row.price, plan);
-    const tiersNode = app.div("pf-tiers");
-    tiersNode.append(app.el("h3", "1~4차 스탑 (계획 · 증권사 접수 주문 아님)"));
-    const tierInputs = plan.tiers.map((tier, index) => {
-      const line = app.div("pf-tier");
-      const candidate = core.stopCandidate(tier, context);
-      const priceBox = numberInput(tier.price, { "aria-label": (index + 1) + "차 스탑 가격" });
-      const qtyBox = numberInput(tier.qty_mode === "share" ? tier.share : tier.qty, { "aria-label": (index + 1) + "차 수량" });
-      const modeBox = choice((index + 1) + "차 방식", tier.mode, Object.entries(tierModeNames), next => { tier.mode = next; });
-      const qtyMode = choice((index + 1) + "차 단위", tier.qty_mode, [["qty", "수량(주)"], ["share", "보유 대비 %"]], next => { tier.qty_mode = next; });
-      const apply = app.button("후보 적용", () => {
-        // Applying a candidate never lowers the saved stop.
-        priceBox.value = String(Number(core.applyCandidate(toNumber(priceBox.value), candidate).toFixed(4)));
-      }, { "aria-label": (index + 1) + "차 후보 적용" });
-      if (!finite(candidate)) apply.disabled = true;
-      const result = risk.tiers[index];
-      const statusText = { ok: "예상 손실 " + money(result.loss, row.currency), unset: "미산정(스탑 없음)", breached: "스탑 이탈·미청산",
-        no_price: "미산정(가격 없음)", empty: "수량 없음" }[result.status];
-      line.append(app.el("b", (index + 1) + "차"), modeBox, field("스탑 가격", priceBox, tier.mode === "price" ? "" : "후보 " + price(candidate, row.currency)), apply,
-        qtyMode, field("배정", qtyBox, result.qty ? "= " + app.number(result.qty) + "주" : ""), app.el("span", statusText, { class: "pf-tier-status " + result.status }));
-      tiersNode.append(line);
-      return { tier, priceBox, qtyBox };
-    });
-    const total = app.div("pf-tier-total");
-    total.append(app.el("b", "합계 예상 손실 " + (risk.loss === null ? "미산정" : money(risk.loss, row.currency))
-      + (row.fx.ok && risk.loss !== null ? " ≈ " + money(risk.loss / row.fx.rate) : "")),
-    app.el("span", "배정 " + app.number(risk.assigned) + " / " + app.number(row.qty) + "주"
-      + (risk.unassessed_qty ? " · 미산정 " + app.number(risk.unassessed_qty) + "주" : "")
-      + (risk.breached_qty ? " · 이탈·미청산 " + app.number(risk.breached_qty) + "주(위험 0으로 더하지 않음)" : "")));
-    if (risk.errors.length) total.append(app.el("span", risk.errors.join(" "), { class: "pf-warn-text" }));
-    tiersNode.append(total);
-    panel.append(tiersNode);
-
-    panel.append(app.button(store.saving ? "저장 중" : "스탑 계획 저장", () => {
-      const nextPlan = {
-        high: toNumber(inputs.high.value) ? { price: toNumber(inputs.high.value), date: inputs.highDate.value || null } : null,
-        atr_override: toNumber(inputs.atr.value), atr_mult: toNumber(inputs.mult.value) ?? 3, trail_pct: toNumber(inputs.trail.value) ?? 10,
-        method: plan.method, initial_pct: toNumber(inputs.initialPct.value),
-        price_override: toNumber(inputs.price.value) ? { price: toNumber(inputs.price.value),
-          as_of: plan.price_override && plan.price_override.price === toNumber(inputs.price.value) ? plan.price_override.as_of : nowStamp() } : null,
-        tiers: tierInputs.map(({ tier, priceBox, qtyBox }) => ({ ...tier, price: toNumber(priceBox.value),
-          qty: tier.qty_mode === "qty" ? toNumber(qtyBox.value) : null, share: tier.qty_mode === "share" ? toNumber(qtyBox.value) : null })),
-      };
-      const check = core.stopRisk(row, row.price, nextPlan);
-      if (check.errors.length) { ui.notice = check.errors.join(" ") + " 저장하지 않았습니다."; app.render(); return; }
-      if (nextPlan.initial_pct !== null && core.initialStop(row.avg_price, { pct: nextPlan.initial_pct }).error) {
-        ui.notice = "초기 손절 값을 확인하세요."; app.render(); return;
-      }
-      save(next => { next.position_plans[row.key] = nextPlan; }, row.symbol + " 스탑 계획을 저장했습니다.");
-    }, { class: "pf-primary" }));
-    return panel;
   }
 
   // ---- Data entry: initial holdings, cash, trades, external moves, corrections, valuations, exchange rates, CSV.
@@ -752,14 +1046,13 @@
     rerender();
   }
 
-  // ---- 주문 관리: plan and preview only.
+  // ---- What the order screen (orders-ui.js) needs from the ledger.
   function openOrders(id) {
     ui.notice = "";
-    ui.draft = null;
-    ui.draftKey = null;
     app.openView("orders", { chosen: id });
   }
 
+  // A target is a watchlist asset, a holding, or a US ticker typed by the owner ("ticker:XYZ").
   function orderTarget(state) {
     const id = app.views.orders.chosen;
     if (!id) return null;
@@ -768,166 +1061,9 @@
     if (row) return { key: row.id, row, symbol: row.symbol, name: row.name, currency: currencyOf(row), position,
       close: finite(row.close) ? row.close : null, closeDate: row.last_daily_date, stale: row.data_stale === true };
     if (position) return { key: position.key, row: null, symbol: position.symbol, name: position.name, currency: position.currency, position,
-      close: state.position_plans[position.key]?.price_override?.price ?? null, closeDate: "수동", stale: false };
-    return null;
-  }
-
-  function defaultDraft(target, saved) {
-    if (saved) return clone(saved);
-    return { symbol: target.symbol, side: "buy", mode: "pct", pct: null, qty: null, limit: target.close, lot: target.row?.lot || target.position?.lot || 1,
-      count: 1, start: "09:30", duration: 0, stop: target.row?.level?.stop ?? null, applied: null, slices: [] };
-  }
-
-  function ordersView() {
-    const blocked = gate("주문 관리");
-    if (blocked) return blocked;
-    const state = store.state;
-    const node = app.div("section analysis-page pf-page");
-    const head = app.div("pf-head");
-    head.append(app.el("h1", "주문 관리", { class: "workspace-heading" }), app.el("span", "실주문 미연결", { class: "pf-badge pf-badge-warn" }));
-    node.append(head, app.el("p", "계획·미리보기 전용입니다. 증권사로 주문을 보내거나 예약·정정·취소하지 않습니다. 분할 일정은 표시용이며 서버가 자동으로 주문하지 않습니다.", { class: "pf-banner" }));
-    const status = noticeLine();
-    if (status) node.append(status);
-    const value = valuation(state);
-    const target = orderTarget(state);
-    const watchLine = watchStatus();
-    if (watchLine) node.append(watchLine);
-    node.append(orderPicker(state, value, target));
-    if (!target) {
-      node.append(app.el("p", "상단 검색, 보유 종목 또는 GSR 관심종목에서 종목을 고르세요.", { class: "muted" }), watchCard());
-      return node;
-    }
-    if (ui.draftKey !== target.key) {
-      ui.draft = defaultDraft(target, state.order_plans[target.key]);
-      ui.draftKey = target.key;
-    }
-    const split = app.div("pf-order-split");
-    node.append(app.el("p", "가격은 " + (target.row ? "GSR 저장 종가(기준일 " + (target.closeDate || "없음") + ")" : "수동 입력값") + "이며 실시간 호가가 아닙니다. 차트는 GSR에서 보세요.", { class: "muted" }));
-    if (target.row?.level) {
-      const level = target.row.level;
-      node.append(app.el("p", "GSR 확정 피벗 " + price(level.pivot, target.currency) + (level.stop ? " · 구조적 손절 " + price(level.stop, target.currency) : "")
-        + " · 확정 " + String(level.confirmed_at || "").slice(0, 16), { class: "pf-candidates" }));
-    }
-    split.append(orderForm(state, value, target));
-    node.append(split, watchCard());
-    return node;
-  }
-
-  function watchCard() {
-    const card = app.div("card pf-card");
-    card.append(app.el("h2", "GSR 관심종목 (읽기 전용)"));
-    const rows = watchRows();
-    if (!rows.length) { card.append(app.el("p", "가져온 관심종목이 없습니다.", { class: "muted" })); return card; }
-    card.append(table([["symbol", "종목"], [row => price(row.close, row.currency) + (row.last_daily_date ? " · " + row.last_daily_date : ""), "저장 종가"],
-      [row => row.level ? price(row.level.pivot, row.currency) : "미확정", "확정 피벗"], [row => row.level?.stop ? price(row.level.stop, row.currency) : "—", "구조적 손절"],
-      [row => app.button("주문 계획", () => openOrders(row.id), { "aria-label": row.symbol + " 주문 계획" }), ""]], rows, { label: "GSR 관심종목" }));
-    return card;
-  }
-
-  function orderPicker(state, value, target) {
-    const bar = app.div("pf-picker");
-    bar.append(app.el("b", target ? target.symbol + " · " + (target.name || "") : "종목 미선택"));
-    const seen = new Set();
-    for (const row of value.rows.slice(0, 12)) {
-      const id = row.quote.row ? row.quote.row.id : row.key;
-      seen.add(id);
-      bar.append(app.button(row.symbol, () => openOrders(id), { "aria-pressed": String(target?.key === id) }));
-    }
-    for (const row of watchRows().filter(item => !seen.has(item.id)).slice(0, 12)) {
-      bar.append(app.button(row.symbol, () => openOrders(row.id), { "aria-pressed": String(target?.key === row.id), class: "pf-watch" }));
-    }
-    return bar;
-  }
-
-  function orderForm(state, value, target) {
-    const draft = ui.draft;
-    const card = app.div("card pf-card pf-order");
-    const fxInfo = core.fxRate(target.currency || "USD", state.settings.fx, Date.now());
-    const nav = value.complete ? value.total_usd : null;
-    const saved = state.order_plans[target.key];
-    card.append(app.el("h2", target.symbol + " 주문 계획"));
-    if (!target.currency) card.append(app.notice("이 종목의 거래 통화를 확인할 수 없습니다."));
-    const inputs = {
-      pct: numberInput(draft.pct, { "aria-label": "포트폴리오 대비 주문 비중(%)" }), qty: numberInput(draft.qty, { "aria-label": "수량(주)" }),
-      limit: numberInput(draft.limit, { "aria-label": "지정가" }), lot: numberInput(draft.lot, { "aria-label": "거래단위" }),
-      count: numberInput(draft.count, { "aria-label": "분할 횟수" }), start: input(draft.start, { type: "time", "aria-label": "시작 시각" }),
-      duration: numberInput(draft.duration, { "aria-label": "분할 시간(분)" }), stop: numberInput(draft.stop, { "aria-label": "신규 물량 스탑" }),
-    };
-    const recompute = changed => {
-      draft.limit = toNumber(inputs.limit.value); draft.lot = toNumber(inputs.lot.value) || 1;
-      draft.count = toNumber(inputs.count.value) || 1; draft.start = inputs.start.value || "09:30";
-      draft.duration = toNumber(inputs.duration.value) ?? 0; draft.stop = toNumber(inputs.stop.value);
-      if (changed === "qty") { draft.mode = "qty"; draft.qty = toNumber(inputs.qty.value); }
-      else if (changed === "pct") { draft.mode = "pct"; draft.pct = toNumber(inputs.pct.value); }
-      if (draft.mode === "pct" && ["pct", "limit", "lot"].includes(changed)) {
-        const result = core.orderQuantity({ mode: "pct", pct: draft.pct, nav_usd: nav, fx_rate: fxInfo.rate, limit: draft.limit, lot: draft.lot });
-        draft.qty = result.error ? null : result.qty;
-        draft.applied = result.error ? null : { nav_usd: nav, fx: fxInfo.rate, limit: draft.limit, at: nowStamp() };
-      } else if (changed === "qty" || changed === "limit") {
-        draft.applied = { nav_usd: nav, fx: fxInfo.rate, limit: draft.limit, at: nowStamp() };
-      }
-      draft.slices = [];
-      app.render();
-    };
-    for (const [name, box] of Object.entries(inputs)) box.addEventListener("change", () => recompute(name));
-    const side = app.select("구분", draft.side, [["buy", "매수"], ["sell", "매도"]], next => { draft.side = next; draft.slices = []; app.render(); });
-    const row1 = app.div("pf-form-row");
-    row1.append(side, field("포트폴리오 대비 주문 비중(%)", inputs.pct, "이번 주문 금액 ÷ USD 순자산"), field("수량(주)", inputs.qty, "직접 고치면 수량 유지"),
-      field("지정가", inputs.limit, (target.currency || "") + (finite(target.close) ? " · 종가 " + price(target.close) : "")),
-      field("거래단위", inputs.lot, "주"), field("신규 물량 스탑", inputs.stop, "선택"));
-    const row2 = app.div("pf-form-row");
-    row2.append(field("분할 횟수", inputs.count), field("시작 시각", inputs.start), field("분할 시간(분)", inputs.duration, "시작~종료"));
-    card.append(row1, row2);
-
-    // A quantity already set (typed, computed from the share on an edit, or saved) is kept; only an edit recalculates it.
-    const result = draft.mode === "qty" || finite(draft.qty)
-      ? core.orderQuantity({ mode: "qty", qty: draft.qty, nav_usd: nav, fx_rate: fxInfo.rate, limit: draft.limit, lot: draft.lot })
-      : core.orderQuantity({ mode: "pct", pct: draft.pct, nav_usd: nav, fx_rate: fxInfo.rate, limit: draft.limit, lot: draft.lot });
-    const facts = app.div("pf-facts");
-    const fact = (label, text) => { const item = app.div("pf-fact"); item.append(app.el("span", label), app.el("b", text)); facts.append(item); };
-    fact("적용 USD 순자산", nav === null ? "확인 불가(가격·환율 누락)" : money(nav));
-    fact("적용 환율", fxInfo.ok ? (target.currency === "USD" ? "USD" : price(fxInfo.rate) + " " + target.currency + "/USD" + (fxInfo.stale ? " (오래됨)" : "")) : "환율 없음");
-    fact("적용 지정가", price(draft.limit, target.currency));
-    fact("주문 수량", result.error ? "—" : app.number(result.qty) + "주");
-    fact("주문 금액", result.error ? "—" : money(result.amount, target.currency) + (finite(result.amount_usd) && target.currency !== "USD" ? " ≈ " + money(result.amount_usd) : ""));
-    fact("포트폴리오 대비", result.error ? "—" : share(result.pct));
-    card.append(facts);
-    if (result.error) card.append(app.notice(result.error));
-    if (saved?.applied && finite(saved.applied.nav_usd) && draft.qty === saved.qty && nav !== null && Math.abs(saved.applied.nav_usd - nav) > 0.005) {
-      card.append(app.el("p", "저장 당시 순자산 " + money(saved.applied.nav_usd) + " 기준 수량을 유지합니다(현재 " + money(nav) + "). 다시 계산하려면 비중을 다시 입력하세요.", { class: "muted" }));
-    }
-    const cash = value.cash.find(item => item.currency === target.currency);
-    card.append(app.el("p", "증권사 주문가능액은 확인할 수 없습니다. 기록상 " + (target.currency || "") + " 현금: " + (cash ? money(cash.amount, cash.currency) : "기록 없음")
-      + (cash && !result.error && draft.side === "buy" && result.amount > cash.amount ? " · 주문 금액이 기록상 현금보다 큽니다." : ""), { class: "muted" }));
-
-    if (!result.error) {
-      const schedule = core.splitSchedule({ qty: result.qty, count: draft.count, lot: draft.lot, start: draft.start, duration: draft.duration });
-      if (schedule.error) card.append(app.notice(schedule.error));
-      else card.append(scheduleTable(draft, schedule, target));
-      const projected = core.projection(value, { key: target.position?.key ?? target.key, side: draft.side, qty: result.qty, limit: draft.limit,
-        currency: target.currency, stop: draft.stop, fx_rate: fxInfo.rate });
-      const proj = app.div("pf-kpis pf-projection");
-      proj.append(kpi("비중", share(projected.weight_before) + " → " + share(projected.weight_after), ["전량 체결 가정"]),
-        kpi("계좌 스탑 위험(USD)", money(projected.risk_before) + " → " + money(projected.risk_after), [projected.note,
-          projected.risk_complete_before ? "" : "기존 보유에 미산정·이탈 물량 있음"]));
-      card.append(proj);
-    }
-    const saveButton = app.button(store.saving ? "저장 중" : "계획 저장", () => {
-      if (result.error) { ui.notice = result.error; app.render(); return; }
-      const plan = { ...draft, qty: result.qty, saved_at: nowStamp(),
-        applied: draft.applied || { nav_usd: nav, fx: fxInfo.rate, limit: draft.limit, at: nowStamp() } };
-      save(next => { next.order_plans[target.key] = plan; }, target.symbol + " 주문 계획을 저장했습니다.").then(ok => {
-        if (ok) { ui.draft = clone(store.state.order_plans[target.key]); app.render(); }
-      });
-    }, { class: "pf-primary" });
-    const reset = app.button("계획 삭제", () => save(next => { delete next.order_plans[target.key]; }, "주문 계획을 삭제했습니다.").then(ok => {
-      if (ok) { ui.draft = null; ui.draftKey = null; app.render(); }
-    }));
-    reset.disabled = !saved;
-    const actions = app.div("pf-form-row");
-    actions.append(saveButton, reset, app.el("small", saved ? "저장됨 " + saved.saved_at.slice(0, 16).replace("T", " ") : "저장 안 됨", { class: "muted" }));
-    card.append(actions);
-    return card;
+      close: state.position_plans[position.key]?.price_override?.price ?? null, closeDate: null, stale: false };
+    const ticker = /^ticker:([A-Z][A-Z0-9.]{0,11})$/.exec(id)?.[1];
+    return ticker ? { key: id, row: null, symbol: ticker, name: "", currency: "USD", position: null, close: null, closeDate: null, stale: false } : null;
   }
 
   function scheduleTable(draft, schedule, target) {
@@ -966,7 +1102,9 @@
   }
 
   window.ownerPortfolio = {
-    views: { portfolio: portfolioView, orders: ordersView },
+    views: { portfolio: portfolioView, records: recordsView },
+    shared: { core, store, ui, gate, valuation, save, noticeLine, watchStatus, watchRows, orderTarget, openOrders, scheduleTable, toNumber, typed, nowStamp, clone,
+      el, box, pair, segment, live, labelled, fold, usd, plain, stopText, editText, dayLabel, stamp, app: () => app },
     searchRows,
     choose: row => openOrders(row.id),
     connect(api) { app = api; },
