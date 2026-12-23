@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import {
   TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr,
-  selectWatch, splitSuspect, turnoverComparisons, validTick,
+  selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
-import { Watcher } from "../automation/us-pivot-alerts.mjs";
+import { SAMPLE_KEYS, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -299,7 +299,8 @@ test("the socket subscribes the watch list, answers PINGPONG and unsubscribes re
     assert.match(socket.url, /^ws:\/\/ops\.koreainvestment\.com:21000\//);
     socket.emit("open");
     const subscribed = socket.sent.map(text => JSON.parse(text)).map(item => [item.header.tr_type, item.body.input.tr_id, item.body.input.tr_key]);
-    assert.deepEqual(subscribed, [["1", "HDFSCNT0", "DNASNEWW"], ["1", "HDFSCNT0", "DNASRBRK"]]);
+    assert.deepEqual(subscribed, [["1", "HDFSCNT0", "DNASNEWW"], ["1", "HDFSCNT0", "DNASRBRK"],
+      ...SAMPLE_KEYS.map(key => ["1", "HDFSCNT0", key])]);
     const ping = '{"header":{"tr_id":"PINGPONG","datetime":"20261221233000"}}';
     socket.emit("message", ping);
     assert.equal(socket.sent.at(-1), ping);
@@ -310,4 +311,89 @@ test("the socket subscribes the watch list, answers PINGPONG and unsubscribes re
   } finally {
     globalThis.WebSocket = original;
   }
+});
+
+test("every rejection reason is named without loosening the alert rule", () => {
+  const now = open + 3_600_000;
+  assert.deepEqual(tickIssues(tick(now - 1000, 99), session, now), []);
+  assert.deepEqual(tickIssues(tick(now - 31_000, 99, { evol: 0 }), session, now), ["volume", "stale"]);
+  assert.deepEqual(tickIssues(tick(now + 6000, 99, { mtyp: "2" }), session, now), ["not_regular", "future"]);
+  assert.deepEqual(tickIssues({ ...tick(now, 0), kymd: "" }, session, now), ["price", "time"]);
+});
+
+test("reception diagnostics are aggregates that expose no watched symbol or price", () => {
+  const stats = new Diagnostics(session), now = open + 60_000;
+  const fresh = { ...tick(now - 2000, 99.42), xhms: "093058" };
+  const late = { ...tick(now - 900_000, 99.42, { key: "DNASNEWW" }), xhms: "000000" };
+  for (const item of [fresh, late]) stats.add(item, tickIssues(item, session, now), now);
+  const { regular } = stats.summary();
+  assert.equal(regular.records, 2);
+  assert.equal(regular.valid, 1);
+  assert.equal(regular.symbols, 2);
+  assert.equal(regular.validSymbols, 1);
+  assert.deepEqual(regular.lag, { "0-5s": 1, "10-20m": 1 });
+  assert.deepEqual(regular.kstVsEt, { match: 1, differ: 1, unread: 0 });
+  assert.deepEqual(regular.rejected, { outside_session: 1, stale: 1 });
+  assert.doesNotMatch(JSON.stringify(stats.summary()), /RBRK|NEWW|99\.42/);
+});
+
+test("delayed trades never become today's turnover, and a silent asset leaves the minute missing", async () => {
+  assert.equal(turnoverUse(tick(open, 99), ["stale"]), "gap");
+  assert.equal(turnoverUse(tick(open, 99, { mtyp: "2" }), ["not_regular", "outside_session"]), "add");
+  assert.equal(turnoverUse(tick(open, 99, { mtyp: "2" }), ["not_regular", "outside_session", "stale"]), null);
+  assert.equal(turnoverUse(tick(open, 99, { mtyp: "3" }), ["not_regular"]), null);
+  const realNow = Date.now;
+  let at = open + 60_000;
+  Date.now = () => at;
+  try {
+    const watcher = new Watcher(session, fakeSite([asset("RBRK", 200)]).call, async () => true);
+    watcher.connectedBeforeOpen = true;
+    await watcher.refresh();
+    const id = "us-research/NAS:RBRK", values = () => watcher.minutes.get(id).values;
+    watcher.receive(frame([tick(at - 40_000, 99, { evol: 100, tvol: 100, tamt: 9900 })]));
+    watcher.record(at);
+    assert.equal(watcher.trackers.get(id).current(), null, "a delayed trade adds nothing and hides the start");
+    assert.equal(values()[1], null);
+    watcher.receive(frame([tick(at - 500, 99, { evol: 50, tvol: 150, tamt: 14850 })]));
+    assert.equal(watcher.trackers.get(id).current(), null);
+    const complete = new Watcher(session, fakeSite([asset("RBRK", 200)]).call, async () => true);
+    complete.connectedBeforeOpen = true;
+    await complete.refresh();
+    complete.receive(frame([tick(at - 500, 99, { evol: 100, tvol: 100, tamt: 9900 })]));
+    complete.record(at);
+    assert.equal(complete.minutes.get(id).values[1], 9900);
+    at += 180_000;
+    complete.record(at);
+    assert.equal(complete.minutes.get(id).values[4], null, "no accepted trade for over two minutes");
+    assert.equal(complete.reliable(), true);
+    assert.equal(watcher.reliable(), true, "half of the records passed");
+    watcher.receive(frame([tick(at - 40_000, 99)]));
+    assert.equal(watcher.reliable(), false);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("the sample shares the watcher's connection only within the KIS limit, and the probe avoids its hours", async () => {
+  const watcher = new Watcher(session, fakeSite(Array.from({ length: 40 }, (_, index) => asset("X" + index, 110))).call, async () => true);
+  await watcher.refresh();
+  assert.equal(watcher.wanted().size, 41);
+  assert.equal(probeAllowed(session, open - 3_600_000), true);
+  assert.equal(probeAllowed(session, open - 1000), false);
+  assert.equal(probeAllowed(session, open + 3_600_000), false);
+  assert.equal(probeAllowed(session, Date.parse(session.close) + 3_600_000), true);
+});
+
+test("a refused subscription logs its answer code, never the provider text", () => {
+  const watcher = new Watcher(session, fakeSite([]).call, async () => true);
+  const realLog = console.log, logged = [];
+  console.log = text => logged.push(text);
+  try {
+    for (const msg_cd of ["OPSP0008", "DNASRBRK"]) {
+      watcher.receive(JSON.stringify({ header: { tr_id: "HDFSCNT0" }, body: { rt_cd: "1", msg_cd, msg1: "refused DNASRBRK" } }));
+    }
+  } finally {
+    console.log = realLog;
+  }
+  assert.deepEqual(logged, ["::warning::KIS subscription refused: OPSP0008", "::warning::KIS subscription refused: unknown code"]);
 });

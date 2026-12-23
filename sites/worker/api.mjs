@@ -557,7 +557,7 @@ async function searchAssets(args, env) {
 async function callTool(name, args, env) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new HttpError(400, "도구 입력을 확인하세요.");
   if (name === "market_data_status") {
-    const { rows, ...status } = await data(env);
+    const { rows, ended_listings, ...status } = await data(env);
     return status;
   }
   if (name === "search_market_assets") {
@@ -678,12 +678,16 @@ async function favoriteLevels(request, env, user) {
 // Owner watchlist read (docs/owner-watchlist-read.md): the owner's private portfolio Site reads the owner's starred
 // assets and confirmed levels server to server. Its own secret allows this one GET and nothing else; it carries no
 // identity, so it never reaches favorites writes, other accounts, MCP or the writer routes.
-async function ownerWatchlist(request, env) {
+async function requireWatchlistRead(request, env) {
   const secret = env.RADAR_WATCHLIST_READ_SECRET;
   if (!secret || secret === env.RADAR_INGEST_SECRET || !await bearerMatches(request, secret)) {
     throw new HttpError(403, "관심종목 조회 권한이 필요합니다.");
   }
   if (request.method !== "GET") throw new HttpError(405, "읽기 전용입니다.");
+}
+
+async function ownerWatchlist(request, env) {
+  await requireWatchlistRead(request, env);
   const owner = "owner";
   const [starred, levels, catalog] = await Promise.all([
     env.DB.prepare("SELECT asset_id, added_at FROM favorites WHERE user_id = ? ORDER BY added_at, asset_id").bind(owner).all(),
@@ -691,7 +695,7 @@ async function ownerWatchlist(request, env) {
     data(env).catch(() => null),
   ]);
   const confirmed = new Map(levels.results.map(level => [level.asset_id, level]));
-  const rows = new Map((catalog?.rows ?? []).map(row => [row.id, row]));
+  const rows = new Map([...(catalog?.rows ?? []), ...(catalog?.ended_listings ?? [])].map(row => [row.id, row]));
   const items = starred.results.map(({ asset_id, added_at }) => {
     const row = rows.get(asset_id);
     const level = confirmed.get(asset_id) ?? null;
@@ -705,6 +709,43 @@ async function ownerWatchlist(request, env) {
   });
   return json({ snapshot_id: catalog?.snapshot_id ?? null, latest_daily: catalog?.latest_daily ?? null,
     snapshot_available: catalog !== null, read_at: new Date().toISOString(), items });
+}
+
+// Stop inputs for the same private Site and secret (docs/owner-watchlist-read.md): for each starred asset with saved
+// daily bars, the 20-session simple mean true range and the highs that no later session reached. The highest high since
+// any entry date is the first of those on or after it, so the Site never has to tell GSR what it holds or since when.
+const stopInputBars = 1500;
+function stopInputs(daily) {
+  const bars = (daily ?? []).filter(bar => [bar[2], bar[3], bar[4]].every(Number.isFinite)).slice(-stopInputBars);
+  if (!bars.length) return null;
+  const highs = [];
+  for (const bar of bars) {
+    while (highs.length && highs.at(-1)[1] <= bar[2]) highs.pop();
+    highs.push([String(bar[0]).slice(0, 10), bar[2]]);
+  }
+  const ranges = bars.slice(1).map((bar, index) => Math.max(bar[2], bars[index][4]) - Math.min(bar[3], bars[index][4])).slice(-20);
+  return { from: String(bars[0][0]).slice(0, 10), date: String(bars.at(-1)[0]).slice(0, 10),
+    atr20: ranges.length === 20 ? ranges.reduce((sum, value) => sum + value, 0) / 20 : null, highs };
+}
+
+async function ownerStopInputs(request, env) {
+  await requireWatchlistRead(request, env);
+  const starred = await env.DB.prepare("SELECT asset_id FROM favorites WHERE user_id = ? ORDER BY added_at, asset_id").bind("owner").all();
+  const catalog = await data(env);
+  const rows = new Map(catalog.rows.map(row => [row.id, row]));
+  const items = [];
+  // One bucket at a time: a bucket file holds many assets and is dropped before the next one is read.
+  for (const { asset_id } of starred.results) {
+    if (!rows.get(asset_id)?.price_available) continue;
+    let inputs = null;
+    try {
+      inputs = stopInputs((await history(env, catalog.snapshot_id, asset_id)).daily);
+    } catch {
+      inputs = null;
+    }
+    if (inputs) items.push({ asset_id, ...inputs });
+  }
+  return json({ snapshot_id: catalog.snapshot_id, read_at: new Date().toISOString(), items });
 }
 
 // US pivot-proximity alerts (docs/us-pivot-alerts.md): the unattended watcher reads the owner's starred US assets
@@ -724,12 +765,19 @@ async function pivotAlerts(request, env, url) {
       + "ORDER BY l.asset_id").bind(alertOwner).all();
     const catalog = await data(env);
     const rows = new Map(catalog.rows.map(row => [row.id, row]));
-    const assets = [];
+    const assets = [], blocked = [];
     for (const level of levels.results) {
       const row = rows.get(level.asset_id);
       // NAS/NYS/AMS identify US listings even when the catalog omits the trading currency.
       // Preserve rejection of any explicitly different currency.
       if (!row || !["NAS", "NYS", "AMS"].includes(row.exchange) || (row.currency != null && row.currency !== "USD")) continue;
+      // No alert on an unverified new venue or on repeated closes without a trade; the star and its level stay saved.
+      const block = row.listing_transfer_pending === true ? "listing_transfer_unverified"
+        : row.quote_carried === true ? "no_valid_recent_quote" : null;
+      if (block) {
+        blocked.push({ asset_id: row.id, reason: block });
+        continue;
+      }
       let bars = [];
       if (row.price_available) {
         try {
@@ -741,7 +789,7 @@ async function pivotAlerts(request, env, url) {
       assets.push({ ...level, id: row.id, symbol: row.symbol, exchange: row.exchange, name: row.display_name ?? row.name ?? null,
         last_daily_date: row.last_daily_date ?? null, bars });
     }
-    return json({ snapshot_id: catalog.snapshot_id, as_of: catalog.as_of ?? null, assets });
+    return json({ snapshot_id: catalog.snapshot_id, as_of: catalog.as_of ?? null, assets, blocked });
   }
   if (request.method === "POST" && ["claim", "release", "sent"].includes(route)) {
     const { key } = await parseJson(request, 1024);
@@ -838,6 +886,7 @@ async function handler(request, env) {
   }
   if (url.pathname.startsWith("/api/ingest/pivot-alerts/")) return pivotAlerts(request, env, url);
   if (url.pathname === "/api/owner-watchlist") return ownerWatchlist(request, env);
+  if (url.pathname === "/api/owner-watchlist/stop-inputs") return ownerStopInputs(request, env);
   const { configured, role, user } = await principal(request, env);
   const owner = role === "owner";
   if (url.pathname.startsWith("/api/ingest/")) return ingest(request, env, url, owner);

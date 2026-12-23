@@ -12,7 +12,10 @@ import numpy as np
 import pandas as pd
 
 from stage_engine import stage_data_freshness_status, weekly_bars, weekly_stage_metrics
-from us_listing_events import reviewed_listing_end
+from us_listing_events import (
+    US_VENUES, apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end,
+    trim_reused_history,
+)
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_REPORT = ROOT / "data" / "stock_candidate_coverage_report.csv"
@@ -72,6 +75,12 @@ def build_provisional_stage_report(
     frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else frame["date"].max().normalize()
+    unverified_transfers = set()
+    if "exchange" in candidates and "name" in candidates:
+        candidates = apply_listing_transfers(candidates, as_of.date())
+        us_symbols = candidates.loc[candidates.exchange.isin(US_VENUES), "symbol"].astype(str).str.strip().str.upper()
+        unverified_transfers = pending_transfers(candidates, frame)
+        frame = trim_reused_history(drop_carried_closes(frame, us_symbols))
     latest_dates = frame.groupby("symbol")["date"].max().to_dict()
     daily_by_symbol = {
         str(symbol): group.sort_values("date").copy()
@@ -121,6 +130,11 @@ def build_provisional_stage_report(
         if listing_end:
             result.update(provisional_stage_label="상장 종료 · 판정 보류",
                           data_status=listing_end.status, review_note=listing_end.source_url)
+            rows.append(result)
+            continue
+        if symbol in unverified_transfers:
+            result.update(provisional_stage_label="거래소 이전 확인 중 · 판정 보류", data_status="listing_transfer_unverified",
+                          review_note="새 거래소의 실제 거래와 기존 가격 연속성 확인 전")
             rows.append(result)
             continue
         if asset_weekly is None or daily is None:

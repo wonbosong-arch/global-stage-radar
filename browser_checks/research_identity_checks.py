@@ -8,6 +8,7 @@ def saved_chart_expectations(data):
     """Read the same fixed snapshot as the browser's offline server."""
     import pandas as pd
 
+    from us_listing_events import ENDED_STATUSES
     from us_research_dashboard import build_research
 
     def read(name):
@@ -21,7 +22,8 @@ def saved_chart_expectations(data):
         supplement=read('yahoo_market_cap_supplement.csv'),
         as_of=as_of, now=(as_of + pd.Timedelta(hours=6)).tz_localize('UTC'),
     )
-    symbols = set(prices.symbol)
+    # Ended listings keep their history but leave every current list.
+    symbols = set(prices.symbol) - set(report.loc[report.data_status.isin(ENDED_STATUSES), 'symbol'])
     short = report.loc[report.symbol.isin(symbols) & report.price_history_short]
     return len(symbols), short.sort_values('weekly_bars').symbol.iloc[0]
 

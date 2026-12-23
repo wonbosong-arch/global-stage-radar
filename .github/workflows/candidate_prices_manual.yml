@@ -67,6 +67,12 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_sector_benchmark_prices.py
+      - name: Check US listings against the official exchange directory
+        # Uses saved prices and one public file. A failure keeps the last result and never blocks collection.
+        if: steps.scheduled_collection.outputs.skip != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python us_listing_status.py
       - name: Fetch pending candidate history into isolated snapshot
         if: steps.scheduled_collection.outputs.skip != 'true'
         id: refresh
@@ -103,7 +109,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for file in data/candidate_daily_prices.csv data/candidate_daily_prices_status.json data/sector_benchmark_candidate_prices.csv data/sector_benchmark_candidate_prices_status.json; do
+          for file in data/candidate_daily_prices.csv data/candidate_daily_prices_status.json data/sector_benchmark_candidate_prices.csv data/sector_benchmark_candidate_prices_status.json data/us_listing_status.json; do
             if [ -f "$file" ]; then git add "$file"; fi
           done
           if git diff --cached --quiet; then
