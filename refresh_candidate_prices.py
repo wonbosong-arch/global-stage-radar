@@ -14,6 +14,7 @@ from kis_auth import KISError, RESERVATION_SECONDS, TokenStoreError
 from kis_provider import KISOverseasPrices
 from kis_domestic_provider import KISDomesticPrices
 from market_data import completed_bar_cutoff_date, scheduled_session_date
+from us_regular_close import settle_latest_bar
 from us_listing_events import apply_listing_transfers, transfer_confirmed
 from candidate_refresh_state import (
     collection_plan, classify_failure, publish_snapshot, read_collection_status,
@@ -244,7 +245,7 @@ def main() -> int:
     planned_symbols = candidates["symbol"].tolist()
     deferred_symbols, attempted_symbols = [], []
     frames, errors, fresh_data_symbols, provider_observations = [], [], [], []
-    stop_reason = None
+    stop_reason, regular_closes = None, {}
 
     def save_progress(pending, finished):
         fresh = pd.concat(frames, ignore_index=True) if frames else previous.iloc[:0].copy()
@@ -274,6 +275,8 @@ def main() -> int:
             "pending_symbols": list(pending),
             "skipped_symbols": skipped_symbols, "skipped_symbol_count": len(skipped_symbols),
             "listing_exclusions": listing_exclusions,
+            "us_regular_close": {name: len(symbols) for name, symbols in sorted(regular_closes.items())},
+            "us_regular_close_unconfirmed": sorted(regular_closes.get("unconfirmed", [])),
             "symbols_with_data": len(available),
             "symbols_preserved_from_previous_snapshot": preserved,
             "preserved_symbol_count": len(preserved),
@@ -352,6 +355,10 @@ def main() -> int:
             bars = validate_prices(bars, symbol=row.symbol)
             if row.transfer_effective and not bars.empty:
                 bars = transferred_listing_bars(bars, previous, row.symbol, row.transfer_effective)
+            bars, close_status = settle_latest_bar(
+                us_provider.client, bars, row.symbol, exchange_by_symbol[row.symbol]
+            )
+            regular_closes.setdefault(close_status, []).append(row.symbol)
             if bars.empty:
                 outcome = "no_data"
                 errors.append({"symbol": row.symbol, "category": outcome, "error": (

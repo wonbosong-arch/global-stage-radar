@@ -36,9 +36,9 @@ class CandidateWorkflowSafetyTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "candidate_prices_manual.yml").read_text(encoding="utf-8")
         self.assertNotRegex(workflow, r"(?m)^\s*schedule\s*:")
         self.assertIn("workflow_call:", workflow)
-        self.assertIn("timeout-minutes: ${{ inputs.scheduled_at != '' && 120 || 30 }}", workflow)
+        self.assertIn("timeout-minutes: ${{ inputs.scheduled_at != '' && 150 || 30 }}", workflow)
         self.assertIn(
-            "CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '6300' "
+            "CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '8100' "
             "|| inputs.refresh_budget_seconds || '900' }}",
             workflow,
         )

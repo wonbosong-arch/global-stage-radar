@@ -12,6 +12,7 @@ import pandas as pd
 
 from automation.check_scheduled_daily_prices import completed_symbols, read_status, write_step_outputs
 from data_providers import KISUSProvider, KISKoreaProvider
+from us_regular_close import settle_latest_bar
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_domestic_provider import KISDomesticPrices
 from universe import read_universe
@@ -227,7 +228,7 @@ def main() -> int:
     )
     client = KISDomesticPrices(app_key=key, app_secret=secret)
     us_provider, kr_provider = KISUSProvider(client), KISKoreaProvider(client)
-    frames, errors = [], []
+    frames, errors, regular_closes = [], [], {}
     for row in universe.itertuples(index=False):
         if slot and row.exchange == "TSE" and saved_latest.get(str(row.symbol).upper(), "") >= expected_by_exchange["TSE"]:
             completed.add(row.symbol)
@@ -253,6 +254,8 @@ def main() -> int:
             if bars.empty:
                 errors.append({"symbol": row.symbol, "exchange": row.exchange, "error": "no_rows_on_or_before_as_of_date"})
                 continue
+            bars, close_status = settle_latest_bar(client, bars, row.symbol, row.exchange)
+            regular_closes.setdefault(close_status, []).append(row.symbol)
             frames.append(bars)
             if slot and bars["date"].max().date().isoformat() < expected_by_exchange[row.exchange]:
                 errors.append({"symbol": row.symbol, "exchange": row.exchange, "error": "scheduled_close_unavailable"})
@@ -283,6 +286,8 @@ def main() -> int:
     prices.to_csv(PRICES_PATH, index=False)
     status = build_snapshot_status(universe, fresh_prices, prices, existing, errors)
     status["as_of_date_kst"] = as_of_date
+    status["us_regular_close"] = {name: len(symbols) for name, symbols in sorted(regular_closes.items())}
+    status["us_regular_close_unconfirmed"] = sorted(regular_closes.get("unconfirmed", []))
     if slot:
         status["scheduled_slot"] = scheduled_slot
         status["scheduled_completed_symbols"] = sorted(completed)

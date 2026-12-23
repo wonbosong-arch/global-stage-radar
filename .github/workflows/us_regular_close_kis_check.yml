@@ -1,0 +1,48 @@
+name: Read-only KIS check of US regular-session closes
+
+on:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/us_regular_close_kis_check.yml
+      - us_regular_close_kis_check.py
+      - us_regular_close.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Share the KIS queue with scheduled collection; never interrupt it.
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'wonbosong-arch/global-stage-radar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Regular-close rule against settled closes (no prices saved)
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
+        run: |
+          if [ -n "$KIS_APP_KEY" ] && [ -n "$KIS_APP_SECRET" ]; then
+            python us_regular_close_kis_check.py
+          else
+            echo 'KIS credentials unavailable; not checked.'
+          fi
+      - name: Confirm no data files changed
+        if: always()
+        run: git diff --exit-code -- data/
