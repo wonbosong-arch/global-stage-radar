@@ -1,0 +1,46 @@
+name: One-time encrypted country ETF history capture
+
+on:
+  pull_request:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/country_etf_research_capture.yml
+      - research_capture/**
+
+permissions:
+  contents: read
+
+concurrency:
+  # Share the KIS queue with scheduled collection; never interrupt it.
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: github.repository == 'wonbosong-arch/global-stage-radar' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt cryptography
+      - name: Capture history as ciphertext only
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: python research_capture/capture.py "$RUNNER_TEMP/history.enc.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: country-etf-encrypted-${{ github.run_id }}
+          path: ${{ runner.temp }}/history.enc.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Confirm no data files changed
+        if: always()
+        run: git diff --exit-code -- data/
