@@ -2,23 +2,28 @@
 
 KIS daily bars keep moving with after-hours trades until 20:00 New York time, so the 07:00 KST
 collection would save an after-hours print as the close. Until that session has settled, the latest
-bar's high, low and close are rebuilt from KIS intraday bars. See docs/us-regular-close.md.
+bar's close, high and low are checked against KIS intraday bars. See docs/us-regular-close.md.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-US_EXCHANGES = {"NAS", "NYS", "AMS"}
+US_EXCHANGES = ("NAS", "NYS", "AMS")
 NEW_YORK = ZoneInfo("America/New_York")
 MINUTE_PATH = "/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice"
 MINUTE_TR_ID = "HHDFS76950200"
-MINUTES = 10
+MINUTES = 5
+PAUSE_SECONDS = 0.5
 # After-hours trading ends at 20:00; KIS had corrected its daily bars by 20:55 in the saved runs.
 SETTLED_AT = (20, 45)
+# Official ranges differ slightly from intraday ones; only a clearly foreign print is cut off.
+RANGE_TOLERANCE = 0.005
+RATE_LIMITED = "EGW00201"
 
 
 @lru_cache(maxsize=32)
@@ -41,69 +46,81 @@ def unsettled(day, now=None):
     return close <= now < close.replace(hour=SETTLED_AT[0], minute=SETTLED_AT[1])
 
 
-def intraday_bars(client, symbol, exchange):
+def intraday_bars(client, symbol, exchange, day):
+    """Five-minute bars of `day` up to and including the one that starts at the regular close, newest first."""
     from kis_provider import request_with_token_recovery
 
+    until = session_close(day) + timedelta(minutes=MINUTES)
     headers = {"authorization": f"Bearer {client._get_token()}", "appkey": client.app_key,
                "appsecret": client.app_secret, "tr_id": MINUTE_TR_ID, "custtype": "P"}
-    params = {"AUTH": "", "EXCD": exchange, "SYMB": symbol, "NMIN": str(MINUTES), "PINC": "1", "NEXT": "",
-              "NREC": "120", "FILL": "", "KEYB": ""}
-    _, payload = request_with_token_recovery(client, MINUTE_PATH, headers, params, 1.0, allow_refresh=True)
-    if str((payload or {}).get("rt_cd")) != "0":
-        return []
-    return payload.get("output2") or []
+    params = {"AUTH": "", "EXCD": exchange, "SYMB": symbol, "NMIN": str(MINUTES), "PINC": "1", "NEXT": "1",
+              "NREC": "120", "FILL": "", "KEYB": until.strftime("%Y%m%d%H%M%S")}
+    for attempt in range(2):
+        _, payload = request_with_token_recovery(client, MINUTE_PATH, headers, params, PAUSE_SECONDS, allow_refresh=True)
+        if str((payload or {}).get("rt_cd")) == "0":
+            return payload.get("output2") or []
+        if attempt or (payload or {}).get("msg_cd") != RATE_LIMITED:
+            break
+        time.sleep(1.0)
+    return []
 
 
 def regular_session(rows, day):
-    """(high, low, close) of the regular session, or None when the intraday bars do not cover it.
+    """Regular-session high, low and close candidates, or None when the intraday bars do not cover it.
 
-    Bars are stamped with their start time. The bar stamped at the close holds the closing auction and
-    then after-hours trades, so only its `last` is used and never its range.
+    Bars are stamped with their start time. The bar stamped at the close holds the closing auction and the
+    first after-hours trades: its first and last prices are close candidates, its range is never used.
     """
-    close = session_close(day)
-    if close is None:
-        return None
     frame = pd.DataFrame(rows)
-    if frame.empty or not {"xymd", "xhms", "high", "low", "last"}.issubset(frame.columns):
+    if frame.empty or not {"xymd", "xhms", "open", "high", "low", "last"}.issubset(frame.columns):
         return None
-    frame = frame[frame.xymd.astype(str).eq(day.replace("-", ""))].copy()
+    end = session_close(day).strftime("%H%M%S")
     frame["time"] = frame.xhms.astype(str).str.zfill(6)
-    # The answer must reach back past the open, or the session's high and low could be missing.
-    if frame.empty or (len(rows) >= 120 and str(rows[-1].get("xymd")) == day.replace("-", "")
-                       and str(rows[-1].get("xhms")).zfill(6) > "093000"):
-        return None
-    for name in ("high", "low", "last"):
-        frame[name] = pd.to_numeric(frame[name], errors="coerce")
-    end = close.strftime("%H%M%S")
-    frame = frame[frame.time.between("093000", end)].dropna(subset=["high", "low", "last"]).sort_values("time")
-    frame = frame[frame[["high", "low", "last"]].gt(0).all(axis=1)]
+    names = ["open", "high", "low", "last"]
+    frame[names] = frame[names].apply(pd.to_numeric, errors="coerce")
+    frame = frame[frame.xymd.astype(str).eq(day.replace("-", "")) & frame.time.between("093000", end)
+                  & frame[names].gt(0).all(axis=1)].sort_values("time")
     during = frame[frame.time.lt(end)]
     if during.empty:
         return None
-    price = float(frame["last"].iloc[-1])
-    return max(float(during.high.max()), price), min(float(during.low.min()), price), price
+    closing = frame.iloc[-1]
+    # Without a trade at the close, the last regular trade is the close.
+    closes = [float(closing["last"])] + ([float(closing["open"])] if closing["time"] == end else [])
+    return {"high": float(during.high.max()), "low": float(during.low.min()), "closes": closes}
 
 
 def settle_latest_bar(client, bars, symbol, exchange, now=None):
     """Return (bars, status); any KIS problem keeps the daily answer and is reported as unconfirmed."""
+    exchange = str(exchange).strip().upper()
     if exchange not in US_EXCHANGES or bars is None or bars.empty:
         return bars, "not_needed"
     dates = pd.to_datetime(bars["date"])
     day = dates.max().strftime("%Y-%m-%d")
-    latest = dates.eq(dates.max())
     if not unsettled(day, now):
         return bars, "not_needed"
-    if not float(bars.loc[latest, "volume"].iloc[0]) > 0:
+    index = dates.idxmax()
+    opening, high, low, close, volume = (float(bars.at[index, name]) for name in ("open", "high", "low", "close", "volume"))
+    if volume <= 0:
         return bars, "no_trades"
+    session = None
     try:
-        found = regular_session(intraday_bars(client, symbol, exchange), day)
+        # Some ETFs answer under another US exchange code than their listing label.
+        for venue in (exchange, *(code for code in US_EXCHANGES if code != exchange)):
+            session = regular_session(intraday_bars(client, symbol, venue, day), day)
+            if session:
+                break
     except Exception:  # noqa: BLE001 - the confirmation never costs the daily bar itself
+        session = None
+    if session is None:
         return bars, "unconfirmed"
-    if found is None:
-        return bars, "unconfirmed"
-    high, low, close = found
+    agreed = any(abs(value / close - 1) < 1e-5 for value in session["closes"])
+    settled = close if agreed else session["closes"][0]
+    top, bottom = max(session["high"], opening, settled), min(session["low"], opening, settled)
+    new_high = top if high > top * (1 + RANGE_TOLERANCE) else max(high, settled)
+    new_low = bottom if low < bottom * (1 - RANGE_TOLERANCE) else min(low, settled)
+    if (settled, new_high, new_low) == (close, high, low):
+        return bars, "confirmed"
     result = bars.copy()
-    opening = float(result.loc[latest, "open"].iloc[0])
-    before = float(result.loc[latest, "close"].iloc[0])
-    result.loc[latest, ["high", "low", "close"]] = [max(high, opening), min(low, opening), close]
-    return result, "corrected" if abs(close / before - 1) > 1e-6 else "confirmed"
+    result[["high", "low", "close"]] = result[["high", "low", "close"]].astype(float)
+    result.loc[index, ["high", "low", "close"]] = [new_high, new_low, settled]
+    return result, "corrected"
