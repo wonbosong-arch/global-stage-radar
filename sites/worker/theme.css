@@ -342,3 +342,29 @@ body:has(.compact-workspace) nav button[aria-current=page]{-webkit-text-stroke:.
   body:has(.compact-workspace) nav button[aria-current=page]{background:none;box-shadow:inset 0 -2px #15191e}
   nav button::before{display:none}
 }
+/* Hidden labels inside a list belong to its scroll area; otherwise they stretch the page below the content. */
+.table-wrap{position:relative}
+/* Dashboard summary: name, share, count and weekly change on one line, all in the size of the name. */
+.workspace-heading+.dash-kpis .dash-kpi-head{flex-wrap:nowrap;white-space:nowrap;gap:9px}
+.workspace-heading+.dash-kpis .dash-kpi-head :is(.dash-link,strong){font-size:14px;letter-spacing:-.01em}
+.workspace-heading+.dash-kpis .dash-kpi-head :is(.dash-count,.dash-delta){font-size:13px}
+.workspace-heading+.dash-kpis .dash-kpi-head .dash-delta{flex-basis:auto}
+@media (min-width:901px) and (max-width:1199px){
+  .workspace-heading+.dash-kpis{grid-template-columns:minmax(0,1fr);border-bottom:0}
+  .workspace-heading+.dash-kpis .dash-kpi{padding:12px 0!important;border-left:0;border-bottom:1px solid var(--border)}
+  .workspace-heading+.dash-kpis .dash-info{right:0;top:14px}
+}
+@media (max-width:640px){
+  .workspace-heading+.dash-kpis .dash-info{top:11px}
+  .workspace-heading+.dash-kpis .dash-kpi{grid-template-columns:minmax(0,1fr)}
+  .workspace-heading+.dash-kpis .dash-kpi>.dash-spark-box{grid-area:auto;align-self:auto;margin-top:0}
+  .workspace-heading+.dash-kpis .dash-kpi-head{gap:7px}
+  .workspace-heading+.dash-kpis .dash-kpi-head :is(.dash-count,.dash-delta){font-size:12.5px;letter-spacing:-.03em}
+}
+/* Lists and charts end at the bottom of the window, so the page itself does not scroll. */
+@media (min-width:901px){
+  .markets-workspace .split-markets{--pane-height:max(460px,calc(100dvh - 210px))}
+  .sectors-workspace .split-sectors{--pane-height:max(460px,calc(100dvh - 154px))}
+  .stocks-workspace .split-stocks{--pane-height:max(460px,calc(100dvh - 191px))}
+}
+@media (min-width:1101px){.stage2-workspace .split-stage2{--pane-height:max(460px,calc(100dvh - 184px))}}
