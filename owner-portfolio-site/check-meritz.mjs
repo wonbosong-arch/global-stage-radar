@@ -171,7 +171,19 @@ try {
   assert.deepEqual([result.usd.excluded_currencies, result.usd.total, result.usd.partial], [["KRW"], 1100, true], "no won rate: named, not zero");
   fxMode = "ok";
   mixedSnapshot.buying_power = [{ currency: "USD", amount: 1, estimated: 150 }];
-  assert.deepEqual((await read(fxEnv))[1].mismatched, ["USD"], "two statements of one estimate that differ are named");
+  let [, doubted] = await read(fxEnv);
+  assert.deepEqual([doubted.mismatched, doubted.usd.unverified], [["USD"], true], "two statements of one estimate that differ are named");
+  // A currency only in the orderable-amount inquiry: missing unless its estimate there is a stated zero.
+  for (const [estimated, unknown] of [[10000, ["JPY"]], [undefined, ["JPY"]], [0, []]]) {
+    mixedSnapshot.buying_power = [{ currency: "JPY", amount: 0, estimated }, { currency: "KRW", amount: 0, estimated: 5 }];
+    [, doubted] = await read(fxEnv);
+    assert.deepEqual([doubted.usd.unknown_cash, doubted.usd.partial, doubted.usd.cash, doubted.mismatched], [unknown, unknown.length > 0, 2100, []], "JPY " + estimated);
+  }
+  mixedSnapshot.buying_power = [];
+  mixedSnapshot.cross_margin = false;
+  mixedSnapshot.krw_deposit.cross_margin = true;
+  [, doubted] = await read(fxEnv);
+  assert.deepEqual([doubted.cross_margin, doubted.usd.unverified], [true, true]);
   // Empty account is a real zero, not a failure; a failed read has no total.
   mixedSnapshot = { status: "ok", fetched_at: "2026-12-21T01:00:00Z", holdings: [], currencies: [{ currency: "USD", cash: 0, estimated: 0 }], krw_deposit: { cash: 0, estimated: 0 }, buying_power: [] };
   const callsBefore = fxCalls.length;

@@ -291,6 +291,7 @@
     head.append(app.el("h2", "메리츠 해외주식 · 읽기 전용"), btn);
     node.append(head, app.el("p", store.state.settings.broker_sync ? "이 잔고가 포트폴리오의 보유 종목과 현금이 됩니다. 조회만 하며 주문은 보내지 않습니다."
       : "메리츠 원본 조회입니다. 포트폴리오는 직접 적은 기록으로 계산합니다."));
+    node.append(app.el("p", "국내주식은 조회하지 않아 총 평가액에 없습니다. 원화는 예수금만 포함합니다.", {class:"muted"}));
     if (b.loading) node.append(app.el("p", "잔고를 불러오는 중입니다.", {role:"status"}));
     if (b.state === "unconfigured") node.append(app.notice("메리츠 연결 설정이 아직 등록되지 않았습니다."));
     if (b.error) node.append(app.notice(b.error + (b.snapshot ? " 이전 조회값을 표시합니다." : "")));
@@ -301,7 +302,7 @@
     node.append(app.el("p", (b.error ? "이전 조회 " : "조회 ") + stamp(snap.fetched_at), {class:"pf-status"}));
     const total = snap.usd;
     if (total) {
-      const label = "메리츠 해외계좌 평가액(USD)" + (total.partial ? " · 부분 합계" : "");
+      const label = "메리츠 해외계좌 평가액(USD)" + (total.partial ? " · 부분 합계" : "") + (total.unverified ? " · 미검증" : "");
       const strip = app.div("pf-kpis");
       strip.append(kpi(label, money(total.total), total.partial ? ["일부 제외, 아래 목록 참고"] : [], total.partial ? "pf-warn" : ""),
         kpi("추정 예수금 소계(USD 환산)", money(total.cash)), kpi("보유 주식 소계(USD 환산)", money(total.holdings)));
@@ -470,12 +471,12 @@
     if (!state.settings.broker_sync) return null;
     const last = on ? " " + stamp(state.broker.at) + " 잔고로 계산합니다." : "";
     const held = b.snapshot && !b.error && !b.loading ? core.brokerHeld(state, b.snapshot) : [];
-    if (held.length) return box("sync", app.notice(held.join(", ") + " 추정 예수금을 확인하지 못해 새 잔고를 반영하지 않았습니다." + last), syncButton("btn", "다시 시도"));
+    if (held.length) return box("sync", app.notice("새 잔고를 반영하지 않았습니다: " + held.join(" · ") + "." + last), syncButton("btn", "다시 시도"));
     if (b.error) return box("sync", app.notice("메리츠 잔고를 가져오지 못했습니다: " + b.error + last), syncButton("btn", "다시 시도"));
     if (b.state === "unconfigured") return on || !core.positions(state).list.length ? app.notice("메리츠 연결 설정이 등록되지 않았습니다." + last) : null;
     if (!on) return null;
     const notes = [state.broker.basis === "estimated" ? null : "저장해 둔 이 잔고는 현재 예수금 기준이라 결제 전 매매만큼 다를 수 있습니다. 잔고를 새로 가져오면 추정 예수금으로 바뀝니다.",
-      state.broker.cross_margin ? "다른 통화를 증거금으로 쓰는 주문이 있습니다. 통화별 추정 예수금이 겹치는지 메리츠 앱의 총액과 확인하세요." : null,
+      state.broker.cross_margin ? "다른 통화를 증거금으로 쓰는 주문이 있어 통화별 추정 예수금이 겹칠 수 있습니다. 메리츠 앱의 총액과 확인하세요." : null,
       state.broker.mismatched.length ? state.broker.mismatched.join(", ") + " 추정 예수금이 메리츠의 두 조회에서 서로 다릅니다. 메리츠 앱과 확인하세요." : null].filter(Boolean);
     const line = box("sync", el("span", "hint", b.loading ? "메리츠 잔고를 새로 가져오는 중입니다. 지금은 " + stamp(state.broker.at) + " 기준입니다." : "메리츠 잔고 " + stamp(state.broker.at) + " 기준"),
       b.loading ? null : syncButton("link small", "다시 맞추기"));
@@ -535,6 +536,7 @@
         : figure("그때 저점 대비", "기록 부족", "평가액 기록이 이틀 이상 필요합니다", "none")]));
     if (value.rows.length && !(narrow && value.rows.length > 6)) section.append(weightBar(value));
     const alerts = box("alerts");
+    if (value.unverified.length) alerts.append(el("span", "pill warn", "총 평가액과 비중은 미검증입니다(" + value.unverified.join(" · ") + "). 성과 기록과 주문 비중 계산은 멈춥니다"));
     const missing = value.rows.filter(row => uncovered(row) > 0).map(row => row.symbol + " " + app.number(uncovered(row)) + "주");
     if (value.missing) alerts.append(el("span", "pill warn", "가격, 환율이나 예수금이 없는 " + value.missing + "건은 총 평가액에서 빠져 있습니다"));
     if (missing.length) alerts.append(el("span", "pill warn", "손절 없는 물량: " + missing.join(", ") + ". 위 손실에는 빠져 있습니다"));
@@ -922,7 +924,7 @@
     const body = () => box("broker", pair("보유 주식", usd(value.equity_usd)),
       ...value.cash.map(item => pair(item.currency + (estimated ? " 추정 예수금" : " 현금"), amount(item.amount, item.currency))),
       ...due.map(item => pair(item.currency + " 현재 예수금 (결제 전, 합계 미포함)", amount(item.current, item.currency))),
-      due.length ? el("p", "hint", "아직 결제되지 않은 매매는 추정 예수금에 반영해 계산합니다.") : null,
+      due.length ? el("p", "hint", "아직 결제되지 않은 매매는 추정 예수금에 반영해 계산합니다.") : null, el("p", "hint", "국내주식은 조회하지 않아 총 평가액에 없습니다. 원화는 예수금만 포함합니다."),
       box("actions", syncButton("btn", "다시 맞추기"), app.button("잔고 자세히 보기", () => app.openView("records"), { class: "btn" })));
     const node = el("section", "", null, { "aria-label": "메리츠 잔고" });
     if (app.narrow()) node.append(fold("broker", el("h2", "", "메리츠 잔고"), el("b", "", "현금 " + usd(value.cash_usd)), body));

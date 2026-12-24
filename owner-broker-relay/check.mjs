@@ -115,8 +115,8 @@ try {
   mode = "deposit-partial";
   assert.deepEqual((await (await get("/v1/snapshot")).json()).krw_deposit, { cash: 700000, estimated: null, cross_margin: false }, "a missing D+2 figure is not zero");
   for (mode of ["deposit-denied", "deposit-list"]) {
-    const failed = await get("/v1/snapshot");
-    assert.deepEqual([failed.status, (await failed.json()).holdings], [502, undefined], mode);
+    const failed = await get("/v1/snapshot"), answer = await failed.json();
+    assert.deepEqual([failed.status, answer.holdings, answer.kind], [502, undefined, mode === "deposit-denied" ? "deposit_denied" : "format"], mode);
   }
   mode = "ok";
   await get("/v1/snapshot");

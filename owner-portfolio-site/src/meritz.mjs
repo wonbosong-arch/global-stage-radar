@@ -14,6 +14,7 @@ const meritzPkgMessages = Object.freeze({
   device: "메리츠가 호출 단말 정보를 승인하지 않았습니다.",
   format: "메리츠 응답이 불완전해 잔고를 갱신하지 않았습니다.",
   denied: "메리츠가 잔고 조회 요청을 거부했습니다.",
+  deposit_denied: "메리츠가 원화 예수금 조회를 거부했습니다.",
   limit: "메리츠 조회 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.",
 });
 class MeritzReadError extends Error {
@@ -48,6 +49,10 @@ function meritzClean(body) {
   // The won deposit is the only source of won cash, so a won row in the foreign list is never added on top of it.
   const krw = body.krw_deposit && typeof body.krw_deposit === "object" ? body.krw_deposit : null;
   if (krw) currencies = [...currencies.filter(x => x.currency !== "KRW"), { currency: "KRW", cash: meritzNum(krw.cash), estimated: meritzNum(krw.estimated) }];
+  // A currency seen only in the orderable-amount inquiry is missing from the balance unless its estimate is a stated zero.
+  const listed = new Set(currencies.map(x => x.currency));
+  for (const x of buyingPower) if (x.currency !== "KRW" && !listed.has(x.currency) && x.estimated !== 0)
+    currencies.push({ currency: x.currency, cash: null, estimated: null });
   const fetched = typeof body.fetched_at === "string" && !Number.isNaN(Date.parse(body.fetched_at)) ? body.fetched_at : new Date().toISOString();
   // A relay from before the won deposit sends none: won cash is then unknown, not zero.
   return { status: "ok", fetched_at: fetched, holdings, currencies, buying_power: buyingPower,
@@ -158,10 +163,11 @@ function meritzUsd(snapshot, fx) {
   holdings.sort((a, b) => (b.value_usd ?? -Infinity) - (a.value_usd ?? -Infinity) || a.code.localeCompare(b.code));
   // The two broker statements of one estimate should agree; a difference is named, not resolved by guessing.
   const estimates = new Map(snapshot.currencies.map(x => [x.currency, x.estimated]));
-  const mismatched = snapshot.buying_power.filter(x => typeof x.estimated === "number" && typeof estimates.get(x.currency) === "number"
+  // Won is left out: its only source is the won deposit.
+  const mismatched = snapshot.buying_power.filter(x => x.currency !== "KRW" && typeof x.estimated === "number" && typeof estimates.get(x.currency) === "number"
     && Math.abs(x.estimated - estimates.get(x.currency)) >= 1).map(x => x.currency);
   return { ...snapshot, currencies, holdings, fx, mismatched, usd: { cash: meritzRound(cash), holdings: meritzRound(stocks), total: meritzRound(cash + stocks),
-    partial: excludedCurrencies.size > 0 || excludedHoldings.length > 0 || unknownCash.size > 0, unknown_cash: [...unknownCash].sort(), excluded_currencies: [...excludedCurrencies].sort(), excluded_holdings: excludedHoldings } };
+    partial: excludedCurrencies.size > 0 || excludedHoldings.length > 0 || unknownCash.size > 0, unverified: mismatched.length > 0 || snapshot.cross_margin === true, unknown_cash: [...unknownCash].sort(), excluded_currencies: [...excludedCurrencies].sort(), excluded_holdings: excludedHoldings } };
 }
 function meritzFxNeeds(snapshot) {
   const codes = new Set();

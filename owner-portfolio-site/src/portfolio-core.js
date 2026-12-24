@@ -263,8 +263,17 @@ const portfolioCore = (() => {
   // Currencies whose estimated cash the snapshot does not state.
   const unknownCash = snapshot => [...new Set([...snapshot.currencies.filter(item => !finite(item.estimated)).map(item => item.currency),
     ...(snapshot.krw_missing ? ["KRW"] : [])])].sort();
-  // A read that lost an estimate does not replace a complete one: the last complete balance stays in use as a whole.
-  const brokerHeld = (state, snapshot) => state.broker?.basis === "estimated" && !state.broker.unknown.length ? unknownCash(snapshot) : [];
+  // Why the cash of a balance is not confirmed, beyond the currencies it is missing altogether.
+  const doubts = ({ mismatched, cross_margin }) => [
+    mismatched?.length ? mismatched.join(", ") + " 추정 예수금이 메리츠의 두 조회에서 다름" : null,
+    cross_margin ? "다른 통화를 증거금으로 쓰는 주문이 있음" : null].filter(Boolean);
+  const unverified = broker => [...broker.basis === "estimated" ? [] : ["현재 예수금 기준의 이전 잔고"], ...doubts(broker)];
+  // A read that is not fully confirmed does not replace a confirmed one: that balance stays in use as a whole.
+  function brokerHeld(state, snapshot) {
+    if (!state.broker || state.broker.unknown.length || unverified(state.broker).length) return [];
+    const unknown = unknownCash(snapshot);
+    return [...unknown.length ? [unknown.join(", ") + " 추정 예수금 확인 불가"] : [], ...doubts(snapshot)];
+  }
 
   // Takes over a snapshot (/api/meritz). Stop plans and entry dates stay with their holding. dateOf(currency) is today's
   // date in that market: a holding first seen after the first read gets it as its entry date, marked automatic. One that
@@ -464,6 +473,8 @@ const portfolioCore = (() => {
       return { ...item, fx, value_usd: fx.ok ? item.amount / fx.rate : null };
     });
     const missingValue = rows.filter(row => row.value_usd === null).length + cash.filter(item => item.value_usd === null).length + (brokerOn(state) ? state.broker.skipped.length + state.broker.unknown.length : 0);
+    // Unconfirmed cash is shown, but it is not a complete total: no automatic record and no order sizing from it.
+    const doubtful = brokerOn(state) ? unverified(state.broker) : [];
     const equity = rows.reduce((sum, row) => sum + (row.value_usd || 0), 0);
     const cashUsd = cash.reduce((sum, item) => sum + (item.value_usd || 0), 0);
     const total = equity + cashUsd;
@@ -477,7 +488,7 @@ const portfolioCore = (() => {
       rows, cash, errors, total_usd: total, equity_usd: equity, cash_usd: cashUsd,
       equity_pct: total > 0 ? equity / total * 100 : null, risk_usd: riskUsd,
       risk_pct: total > 0 ? riskUsd / total * 100 : null, after_risk_usd: total - riskUsd,
-      complete: missingValue === 0, missing: missingValue, unassessed_positions: unassessed, breached_positions: breached, stale,
+      complete: missingValue === 0 && !doubtful.length, missing: missingValue, unverified: doubtful, unassessed_positions: unassessed, breached_positions: breached, stale,
     };
   }
 
@@ -653,7 +664,7 @@ const portfolioCore = (() => {
   // Full-fill projection at the limit price. A buy without a stop for the new shares leaves the added risk unassessed.
   function projection(valuation, { key, side, qty, limit, currency, stop, fx_rate }) {
     const row = valuation.rows.find(item => item.key === key);
-    const nav = valuation.total_usd;
+    const nav = valuation.complete ? valuation.total_usd : null;
     const currentUsd = row?.value_usd ?? 0;
     const tradeUsd = positive(fx_rate) ? qty * limit / fx_rate : null;
     const result = { weight_before: nav > 0 ? currentUsd / nav * 100 : null, risk_before: valuation.risk_usd,

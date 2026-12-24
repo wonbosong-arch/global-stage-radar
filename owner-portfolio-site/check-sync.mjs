@@ -76,8 +76,23 @@ assert.deepEqual([partialValue.total_usd, partialValue.complete, partialValue.mi
 assert.equal(core.recordValuation(partial, partialValue, "2026-12-24", null), null);
 assert.match(partialValue.errors.join(), /KRW 추정 예수금을 확인하지 못해/);
 // A balance saved before this change is on the current cash: it is marked, and never preferred over a new read.
-const legacy = core.cleanState({ ...core.emptyState(), broker: { at, holdings: [], cash: [{ currency: "USD", amount: 5 }], fx: {} } });
-assert.deepEqual([legacy.broker.basis, core.brokerHeld(legacy, stock(0, [money("USD", 0, null)]))], [null, []]);
+const legacy = () => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [], cash: [{ currency: "USD", amount: 5 }], fx: {} } });
+assert.deepEqual([legacy().broker.basis, core.brokerHeld(legacy(), stock(0, [money("USD", 0, null)]))], [null, []]);
+
+// Estimates that disagree, or another currency used as margin, are not a confirmed total (WonBot review of #464).
+for (const doubt of [{ mismatched: ["USD"] }, { cross_margin: true }]) {
+  const lost = stock(1, [money("USD", 0, 1200)], doubt);
+  assert.ok(core.brokerHeld(basis, lost).length, "a confirmed balance is kept");
+  assert.deepEqual(core.applyBroker(basis, lost, on("2026-12-27")), basis);
+  const first = apply(core.emptyState(), lost, "2026-12-27"), firstValue = totalOf(first);
+  assert.deepEqual([firstValue.total_usd, firstValue.complete, firstValue.unverified.length], [1300, false, 1]);
+  assert.equal(core.recordValuation(first, firstValue, "2026-12-27", null), null, "no automatic record");
+  assert.equal(core.withToday(first, firstValue, "2026-12-27"), first);
+  assert.equal(core.projection(firstValue, { key: "AAA", side: "buy", qty: 1, limit: 100, currency: "USD", stop: 90, fx_rate: 1 }).weight_after, null, "no weight");
+  // It clears by itself with the next confirmed read.
+  assert.equal(totalOf(apply(first, stock(1, [money("USD", 0, 1200)]), "2026-12-28")).complete, true);
+}
+assert.equal(totalOf(legacy()).complete, false, "a current-cash balance is not recorded or used for weights");
 
 // ---------- Matching holdings to GSR rows that often state no currency (issue #456) ----------
 const watch = (symbol, exchange, extra = {}) => ({ asset_id: "us-research/" + exchange + ":" + symbol, symbol, name: "가상 " + symbol, currency: null, exchange,
@@ -196,10 +211,23 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         const before = JSON.stringify([(await saved()).broker, (await saved()).valuations]);
         reply = { status: 200, body: snapshot([holding("AAA", 99, 90, 110)], [money("USD", 7777, null)]) };
         await page.reload();
-        await main.getByText("USD 추정 예수금을 확인하지 못해 새 잔고를 반영하지 않았습니다.", { exact: false }).waitFor();
+        await main.getByText("새 잔고를 반영하지 않았습니다: USD 추정 예수금 확인 불가.", { exact: false }).waitFor();
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         assert.equal(JSON.stringify([(await saved()).broker, (await saved()).valuations]), before);
         await shot("held");
+        // On a first read that is not confirmed the page says so and records nothing.
+        const good = db.prepare("SELECT body FROM owner_portfolio").get().body;
+        db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(JSON.stringify(core.emptyState()));
+        reply = { status: 200, body: { ...snapshot([holding("AAA", 20, 90, 110)], [money("USD", 0, 500)]), cross_margin: true } };
+        await page.reload();
+        await main.getByText("총 평가액과 비중은 미검증입니다", { exact: false }).waitFor();
+        await until(async () => (await saved()).broker?.cross_margin === true, "the unconfirmed balance is stored as such");
+        assert.equal((await saved()).valuations.length, 0);
+        await shot("unverified");
+        await page.goto(origin + "/?view=orders&id=AAA");
+        await main.getByText("총 평가액을 확인할 수 없어 수량으로 적으세요").waitFor();
+        db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(good);
+        reply = { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } };
         // The order form sells what Meritz holds.
         await page.goto(origin + "/?view=orders&id=AAA");
         await main.getByRole("button", { name: "매도", exact: true }).click();

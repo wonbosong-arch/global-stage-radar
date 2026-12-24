@@ -15,6 +15,7 @@ const meritzPkgMessages = Object.freeze({
   device: "메리츠가 호출 단말 정보를 승인하지 않았습니다.",
   format: "메리츠 응답이 불완전해 잔고를 갱신하지 않았습니다.",
   denied: "메리츠가 잔고 조회 요청을 거부했습니다.",
+  deposit_denied: "메리츠가 원화 예수금 조회를 거부했습니다.",
   limit: "메리츠 조회 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.",
   expired: "메리츠 연결 세션이 끝났습니다. 중계 서버 화면에서 다시 연결하세요.",
 });
@@ -67,7 +68,7 @@ async function meritzRead(session, route, query) {
   if (code === "IGW50024") throw new MeritzReadError("device");
   if (status === 429 || code === "EGW00200") throw new MeritzReadError("limit");
   const finished = code === "0000" || code === "5766" || code === "5820" || (route === "holdings" && code === "5762");
-  if (!finished) throw new MeritzReadError("denied");
+  if (!finished) throw new MeritzReadError(route === "deposit" ? "deposit_denied" : "denied");
   // Some business responses use non-2xx; a recognized inquiry code and valid data are required.
   // The won deposit answers with one object; the other inquiries with a list.
   const single = route === "deposit";

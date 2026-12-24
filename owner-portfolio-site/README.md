@@ -130,13 +130,16 @@ is `estm_frcr_amt` and won cash is the D+2 deposit `d2_aft_tfam`. Current cash (
 `tfam`) is shown apart and never added; orderable amounts never stand in for cash.
 
 - A currency without an estimate (or a relay that sends no won deposit) is named and left out,
-  never zero or the current cash. Then a complete saved balance stays in use as a whole; with
-  none, the total is partial and the day is not recorded.
+  never zero or the current cash. A currency that only the orderable-amount inquiry shows,
+  with an estimate that is not a stated zero, is missing in the same way.
+- A balance is confirmed only with every estimate present, both inquiries agreeing and no
+  other currency used as margin. An unconfirmed read does not replace a confirmed saved
+  balance. With none saved it is shown as unconfirmed (`미검증`), the day is not recorded and
+  no account weight is calculated. This clears with the next confirmed read; the margin rule
+  is to be relaxed only after real data shows that the estimates do not overlap.
 - A balance saved before the change is marked as current-cash based until the next good read.
   Recorded valuations are not rewritten.
 - A won row in the foreign list is replaced by the won deposit, never added to it.
-- Two warnings, with no automatic adjustment: an order using another currency as margin, and an
-  estimate that differs between the currency list and the orderable-amount inquiry.
 - Only overseas holdings are read. Won cash is included, domestic (Korean) stocks are not. Rates come automatically from the ECB euro reference
 rates (one publication per TARGET business day, around 16:00 CET), read as USD crosses
 through `https://api.frankfurter.dev/v2/providers/ecb/rates?base=USD&quotes=…`; only the

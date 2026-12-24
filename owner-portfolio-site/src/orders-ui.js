@@ -222,7 +222,7 @@
     const after = S.core.projection(value, { key, side: form.side, qty: m.result.qty, limit: m.limit, currency: code, stop: m.stop, fx_rate: m.fx.rate });
     const arrow = (from, to, tone) => { const node = S.el("span", "", from + " → "); node.append(S.el("b", tone ?? "", to)); return node; };
     const row = (label, node) => S.box("kv", S.el("span", "", label), node);
-    const pct = usd => typeof usd === "number" && value.total_usd > 0 ? (usd / value.total_usd * 100).toFixed(2) + "%" : "미산정";
+    const pct = usd => typeof usd === "number" && value.complete && value.total_usd > 0 ? (usd / value.total_usd * 100).toFixed(2) + "%" : "미산정";
     const cash = value.cash.find(item => item.currency === code)?.amount ?? 0, moved = form.side === "buy" ? cash - m.result.amount : cash + m.result.amount;
     const money = amount => code === "USD" ? S.usd(amount) : S.stopText(amount, code) + " " + code;
     const risk = row("모든 손절 시 손실", arrow(pct(after.risk_before), pct(after.risk_after), "risk"));
