@@ -38,7 +38,7 @@ const value = core.valuate(state, quotes, Date.now(), state.position_plans);
 assert.equal(Math.round(value.equity_usd), 40 * 100 + 100 * 3000 / 150, "converted with the rate of the read");
 assert(value.missing >= 1, "a holding without a price is reported, not counted as zero");
 // A later read: a new holding is dated, a missing one keeps its plan, and the same average price means the same position.
-state = apply(state, snapshot([holding("CCC", 1, 10, 10)]), "2026-12-02");
+state = apply(state, snapshot([holding("CCC", 1, 10, 10)], [money("USD", 1000), money("JPY", 0)]), "2026-12-02");
 assert.deepEqual([state.broker_entries.CCC.entry_date, state.broker_entries.CCC.auto], ["2026-12-02", true]);
 assert.equal(state.broker_entries.AAA.gone, "2026-12-02");
 const missing = state;
@@ -93,6 +93,28 @@ for (const doubt of [{ mismatched: ["USD"] }, { cross_margin: true }]) {
   assert.equal(totalOf(apply(first, stock(1, [money("USD", 0, 1200)]), "2026-12-28")).complete, true);
 }
 assert.equal(totalOf(legacy()).complete, false, "a current-cash balance is not recorded or used for weights");
+
+// A currency that drops out of both inquiries is not a zero (second review of #464).
+const won = money("KRW", 0, 14000), rates = [{ currency: "KRW", rate: 1400, date: at.slice(0, 10), stale: false }];
+const both = (currencies, extra = {}) => ({ ...snapshot([holding("AAA", 1, 80, 100)], currencies, rates), ...extra });
+const had = apply(core.emptyState(), both([money("USD", 70), won]), "2026-12-24");
+assert.equal(totalOf(had).total_usd, 180);
+const dropped = both([won]);
+assert.deepEqual([core.brokerVanished(had, dropped), core.brokerHeld(had, dropped)], [["USD"], ["USD 추정 예수금 확인 불가"]]);
+assert.deepEqual(core.applyBroker(had, dropped, on("2026-12-25")), had, "the confirmed balance stays and nothing is recorded");
+// Stated zeros, in either inquiry, are a normal result; so is the owner's own check.
+for (const zero of [both([money("USD", 0), won]), both([won], { buying_power: [{ currency: "USD", amount: 0, estimated: 0 }] })])
+  assert.deepEqual([core.brokerHeld(had, zero), totalOf(apply(had, zero, "2026-12-25")).total_usd, totalOf(apply(had, zero, "2026-12-25")).complete], [[], 110, true]);
+const checked = core.cleanState(core.applyBroker(had, dropped, on("2026-12-25"), ["USD"]));
+assert.deepEqual([totalOf(checked).total_usd, totalOf(checked).complete], [110, true]);
+// Over an unconfirmed saved balance it is applied, but stays unknown until something says what it is.
+let loose = apply(core.emptyState(), both([money("USD", 70), won], { cross_margin: true }), "2026-12-24");
+for (const day of ["2026-12-25", "2026-12-26"]) {
+  loose = apply(loose, dropped, day);
+  assert.deepEqual([loose.broker.unknown, totalOf(loose).complete], [["USD"], false], day);
+}
+// With no saved balance, holding a USD stock does not imply USD cash.
+assert.deepEqual([totalOf(apply(core.emptyState(), dropped, "2026-12-24")).complete], [true]);
 
 // ---------- Matching holdings to GSR rows that often state no currency (issue #456) ----------
 const watch = (symbol, exchange, extra = {}) => ({ asset_id: "us-research/" + exchange + ":" + symbol, symbol, name: "가상 " + symbol, currency: null, exchange,
@@ -215,6 +237,16 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         assert.equal(JSON.stringify([(await saved()).broker, (await saved()).valuations]), before);
         await shot("held");
+        // A currency gone from the reply is held until the owner says it is empty.
+        const beforeGone = (await saved()).broker;
+        reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)], []) };
+        await page.reload();
+        await main.getByText("USD 잔고가 메리츠 응답에서 사라졌습니다.", { exact: false }).waitFor();
+        assert.deepEqual((await saved()).broker, beforeGone);
+        await shot("gone");
+        await main.getByRole("button", { name: "USD 0 확인" }).click();
+        await until(async () => (await saved()).broker.cash.length === 0, "the checked zero is applied");
+        await main.getByText("$2,210", { exact: false }).first().waitFor();
         // On a first read that is not confirmed the page says so and records nothing.
         const good = db.prepare("SELECT body FROM owner_portfolio").get().body;
         db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(JSON.stringify(core.emptyState()));

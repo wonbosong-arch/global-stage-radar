@@ -260,18 +260,28 @@ const portfolioCore = (() => {
   const ratesOf = state => brokerOn(state) ? { ...state.settings.fx, ...state.broker.fx } : state.settings.fx;
   const brokerKey = (symbol, code) => (symbol + (code === "USD" ? "" : "." + code)).replace(/[^A-Za-z0-9._:/-]/g, "-");
 
-  // Currencies whose estimated cash the snapshot does not state.
-  const unknownCash = snapshot => [...new Set([...snapshot.currencies.filter(item => !finite(item.estimated)).map(item => item.currency),
-    ...(snapshot.krw_missing ? ["KRW"] : [])])].sort();
+  // Currencies that had cash (or an unknown amount) and that neither inquiry mentions any more. Leaving a list is not a
+  // zero: only a stated zero estimate, or the owner's own check (zero), says so.
+  function brokerVanished(state, snapshot, zero = []) {
+    if (!state.broker) return [];
+    const seen = new Set([...snapshot.currencies.map(item => item.currency),
+      ...(snapshot.buying_power ?? []).filter(item => item.estimated === 0).map(item => item.currency),
+      ...(snapshot.krw_missing ? ["KRW"] : []), ...zero]);
+    const held = [...state.broker.cash.filter(item => item.amount !== 0).map(item => item.currency), ...state.broker.unknown];
+    return [...new Set(held)].filter(code => !seen.has(code)).sort();
+  }
+  // Currencies whose estimated cash is not stated: missing figures and vanished currencies.
+  const unknownCash = (state, snapshot, zero) => [...new Set([...snapshot.currencies.filter(item => !finite(item.estimated)).map(item => item.currency),
+    ...(snapshot.krw_missing ? ["KRW"] : []), ...brokerVanished(state, snapshot, zero)])].sort();
   // Why the cash of a balance is not confirmed, beyond the currencies it is missing altogether.
   const doubts = ({ mismatched, cross_margin }) => [
     mismatched?.length ? mismatched.join(", ") + " 추정 예수금이 메리츠의 두 조회에서 다름" : null,
     cross_margin ? "다른 통화를 증거금으로 쓰는 주문이 있음" : null].filter(Boolean);
   const unverified = broker => [...broker.basis === "estimated" ? [] : ["현재 예수금 기준의 이전 잔고"], ...doubts(broker)];
   // A read that is not fully confirmed does not replace a confirmed one: that balance stays in use as a whole.
-  function brokerHeld(state, snapshot) {
+  function brokerHeld(state, snapshot, zero) {
     if (!state.broker || state.broker.unknown.length || unverified(state.broker).length) return [];
-    const unknown = unknownCash(snapshot);
+    const unknown = unknownCash(state, snapshot, zero);
     return [...unknown.length ? [unknown.join(", ") + " 추정 예수금 확인 불가"] : [], ...doubts(snapshot)];
   }
 
@@ -279,9 +289,9 @@ const portfolioCore = (() => {
   // date in that market: a holding first seen after the first read gets it as its entry date, marked automatic. One that
   // was sold and comes back on a later day is a new position: a new entry date and no old stop plan. The same average
   // price as before means it was only missing from a reply, so everything is kept.
-  function applyBroker(state, snapshot, dateOf) {
+  function applyBroker(state, snapshot, dateOf, zero) {
     const next = JSON.parse(JSON.stringify(state));
-    if (brokerHeld(state, snapshot).length) return next;
+    if (brokerHeld(state, snapshot, zero).length) return next;
     const first = !state.broker, merged = new Map(), skipped = [];
     for (const item of snapshot.holdings) {
       if (!positive(item.qty)) continue;
@@ -303,7 +313,7 @@ const portfolioCore = (() => {
       else if (item.estimated !== 0) skipped.push(item.currency + " 현금");
     }
     const fx = Object.fromEntries((snapshot.fx?.rates ?? []).map(item => [item.currency, { rate: item.rate, as_of: item.stale ? item.date : snapshot.fetched_at }]));
-    next.broker = { at: snapshot.fetched_at, basis: "estimated", holdings: [...merged.values()], cash, unknown: unknownCash(snapshot),
+    next.broker = { at: snapshot.fetched_at, basis: "estimated", holdings: [...merged.values()], cash, unknown: unknownCash(state, snapshot, zero),
       cross_margin: snapshot.cross_margin === true, mismatched: snapshot.mismatched ?? [], fx, skipped };
     const entries = next.broker_entries ??= {};
     for (const [key, entry] of Object.entries(entries)) if (!merged.has(key) && !entry.gone) {
@@ -789,7 +799,7 @@ const portfolioCore = (() => {
     return [columns.join(","), ...records.map(record => columns.map(name => cell(record[name])).join(","))].join("\n") + "\n";
   }
 
-  return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, brokerOn, ratesOf, brokerHeld, applyBroker, positions, cashBalances,
+  return { SCHEMA, STALE_DAYS, CURRENCIES, CSV_COLUMNS, LIMITS, fxRate, emptyState, cleanState, brokerOn, ratesOf, brokerHeld, brokerVanished, applyBroker, positions, cashBalances,
     feedHigh, stopContext, stopCandidate, tierStop, tierQuantity, stopRisk, valuate, performance, lowPosition,
     performanceRows, applyPerformanceRows, withToday,
     manualReference, recordValuation, orderQuantity, splitSchedule, projection, parseCsv, previewImport, applyImport, toCsv, keyOf,

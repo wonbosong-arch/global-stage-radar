@@ -250,10 +250,15 @@
     if (b.loading) return;
     await refreshBroker();
     if (b.error || b.state !== "ok" || !store.state?.settings.broker_sync) return;
-    if (core.brokerHeld(store.state, b.snapshot).length) return rerender();
+    await applyRead();
+  }
+  // zero: currencies the owner has checked to be empty in the Meritz app.
+  async function applyRead(zero) {
+    const b = store.broker;
+    if (core.brokerHeld(store.state, b.snapshot, zero).length) return rerender();
     const before = new Set(core.performanceRows(store.state).map(row => row.key));
     const saved = await save(next => {
-      Object.assign(next, core.applyBroker(next, b.snapshot, marketDate));
+      Object.assign(next, core.applyBroker(next, b.snapshot, marketDate, zero));
       const value = valuation(next);
       const valuations = core.recordValuation(next, value, today(), new Date(b.snapshot.fetched_at).toLocaleDateString("sv"));
       if (valuations) next.valuations = valuations;
@@ -470,8 +475,15 @@
     const b = store.broker ?? {}, on = core.brokerOn(state);
     if (!state.settings.broker_sync) return null;
     const last = on ? " " + stamp(state.broker.at) + " 잔고로 계산합니다." : "";
-    const held = b.snapshot && !b.error && !b.loading ? core.brokerHeld(state, b.snapshot) : [];
-    if (held.length) return box("sync", app.notice("새 잔고를 반영하지 않았습니다: " + held.join(" · ") + "." + last), syncButton("btn", "다시 시도"));
+    const live = b.snapshot && !b.error && !b.loading;
+    const held = live ? core.brokerHeld(state, b.snapshot) : [];
+    const gone = live ? core.brokerVanished(state, b.snapshot) : [];
+    const confirmZero = gone.length ? box("sync", app.notice(gone.join(", ") + " 잔고가 메리츠 응답에서 사라졌습니다. 메리츠 앱에서 0인 것을 확인했을 때만 누르세요."),
+      app.button(gone.join(", ") + " 0 확인", () => applyRead(gone), { class: "btn" })) : null;
+    if (held.length) {
+      const line = box("sync", app.notice("새 잔고를 반영하지 않았습니다: " + held.join(" · ") + "." + last), syncButton("btn", "다시 시도"));
+      return confirmZero ? box("broker-notes", line, confirmZero) : line;
+    }
     if (b.error) return box("sync", app.notice("메리츠 잔고를 가져오지 못했습니다: " + b.error + last), syncButton("btn", "다시 시도"));
     if (b.state === "unconfigured") return on || !core.positions(state).list.length ? app.notice("메리츠 연결 설정이 등록되지 않았습니다." + last) : null;
     if (!on) return null;
@@ -480,7 +492,7 @@
       state.broker.mismatched.length ? state.broker.mismatched.join(", ") + " 추정 예수금이 메리츠의 두 조회에서 서로 다릅니다. 메리츠 앱과 확인하세요." : null].filter(Boolean);
     const line = box("sync", el("span", "hint", b.loading ? "메리츠 잔고를 새로 가져오는 중입니다. 지금은 " + stamp(state.broker.at) + " 기준입니다." : "메리츠 잔고 " + stamp(state.broker.at) + " 기준"),
       b.loading ? null : syncButton("link small", "다시 맞추기"));
-    return notes.length ? box("broker-notes", ...notes.map(note => app.notice(note)), line) : line;
+    return notes.length || confirmZero ? box("broker-notes", ...notes.map(note => app.notice(note)), ...[confirmZero].filter(Boolean), line) : line;
   }
   function portfolioView() {
     const blocked = gate("내 포트폴리오");
