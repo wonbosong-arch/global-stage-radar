@@ -1,10 +1,9 @@
 {
-  "updated_at_utc": "2026-12-23T23:30:20.079777+00:00",
-  "updated_at_kst": "2026-12-24T08:30:20.079777+09:00",
+  "updated_at_utc": "2026-12-24T00:01:30.160192+00:00",
+  "updated_at_kst": "2026-12-24T09:01:30.160192+09:00",
   "requested_symbols": 12,
-  "fresh_data_symbol_count": 0,
-  "fresh_data_symbols": [],
-  "failed_symbols": [
+  "fresh_data_symbol_count": 12,
+  "fresh_data_symbols": [
     "091160",
     "091170",
     "091180",
@@ -18,131 +17,156 @@
     "266420",
     "305720"
   ],
-  "error_count": 12,
-  "errors": [
-    {
-      "symbol": "091160",
-      "error": "KISError: KIS token request failed: network error."
-    },
-    {
-      "symbol": "091170",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "091180",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "102960",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "117460",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "117680",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "140700",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "140710",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "266360",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "266370",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "266420",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "305720",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    }
-  ],
+  "failed_symbols": [],
+  "error_count": 0,
+  "errors": [],
   "per_symbol_coverage": [
     {
       "symbol": "091160",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "091170",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "091180",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "102960",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "117460",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "117680",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "140700",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "140710",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "266360",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "266370",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "266420",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     },
     {
       "symbol": "305720",
-      "rows": 541,
+      "rows": 542,
       "first_date": "2024-10-04",
-      "latest_date": "2026-12-22"
+      "latest_date": "2026-12-23"
     }
   ],
-  "provider_observations": [],
+  "provider_observations": [
+    {
+      "symbol": "091160",
+      "response_rows": 500,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "091170",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "091180",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "102960",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "117460",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "117680",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "140700",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "140710",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "266360",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "266370",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "266420",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    },
+    {
+      "symbol": "305720",
+      "response_rows": 499,
+      "latest_response_date": "2026-12-23",
+      "observation_scope": "KIS_price_response_only_not_mapping_approval"
+    }
+  ],
   "data_note": "Separate KIS price-response snapshot for provisional sector benchmarks; does not prove identity, index fit, mapping approval, or active-universe eligibility."
 }
