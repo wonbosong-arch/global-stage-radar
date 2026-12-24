@@ -1,25 +1,29 @@
 {
  "schema_version": 1,
  "status": "ok",
- "checked_at_utc": "2026-12-24T00:01:30.525591+00:00",
+ "checked_at_utc": "2026-12-24T22:04:04.634571+00:00",
  "directory": {
   "source_url": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
-  "created_at": "2026-12-23T18:02:00-05:00",
-  "securities": 13275
+  "created_at": "2026-12-24T17:02:00-05:00",
+  "securities": 13266
  },
  "counts": {
-  "listed": 2344,
+  "listed": 2343,
   "reviewed_before": 5,
   "listing_transferred": 3,
-  "listing_ended": 21,
+  "listing_ended": 22,
   "ticker_changed": 3
  },
  "exception_counts": {
   "listed_name_differs": 5,
-  "listing_end_pending": 1,
-  "other_venue_identity_review": 1
+  "end_reason_unreviewed": 1,
+  "not_in_directory_but_trading": 1,
+  "other_venue_identity_review": 1,
+  "no_trade_while_listed": 2
  },
- "new_events": [],
+ "new_events": [
+  "NAS:MKTX"
+ ],
  "removed_events": [],
  "events": {
   "NAS:DSGR": {
@@ -51,6 +55,16 @@
    "successor": "",
    "source_url": "https://www.sec.gov/Archives/edgar/data/1418819/000095010326019386/dp258758_8k.htm",
    "detected_on": "2026-12-22"
+  },
+  "NAS:MKTX": {
+   "name": "MARKETAXESS HLDGS INC",
+   "status": "listing_ended",
+   "reason": "unreviewed",
+   "effective_date": "2026-12-21",
+   "last_trade_date": "2026-12-18",
+   "successor": "",
+   "source_url": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
+   "detected_on": "2026-12-24"
   },
   "NAS:NWE": {
    "name": "NORTHWESTERN ENERGY GROUP INC",
@@ -318,6 +332,13 @@
    "source_url": "https://www.sec.gov/Archives/edgar/data/1418819/000095010326019386/dp258758_8k.htm",
    "successor": ""
   },
+  "NAS:MKTX": {
+   "name": "MARKETAXESS HLDGS INC",
+   "status": "listing_ended",
+   "effective_date": "2026-12-21",
+   "source_url": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
+   "successor": ""
+  },
   "NAS:NWE": {
    "name": "NORTHWESTERN ENERGY GROUP INC",
    "status": "listing_ended",
@@ -516,9 +537,13 @@
   {
    "listing": "NAS:MKTX",
    "name": "MARKETAXESS HLDGS INC",
-   "reason": "listing_end_pending",
-   "last_trade_date": "2026-12-18",
-   "sessions": 2
+   "reason": "end_reason_unreviewed",
+   "effective_date": "2026-12-21"
+  },
+  {
+   "listing": "NYS:BEPC",
+   "name": "BROOKFIELD RENEWABLE CORP",
+   "reason": "not_in_directory_but_trading"
   },
   {
    "listing": "NYS:CWT",
@@ -533,13 +558,27 @@
    "directory_name": "NovaGold Corp Voting Common Stock",
    "venue": "NYS",
    "last_trade_date": "2026-12-01",
-   "sessions": 15
+   "sessions": 16
   },
   {
    "listing": "NYS:PBT",
    "name": "PERMIAN BASIN ROYALTY TRUST",
    "reason": "listed_name_differs",
    "directory_name": "PBT Land and Minerals, Inc. Class A Common Stock"
+  },
+  {
+   "listing": "AMS:FISK",
+   "name": "EMPIRE STATE REALTY OP LIM PARTNER",
+   "reason": "no_trade_while_listed",
+   "last_trade_date": "2026-12-22",
+   "sessions": 1
+  },
+  {
+   "listing": "NAS:SENEB",
+   "name": "SENECA FOODS",
+   "reason": "no_trade_while_listed",
+   "last_trade_date": "2026-12-22",
+   "sessions": 1
   }
  ]
 }
