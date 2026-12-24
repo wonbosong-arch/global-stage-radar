@@ -38,6 +38,24 @@ class TokenState:
         return bool(self.token and not self.rejected and now < self.expires_at)
 
 
+def network_error_category(error):
+    """Name the kind of transport failure without exposing its text, URL or headers."""
+    if isinstance(error, requests.exceptions.ConnectTimeout):
+        return "connect_timeout"
+    if isinstance(error, requests.exceptions.ReadTimeout):
+        return "read_timeout"
+    if isinstance(error, requests.exceptions.SSLError):
+        return "tls"
+    if isinstance(error, requests.exceptions.ProxyError):
+        return "proxy"
+    if isinstance(error, requests.exceptions.ConnectionError):
+        # requests wraps urllib3's MaxRetryError, whose reason carries the cause.
+        cause = error.args[0] if error.args else None
+        name = type(getattr(cause, "reason", cause)).__name__
+        return "dns" if name == "NameResolutionError" else "connection"
+    return "other"
+
+
 def response_payload(response, default=None):
     try:
         payload = response.json()
@@ -158,8 +176,9 @@ class KISTokenAuth:
                     timeout=self.timeout,
                     allow_redirects=False,
                 )
-            except requests.RequestException:
-                raise KISError("KIS token request failed: network error.") from None
+            except requests.RequestException as error:
+                category = network_error_category(error)
+                raise KISError(f"KIS token request failed: network error ({category}).") from None
             payload = response_payload(response, default={})
             code = payload.get("error_code") or payload.get("msg_cd")
             if not response.ok and code == "EGW00133" and attempt == 0:
