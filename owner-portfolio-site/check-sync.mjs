@@ -53,6 +53,32 @@ assert.deepEqual(core.positions(state).list.map(item => [item.symbol, item.qty])
 assert.deepEqual(core.cashBalances(state).map(item => item.amount), [77]);
 assert.throws(() => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [{ key: "A", symbol: "A", currency: "USD", qty: -1 }], cash: [], fx: {} } }));
 
+// ---------- Estimated cash is the basis (issue #463) ----------
+const cashOf = data => core.cashBalances(data).map(item => [item.currency, item.amount]);
+const totalOf = data => core.valuate(data, new Map([["AAA", { price: 100 }]]), Date.now());
+const stock = (qty, currencies, extra = {}) => ({ ...snapshot(qty ? [holding("AAA", qty, 80, 100)] : [], currencies), ...extra });
+let basis = apply(core.emptyState(), stock(0, [money("USD", 0, 10000)]), "2026-12-24");
+assert.deepEqual([cashOf(basis), totalOf(basis).total_usd], [[["USD", 10000]], 10000], "sold, not settled: the proceeds are counted");
+basis = apply(basis, stock(100, [money("USD", 10000, 0)]), "2026-12-24");
+assert.deepEqual([totalOf(basis).total_usd, basis.broker.cash[0].current], [10000, 10000], "bought, not settled: not counted twice");
+basis = apply(basis, stock(100, [money("USD", 0, 0)]), "2026-12-26");
+assert.equal(totalOf(basis).total_usd, 10000, "settled: the same total");
+assert.equal(totalOf(apply(basis, stock(100, [money("USD", 0, -500)]), "2026-12-26")).total_usd, 9500, "a negative estimate is subtracted");
+// A read that lost an estimate keeps the whole complete balance; it is never zero or the current cash.
+for (const lost of [stock(1, [money("USD", 9999, null)]), stock(1, [money("USD", 1, 1)], { krw_missing: true })]) {
+  assert.ok(core.brokerHeld(basis, lost).length);
+  assert.deepEqual(core.applyBroker(basis, lost, on("2026-12-27")), basis);
+}
+// With nothing complete to keep, holdings show, the currency is named and the day is not recorded.
+const partial = apply(core.emptyState(), stock(10, [money("USD", 9999, null)], { krw_missing: true }), "2026-12-24");
+const partialValue = totalOf(partial);
+assert.deepEqual([partialValue.total_usd, partialValue.complete, partialValue.missing, partial.broker.unknown], [1000, false, 2, ["KRW", "USD"]]);
+assert.equal(core.recordValuation(partial, partialValue, "2026-12-24", null), null);
+assert.match(partialValue.errors.join(), /KRW 추정 예수금을 확인하지 못해/);
+// A balance saved before this change is on the current cash: it is marked, and never preferred over a new read.
+const legacy = core.cleanState({ ...core.emptyState(), broker: { at, holdings: [], cash: [{ currency: "USD", amount: 5 }], fx: {} } });
+assert.deepEqual([legacy.broker.basis, core.brokerHeld(legacy, stock(0, [money("USD", 0, null)]))], [null, []]);
+
 // ---------- Matching holdings to GSR rows that often state no currency (issue #456) ----------
 const watch = (symbol, exchange, extra = {}) => ({ asset_id: "us-research/" + exchange + ":" + symbol, symbol, name: "가상 " + symbol, currency: null, exchange,
   close: 99, last_daily_date: "2026-12-22", data_stale: false, level: null, ...extra });
@@ -131,9 +157,13 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         // Retry fills holdings and cash without typing, and records the day.
         reply = { status: 200, body: snapshot([holding("AAA", 10, 80, 100), holding("BBB", 5, 40, 50)], [money("USD", 1000, 800)]) };
         await main.getByRole("button", { name: "다시 시도" }).click();
-        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        await main.getByText("$2,050", { exact: false }).first().waitFor();
         await until(async () => (await saved())?.valuations.length === 1, "the value of the day is recorded");
-        assert.equal((await saved()).valuations[0].value_usd, 2250);
+        assert.equal((await saved()).valuations[0].value_usd, 2050);
+        // The cash behind the total is the estimate (800); the current deposit (1,000) is shown apart from it.
+        if (width < 760) await page.locator(".fold-head").filter({ hasText: "메리츠 잔고" }).click();
+        await main.getByText("USD 추정 예수금").waitFor();
+        await main.getByText("USD 현재 예수금 (결제 전, 합계 미포함)").waitFor();
         await main.getByText("매수일을 적으면 고점이 자동으로 채워집니다: AAA, BBB").waitFor();
         await shot("filled");
         // The entry date fills the high since entry; a read during the save does not lose it.
@@ -150,7 +180,7 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)]) };
         await page.reload();
         await main.getByText("메리츠 잔고를 새로 가져오는 중입니다.", { exact: false }).waitFor();
-        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        await main.getByText("$2,050", { exact: false }).first().waitFor();
         release(); hold = null;
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         await until(async () => (await saved()).broker_entries.CCC?.auto === true, "a new holding is dated by itself");
@@ -162,6 +192,14 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         await main.getByText(/가져오지 못했습니다: .* 잔고로 계산합니다\./).waitFor();
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         assert.equal((await saved()).broker.holdings.length, 2);
+        // A read without the estimate keeps the complete balance, says why, and leaves the record alone.
+        const before = JSON.stringify([(await saved()).broker, (await saved()).valuations]);
+        reply = { status: 200, body: snapshot([holding("AAA", 99, 90, 110)], [money("USD", 7777, null)]) };
+        await page.reload();
+        await main.getByText("USD 추정 예수금을 확인하지 못해 새 잔고를 반영하지 않았습니다.", { exact: false }).waitFor();
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
+        assert.equal(JSON.stringify([(await saved()).broker, (await saved()).valuations]), before);
+        await shot("held");
         // The order form sells what Meritz holds.
         await page.goto(origin + "/?view=orders&id=AAA");
         await main.getByRole("button", { name: "매도", exact: true }).click();

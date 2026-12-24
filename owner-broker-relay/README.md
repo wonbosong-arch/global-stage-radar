@@ -3,7 +3,7 @@
 A small Cloudflare Worker (`gsr-meritz-relay`) in the owner's own Cloudflare account, on the
 free plan (Workers + one KV namespace; no paid setting). It answers the private portfolio Site
 ([owner-portfolio-site](../owner-portfolio-site/README.md)) with a read-only snapshot: overseas
-holdings, foreign cash and overseas orderable amount. US limit orders are locked by default
+holdings, foreign cash, won deposit (current and D+2) and overseas orderable amount. US limit orders are locked by default
 (see Order routes); no FX or reserved-order route (`build.mjs` refuses one).
 
 Owner decisions (2026-12-20): the Meritz App Key and Secret are never stored in Sites, Git,

@@ -1,10 +1,11 @@
 // Meritz read adapter, moved from owner-portfolio-site (#436) into the owner's separate relay (README.md). It never
 // stores the App Key or Secret: they are used once per connect and the session keeps only the access token.
-// Only the broker's documented token exchange and three inquiry routes are wired: no order, amend, cancel or FX route.
+// Only the broker's documented token exchange and four inquiry routes are wired: no order, amend, cancel or FX route.
 const MERITZ = "https://openapi.imeritz.com:9443";
 const meritzQueries = Object.freeze({
   holdings: "/accounts/v1/me/overseas/holdings",
   cash: "/accounts/v1/me/overseas/currencies",
+  deposit: "/accounts/v1/me/deposit",
   buying: "/trading/v1/overseas/orders/estimate",
 });
 const meritzPkgMessages = Object.freeze({
@@ -68,8 +69,11 @@ async function meritzRead(session, route, query) {
   const finished = code === "0000" || code === "5766" || code === "5820" || (route === "holdings" && code === "5762");
   if (!finished) throw new MeritzReadError("denied");
   // Some business responses use non-2xx; a recognized inquiry code and valid data are required.
-  const data = body.data ?? (code === "5820" ? [] : null);
-  if (!Array.isArray(data) || (!ok && code !== "5820")) throw new MeritzReadError("format");
+  // The won deposit answers with one object; the other inquiries with a list.
+  const single = route === "deposit";
+  const data = body.data ?? (code === "5820" && !single ? [] : null);
+  const shaped = single ? data !== null && typeof data === "object" && !Array.isArray(data) : Array.isArray(data);
+  if (!shaped || (!ok && code !== "5820")) throw new MeritzReadError("format");
   const more = String(body.tr_cont ?? "0") === "1";
   if ((more || code === "5762") && (!more || route !== "holdings" || typeof body.tr_cont_key !== "string" || !body.tr_cont_key.trim()))
     throw new MeritzReadError("format");
@@ -99,6 +103,7 @@ async function meritzSnapshot(session) {
   }
   const cash = await meritzRead(session, "cash");
   const buying = await meritzRead(session, "buying", {intg_marg_iqry_yn:"N"});
+  const deposit = (await meritzRead(session, "deposit")).data;
   const holdings = rows.map(x => {
     const currency = meritzCurrency(x), code = typeof x.iscd === "string" ? x.iscd.trim() : "";
     const qty = meritzNumber(x.rmnd_dqty);
@@ -111,10 +116,16 @@ async function meritzSnapshot(session) {
   });
   const currencies = cash.data.map(x=>({currency:meritzCurrency(x),cash:meritzNumber(x.frcr_amt),
     estimated:meritzNumber(x.estm_frcr_amt)}));
-  const buyingPower = buying.data.map(x=>({currency:meritzCurrency(x),amount:meritzNumber(x.oder_crnc_oder_able_camt)}));
+  // `estimated` here is the broker's second statement of the same estimate; the Site only compares the two.
+  const buyingPower = buying.data.map(x=>({currency:meritzCurrency(x),amount:meritzNumber(x.oder_crnc_oder_able_camt),
+    estimated:meritzNumber(x.frcr_amt)}));
+  // Won cash is not in the foreign-currency list: current deposit and the D+2 deposit (unsettled trades included).
+  // A missing figure stays null, never zero and never an orderable amount.
+  const krwDeposit = {cash:meritzNumber(deposit.tfam), estimated:meritzNumber(deposit.d2_aft_tfam),
+    cross_margin:[deposit.ovrs_othr_crnc_marg, deposit.dmst_othr_crnc_marg].some(value => meritzNumber(value) > 0)};
   for (const list of [currencies,buyingPower]) {
     if (new Set(list.map(x=>x.currency)).size !== list.length) throw new MeritzReadError("format");
   }
   if (currencies.some(x=>x.cash === null) || buyingPower.some(x=>x.amount === null)) throw new MeritzReadError("format");
-  return {status:"ok", fetched_at:new Date().toISOString(), holdings, currencies, buying_power:buyingPower};
+  return {status:"ok", fetched_at:new Date().toISOString(), holdings, currencies, krw_deposit:krwDeposit, buying_power:buyingPower};
 }

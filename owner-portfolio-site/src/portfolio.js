@@ -250,6 +250,7 @@
     if (b.loading) return;
     await refreshBroker();
     if (b.error || b.state !== "ok" || !store.state?.settings.broker_sync) return;
+    if (core.brokerHeld(store.state, b.snapshot).length) return rerender();
     const before = new Set(core.performanceRows(store.state).map(row => row.key));
     const saved = await save(next => {
       Object.assign(next, core.applyBroker(next, b.snapshot, marketDate));
@@ -303,10 +304,11 @@
       const label = "메리츠 해외계좌 평가액(USD)" + (total.partial ? " · 부분 합계" : "");
       const strip = app.div("pf-kpis");
       strip.append(kpi(label, money(total.total), total.partial ? ["일부 제외, 아래 목록 참고"] : [], total.partial ? "pf-warn" : ""),
-        kpi("예수금 소계(USD 환산)", money(total.cash)), kpi("보유 주식 소계(USD 환산)", money(total.holdings)));
+        kpi("추정 예수금 소계(USD 환산)", money(total.cash)), kpi("보유 주식 소계(USD 환산)", money(total.holdings)));
       node.append(strip);
       if (total.partial) {
         const parts = [];
+        if (total.unknown_cash?.length) parts.push("추정 예수금을 확인하지 못한 통화: " + total.unknown_cash.join(", "));
         if (total.excluded_currencies.length) parts.push("환율 없는 통화: " + total.excluded_currencies.join(", "));
         if (total.excluded_holdings.length) parts.push("제외 종목: " + total.excluded_holdings.map(x => x.code + "(" + x.reason + ")").join(", "));
         node.append(app.notice("부분 합계입니다. 0으로 넣지 않고 합계에서 뺐습니다. " + parts.join(" · ")));
@@ -320,14 +322,14 @@
         + (rates.length ? " · " + rates.join(" · ") : " · USD만 있어 환산 불필요") + (fx.fetched_at ? " · 환율 조회 " + stamp(fx.fetched_at) : ""), {class:"pf-status"}));
       if (fx.error) node.append(app.notice("환율 조회 실패: " + fx.error + (fx.rates.some(x => x.stale) ? " 마지막으로 성공한 자동 환율(이전 환율)을 사용합니다." : "")));
     }
-    node.append(app.el("p", "참고(합계 미포함): 달러 현금 " + money(usdCash?.cash) + " · 달러 주문가능액(일반 기준) " + money(power?.amount)));
+    node.append(app.el("p", "합계에는 추정 예수금(결제 전 매매 반영)을 씁니다. 참고(합계 미포함): 달러 현재 예수금 " + money(usdCash?.cash) + " · 달러 주문가능액(일반 기준) " + money(power?.amount)));
     const powers = new Map(snap.buying_power.map(x => [x.currency, x.amount]));
     const accounts = new Map(snap.currencies.map(x => [x.currency,x]));
     const currencies = Array.from(new Set([...accounts.keys(),...powers.keys()])).map(currency=>({
       currency, cash:accounts.get(currency)?.cash, cash_usd:accounts.get(currency)?.cash_usd, estimated:accounts.get(currency)?.estimated, buying:powers.get(currency),
     }));
-    if (currencies.length) node.append(table([["currency","통화"],[r=>money(r.cash,r.currency),"현재 예수금"],[r=>money(r.cash_usd,"USD","환율 없음"),"현재 예수금(USD)"],
-      [r=>money(r.estimated,r.currency),"추정 예수금(참고)"],[r=>money(r.buying,r.currency),"일반 주문가능액(참고)"]],currencies,{label:"메리츠 외화별 잔액"}));
+    if (currencies.length) node.append(table([["currency","통화"],[r=>money(r.estimated,r.currency),"추정 예수금(합계 반영)"],[r=>money(r.cash_usd,"USD",r.estimated === null ? "확인 안 됨" : "환율 없음"),"추정 예수금(USD)"],
+      [r=>money(r.cash,r.currency),"현재 예수금(참고)"],[r=>money(r.buying,r.currency),"일반 주문가능액(참고)"]],currencies,{label:"메리츠 외화별 잔액"}));
     const rows = snap.holdings.slice().sort((a,b)=>(b.value_usd ?? -Infinity)-(a.value_usd ?? -Infinity) || a.code.localeCompare(b.code));
     if (rows.length) node.append(table([["code","종목"],["kind","잔고 구분"],[r=>new Intl.NumberFormat("ko",{maximumFractionDigits:10}).format(r.qty),"보유 수량"],
       [r=>price(r.average,r.currency),"평균 매입가"],[r=>price(r.last,r.currency),"메리츠 기준가"],
@@ -467,11 +469,17 @@
     const b = store.broker ?? {}, on = core.brokerOn(state);
     if (!state.settings.broker_sync) return null;
     const last = on ? " " + stamp(state.broker.at) + " 잔고로 계산합니다." : "";
+    const held = b.snapshot && !b.error && !b.loading ? core.brokerHeld(state, b.snapshot) : [];
+    if (held.length) return box("sync", app.notice(held.join(", ") + " 추정 예수금을 확인하지 못해 새 잔고를 반영하지 않았습니다." + last), syncButton("btn", "다시 시도"));
     if (b.error) return box("sync", app.notice("메리츠 잔고를 가져오지 못했습니다: " + b.error + last), syncButton("btn", "다시 시도"));
     if (b.state === "unconfigured") return on || !core.positions(state).list.length ? app.notice("메리츠 연결 설정이 등록되지 않았습니다." + last) : null;
     if (!on) return null;
-    return box("sync", el("span", "hint", b.loading ? "메리츠 잔고를 새로 가져오는 중입니다. 지금은 " + stamp(state.broker.at) + " 기준입니다." : "메리츠 잔고 " + stamp(state.broker.at) + " 기준"),
+    const notes = [state.broker.basis === "estimated" ? null : "저장해 둔 이 잔고는 현재 예수금 기준이라 결제 전 매매만큼 다를 수 있습니다. 잔고를 새로 가져오면 추정 예수금으로 바뀝니다.",
+      state.broker.cross_margin ? "다른 통화를 증거금으로 쓰는 주문이 있습니다. 통화별 추정 예수금이 겹치는지 메리츠 앱의 총액과 확인하세요." : null,
+      state.broker.mismatched.length ? state.broker.mismatched.join(", ") + " 추정 예수금이 메리츠의 두 조회에서 서로 다릅니다. 메리츠 앱과 확인하세요." : null].filter(Boolean);
+    const line = box("sync", el("span", "hint", b.loading ? "메리츠 잔고를 새로 가져오는 중입니다. 지금은 " + stamp(state.broker.at) + " 기준입니다." : "메리츠 잔고 " + stamp(state.broker.at) + " 기준"),
       b.loading ? null : syncButton("link small", "다시 맞추기"));
+    return notes.length ? box("broker-notes", ...notes.map(note => app.notice(note)), line) : line;
   }
   function portfolioView() {
     const blocked = gate("내 포트폴리오");
@@ -528,7 +536,7 @@
     if (value.rows.length && !(narrow && value.rows.length > 6)) section.append(weightBar(value));
     const alerts = box("alerts");
     const missing = value.rows.filter(row => uncovered(row) > 0).map(row => row.symbol + " " + app.number(uncovered(row)) + "주");
-    if (value.missing) alerts.append(el("span", "pill warn", "가격이나 환율이 없는 " + value.missing + "건은 총 평가액에서 빠져 있습니다"));
+    if (value.missing) alerts.append(el("span", "pill warn", "가격, 환율이나 예수금이 없는 " + value.missing + "건은 총 평가액에서 빠져 있습니다"));
     if (missing.length) alerts.append(el("span", "pill warn", "손절 없는 물량: " + missing.join(", ") + ". 위 손실에는 빠져 있습니다"));
     else if (value.rows.length) alerts.append(el("span", "good", "보유 물량 전체에 손절이 있습니다"));
     const hit = value.rows.filter(row => row.risk.breached_qty > 0).map(row => row.symbol);
@@ -907,12 +915,14 @@
 
   // With Meritz as the reference: what the total is made of.
   function brokerBalance(value) {
-    const snapshot = store.broker?.snapshot;
-    // Unsettled trades: the holdings already changed, the cash follows on settlement day.
-    const due = (snapshot?.currencies ?? []).filter(item => finite(item.estimated) && Math.abs(item.estimated - item.cash) >= 1);
-    const body = () => box("broker", pair("보유 주식", usd(value.equity_usd)), ...value.cash.map(item => pair(item.currency + " 현금", item.currency === "USD" ? usd(item.amount) : money(item.amount, item.currency))),
-      ...due.map(item => pair(item.currency + " 결제 후 예상 현금", item.currency === "USD" ? usd(item.estimated) : money(item.estimated, item.currency))),
-      due.length ? el("p", "warn-text", "아직 결제되지 않은 매매가 있어 총 평가액이 잠시 실제와 다를 수 있습니다.") : null,
+    const amount = (number, code) => code === "USD" ? usd(number) : money(number, code);
+    const broker = store.state.broker, estimated = broker.basis === "estimated";
+    // Current cash is shown only where unsettled trades make it differ, and is not part of the total.
+    const due = estimated ? broker.cash.filter(item => finite(item.current) && Math.abs(item.amount - item.current) >= 1) : [];
+    const body = () => box("broker", pair("보유 주식", usd(value.equity_usd)),
+      ...value.cash.map(item => pair(item.currency + (estimated ? " 추정 예수금" : " 현금"), amount(item.amount, item.currency))),
+      ...due.map(item => pair(item.currency + " 현재 예수금 (결제 전, 합계 미포함)", amount(item.current, item.currency))),
+      due.length ? el("p", "hint", "아직 결제되지 않은 매매는 추정 예수금에 반영해 계산합니다.") : null,
       box("actions", syncButton("btn", "다시 맞추기"), app.button("잔고 자세히 보기", () => app.openView("records"), { class: "btn" })));
     const node = el("section", "", null, { "aria-label": "메리츠 잔고" });
     if (app.narrow()) node.append(fold("broker", el("h2", "", "메리츠 잔고"), el("b", "", "현금 " + usd(value.cash_usd)), body));
@@ -949,7 +959,7 @@
 
   function cashStrip(value) {
     const node = app.div("pf-cash");
-    node.append(app.el("b", core.brokerOn(store.state) ? "메리츠 통화별 현금" : "기록상 통화별 현금"), app.el("small", "증권사 주문가능액이 아닙니다"));
+    node.append(app.el("b", core.brokerOn(store.state) ? (store.state.broker.basis === "estimated" ? "메리츠 통화별 추정 예수금" : "메리츠 통화별 현금") : "기록상 통화별 현금"), app.el("small", "증권사 주문가능액이 아닙니다"));
     if (!value.cash.length) node.append(app.el("span", "기록 없음", { class: "muted" }));
     for (const item of value.cash) {
       const fx = item.fx.ok ? (item.currency === "USD" ? "" : " ≈ " + money(item.value_usd) + (item.fx.stale ? " (환율 오래됨)" : ""))
