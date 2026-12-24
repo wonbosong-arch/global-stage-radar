@@ -512,6 +512,28 @@ async function assertTheme(page) {
   assert.match(await page.locator("#as-of").innerText(), /가격 (?:\d{4}-)?\d{2}-\d{2}/);
 }
 
+// The page ends with its content (no empty area to scroll into), and desktop lists fit the window.
+async function assertPageEnd(page, width) {
+  for (const view of ["markets", "sectors", "stocks&market=United%20States", "stage2&candidateMode=all&rsHigh13=0", "pension",
+    "search&q=ST0", "compare", "status", "overview"]) {
+    await page.goto(origin + "/?view=" + view);
+    await page.locator("main :is(table,.chart,.notice)").first().waitFor();
+    const { height, viewport, content } = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, viewport: innerHeight,
+      content: Math.max(...[...document.querySelectorAll("main > * > *")].map(node => node.getBoundingClientRect().bottom + scrollY)) }));
+    assert(height <= Math.max(viewport, content + 60), view + " scrolls " + (height - content) + "px past its content");
+    if (width > 900 && !["compare", "status", "overview"].includes(view)) assert(height <= viewport, view + " fits the window");
+  }
+  const lines = await page.locator(".dash-kpi-head").evaluateAll(heads => heads.map(head =>
+    [...head.querySelectorAll(".dash-link, strong, .dash-count, .dash-delta")].map(node => {
+      const box = node.getBoundingClientRect();
+      return { middle: box.top + box.height / 2, size: getComputedStyle(node).fontSize };
+    })));
+  for (const line of lines) {
+    assert(Math.max(...line.map(item => item.middle)) - Math.min(...line.map(item => item.middle)) < 4, "Each summary is one line");
+    assert.equal(line[0].size, line[1].size, "The share is as large as its name");
+  }
+}
+
 // Phones: folded filters keep the choice visible, and tapping a row keeps the page still under a visible chart.
 async function assertPhoneLayout() {
   const page = await browser.newPage({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
@@ -2109,6 +2131,7 @@ try {
     assert.deepEqual(failures, []);
     if (fixture) {
       await assertTheme(page);
+      await assertPageEnd(page, width);
       if (width === 390) await assertPhoneLayout();
     }
     console.log(JSON.stringify({ width, briefingMs, menus: 9, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
