@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-23T07:31:11.019116+00:00",
-  "updated_at_kst": "2026-12-23T16:31:11.019116+09:00",
+  "updated_at_utc": "2026-12-24T07:31:14.987242+00:00",
+  "updated_at_kst": "2026-12-24T16:31:14.987242+09:00",
   "requested_symbols": 10,
   "requested_symbol_list": [
     "069500",
@@ -29,27 +29,27 @@
   ],
   "missing_symbols": [],
   "latest_date_by_symbol": {
-    "069500": "2026-12-23",
-    "091160": "2026-12-23",
-    "091170": "2026-12-23",
-    "091180": "2026-12-23",
-    "102970": "2026-12-23",
-    "117680": "2026-12-23",
-    "117700": "2026-12-23",
-    "140700": "2026-12-23",
-    "244580": "2026-12-23",
-    "305720": "2026-12-23"
+    "069500": "2026-12-24",
+    "091160": "2026-12-24",
+    "091170": "2026-12-24",
+    "091180": "2026-12-24",
+    "102970": "2026-12-24",
+    "117680": "2026-12-24",
+    "117700": "2026-12-24",
+    "140700": "2026-12-24",
+    "244580": "2026-12-24",
+    "305720": "2026-12-24"
   },
   "symbols_preserved_from_previous_snapshot": [],
   "error_count": 0,
   "errors": [],
   "data_note": "Latest available daily bars from KIS; market holidays may leave the last bar date unchanged.",
-  "as_of_date_kst": "2026-12-23",
+  "as_of_date_kst": "2026-12-24",
   "us_regular_close": {
     "not_needed": 10
   },
   "us_regular_close_unconfirmed": [],
-  "scheduled_slot": "2026-12-23T07:30:00+00:00",
+  "scheduled_slot": "2026-12-24T07:30:00+00:00",
   "scheduled_completed_symbols": [
     "069500",
     "091160",
@@ -62,5 +62,5 @@
     "244580",
     "305720"
   ],
-  "last_completed_scheduled_slot": "2026-12-23T07:30:00+00:00"
+  "last_completed_scheduled_slot": "2026-12-24T07:30:00+00:00"
 }
