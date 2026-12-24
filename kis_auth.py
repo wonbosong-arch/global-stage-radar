@@ -15,6 +15,10 @@ TOKEN_REJECTION_CODES = frozenset({"EGW00121", "EGW00123"})
 ISSUANCE_WINDOW = 65
 RESERVATION_SECONDS = 300
 WAIT_FOR_WRITER_SECONDS = 8
+# A connect timeout means the request never reached KIS, so sending it again
+# issues nothing twice. Together with the request timeouts these waits stay
+# inside RESERVATION_SECONDS.
+CONNECT_RETRY_DELAYS = (5, 15, 30, 60)
 KST = timezone(timedelta(hours=9))
 
 
@@ -165,7 +169,9 @@ class KISTokenAuth:
     def _issue(self, previous):
         if self.store is None and time.time() < previous.blocked_until:
             raise KISError("KIS token request failed: refresh temporarily deferred.")
-        for attempt in range(2):
+        connect_delays = list(CONNECT_RETRY_DELAYS)
+        rate_limit_retried = False
+        while True:
             started_at = time.time()
             self._event("issuance_request")
             try:
@@ -178,10 +184,15 @@ class KISTokenAuth:
                 )
             except requests.RequestException as error:
                 category = network_error_category(error)
+                if category == "connect_timeout" and connect_delays:
+                    self._event("issuance_connect_retry")
+                    time.sleep(connect_delays.pop(0))
+                    continue
                 raise KISError(f"KIS token request failed: network error ({category}).") from None
             payload = response_payload(response, default={})
             code = payload.get("error_code") or payload.get("msg_cd")
-            if not response.ok and code == "EGW00133" and attempt == 0:
+            if not response.ok and code == "EGW00133" and not rate_limit_retried:
+                rate_limit_retried = True
                 time.sleep(ISSUANCE_WINDOW)
                 continue
             token = payload.get("access_token")
