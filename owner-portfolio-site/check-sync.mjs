@@ -237,6 +237,25 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         assert.equal(JSON.stringify([(await saved()).broker, (await saved()).valuations]), before);
         await shot("held");
+        // While the latest read is held or has failed, a new order takes a quantity but no account weight.
+        for (const [label, answer] of [["held", { status: 200, body: snapshot([holding("AAA", 99, 90, 110)], [money("USD", 7777, null)]) }],
+          ["failed", { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } }]]) {
+          reply = answer;
+          await page.goto(origin + "/?view=orders&id=AAA");
+          await main.getByText("최신 메리츠 잔고를 확인하지 못해 비중은 계산하지 않습니다.", { exact: false }).waitFor();
+          await main.getByText("총 평가액 $3,210", { exact: false }).waitFor();
+          await page.getByLabel("계좌 비중(%)").fill("10");
+          await main.getByText("USD 순자산을 확인할 수 없습니다.").waitFor();
+          assert.equal(await page.getByLabel("수량(주)").inputValue(), "", label + ": no quantity from a weight");
+          await page.getByLabel("수량(주)").fill("3");
+          await main.getByText("주문 금액").first().waitFor();
+          await shot("orders-" + label);
+        }
+        reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)]) };
+        await page.goto(origin + "/?view=orders&id=AAA");
+        await main.getByText("총 평가액 $3,210 기준").waitFor();
+        await page.goto(origin + "/");
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
         // A currency gone from the reply is held until the owner says it is empty.
         const beforeGone = (await saved()).broker;
         reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)], []) };

@@ -167,6 +167,16 @@
     return value;
   }
 
+  // For new orders: the saved balance is still shown, but no weight is calculated from it while the latest read of it
+  // failed or was not taken over. A typed quantity is not affected.
+  function orderValuation(state = store.state) {
+    const value = valuation(state), b = store.broker;
+    if (!core.brokerOn(state) || !b) return value;
+    const behind = Boolean(b.error) || b.state === "unconfigured"
+      || Boolean(b.snapshot && (core.brokerHeld(state, b.snapshot).length || core.brokerVanished(state, b.snapshot).length));
+    return behind ? { ...value, complete: false, behind: state.broker.at } : value;
+  }
+
   // ---- Small builders.
   function field(label, input, hint) {
     const wrapper = app.el("label", null, { class: "pf-field" });
@@ -1251,7 +1261,7 @@
 
   window.ownerPortfolio = {
     views: { portfolio: portfolioView, records: recordsView },
-    shared: { core, store, ui, gate, valuation, save, noticeLine, watchStatus, watchRows, orderTarget, openOrders, scheduleTable, toNumber, typed, nowStamp, clone,
+    shared: { core, store, ui, gate, valuation, orderValuation, save, noticeLine, watchStatus, watchRows, orderTarget, openOrders, scheduleTable, toNumber, typed, nowStamp, clone,
       el, box, pair, segment, live, labelled, fold, usd, plain, stopText, editText, dayLabel, stamp, app: () => app },
     searchRows,
     choose: row => openOrders(row.id),

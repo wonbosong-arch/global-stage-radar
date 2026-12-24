@@ -134,6 +134,8 @@ is `estm_frcr_amt` and won cash is the D+2 deposit `d2_aft_tfam`. Current cash (
   with an estimate that is not a stated zero, is missing in the same way.
 - A currency that had cash and is gone from both inquiries is missing too, until an inquiry
   states zero or the owner presses `0 확인` after checking the Meritz app.
+- While the latest read failed or was not taken over, the saved total stays on screen with its
+  time, and the order form calculates no account weight or weight-based quantity from it.
 - A balance is confirmed only with every estimate present, both inquiries agreeing and no
   other currency used as margin. An unconfirmed read does not replace a confirmed saved
   balance. With none saved it is shown as unconfirmed (`미검증`), the day is not recorded and
