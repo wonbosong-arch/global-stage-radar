@@ -9,6 +9,7 @@ import pandas as pd
 
 import refresh_korea_index_prices as collector
 import refresh_us_strategy_prices as us_collector
+import strategy_history
 from strategy_bear_rebound import US, index_frames, run, signals, strategy_views, view
 
 
@@ -147,7 +148,26 @@ class BearReboundTest(unittest.TestCase):
         self.assertEqual([(item["name"], item["market_key"]) for item in strategy_views(data, {})],
                          [("하락장 반등", "kr"), ("하락장 반등", "us"), ("폭락 매수", "kr")])
         (data / "us_strategy_prices.csv").write_text("date\n1\n", encoding="utf-8")
-        self.assertEqual([item["id"] for item in strategy_views(data, {})], ["bear-rebound", "crash-buy"])
+        korea, us, crash = strategy_views(data, {})
+        self.assertEqual((us["id"], us["pending"], us["history"]["summary"]["count"]), ("bear-rebound-us", True, 24))
+        self.assertNotIn("pending", korea)
+        self.assertNotIn("pending", crash)
+
+    def test_fixed_record_matches_the_research_totals(self):
+        summary = strategy_history.summarize(strategy_history.fixed_trades("kr"))
+        self.assertEqual([summary[key] for key in ("count", "wins", "big_wins", "worst_pct", "losing_streak", "account_pct")],
+                         [73, 39, 12, -14.9, 4, 172.0])
+        self.assertEqual(strategy_history.summarize(strategy_history.fixed_trades("us"))["count"], 24)
+
+    def test_own_trades_replace_the_fixed_ones_only_where_the_replay_reaches(self):
+        own = [{"buy": "2011-01-03", "sell": "2011-02-01", "kind": "이격도", "weight_pct": 25, "return_pct": 1.0}]
+        history = strategy_history.rebound_history("kr", own, "2010-06-01", "2026-12-24")
+        self.assertEqual(history["fixed_before"], "2010-06-01")
+        fixed = [trade for trade in strategy_history.fixed_trades("kr") if trade["buy"] < "2010-06-01"]
+        self.assertEqual(history["trades"], fixed + own)
+        early = strategy_history.rebound_history("kr", [dict(own[0], buy="2000-01-04")], "1996-01-03", "2026-12-24")
+        self.assertEqual(early["fixed_before"], "2008-01-01")
+        self.assertNotIn("2000-01-04", [trade["buy"] for trade in early["trades"]])
 
     def test_us_collector_pages_back_with_unadjusted_prices(self):
         calls = []

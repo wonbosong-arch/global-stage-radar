@@ -517,7 +517,7 @@ async function assertPageEnd(page, width) {
   for (const view of ["markets", "sectors", "stocks&market=United%20States", "stage2&candidateMode=all&rsHigh13=0", "pension",
     "search&q=ST0", "compare", "status", "strategy", "overview"]) {
     await page.goto(origin + "/?view=" + view);
-    await page.locator("main :is(table,.chart,.notice)").first().waitFor();
+    await page.locator("main :is(table,.chart,.notice,.strategy-today)").first().waitFor();
     const { height, viewport, content } = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, viewport: innerHeight,
       content: Math.max(...[...document.querySelectorAll("main > * > *")].map(node => node.getBoundingClientRect().bottom + scrollY)) }));
     assert(height <= Math.max(viewport, content + 60), view + " scrolls " + (height - content) + "px past its content");

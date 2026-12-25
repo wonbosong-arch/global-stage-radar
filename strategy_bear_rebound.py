@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import strategy_history
 from strategy_crash_buy import view as crash_view
 
 
@@ -145,7 +146,7 @@ def view(prices, expected_session=None, rules=KOREA):
     d = signals(k2, ks, rules)
     # The first year has no complete 252-day peak, so no trade may start there.
     start = max(pd.Timestamp("1995-01-01"), k2.index[0] + pd.DateOffset(years=1))
-    _, state = run(k2, ks, start=start, table=d, rules=rules)
+    trades, state = run(k2, ks, start=start, table=d, rules=rules)
     row, previous = d.iloc[-1], d.iloc[-2]
     close, ma = float(row.종가), float(row.이평)
     low60 = k2.Close.iloc[-60:]
@@ -222,26 +223,38 @@ def view(prices, expected_session=None, rules=KOREA):
     if "이유" in state:
         detail["reason"] = state["이유"]
     result["position"] = detail
+    computed = [{"buy": _day(t["매수일"]), "sell": _day(t["매도일"]), "kind": t["자리"],
+                 "weight_pct": int(round(t["비중"] * 100)), "return_pct": round(t["수익"] * 100, 1)}
+                for t in trades]
+    # Signals are judged from the first session on or after `start`.
+    first_day = _day(k2.index[k2.index >= start][0]) if (k2.index >= start).any() else _day(last)
+    result["history"] = strategy_history.rebound_history(rules.market, computed, first_day, _day(last))
     return result
 
 
 def strategy_views(data, expected_sessions):
-    """Every strategy and market the menu lists; `expected_sessions` is keyed by market."""
+    """Every strategy and market the menu lists; `expected_sessions` is keyed by market.
+
+    A market without usable prices is still listed as pending, so its fixed record shows.
+    """
     results = []
     for rules in MARKETS:
         path = Path(data) / rules.prices_file
-        if not path.exists():
-            continue
-        try:
-            result = view(pd.read_csv(path, dtype={"symbol": str}), expected_sessions.get(rules.market), rules)
-        except (OSError, ValueError, KeyError, AttributeError) as error:
-            # One unreadable market never hides the other.
-            print(f"::warning::Strategy market {rules.market} skipped ({type(error).__name__})")
-            continue
-        if result:
-            results.append(result)
+        result = None
+        if path.exists():
+            try:
+                result = view(pd.read_csv(path, dtype={"symbol": str}), expected_sessions.get(rules.market), rules)
+            except (OSError, ValueError, KeyError, AttributeError) as error:
+                # One unreadable market never hides the other.
+                print(f"::warning::Strategy market {rules.market} skipped ({type(error).__name__})")
+        results.append(result or _pending(rules.id, "하락장 반등", rules.market, strategy_history.rebound_history(
+            rules.market, [], strategy_history.THROUGH, strategy_history.THROUGH)))
     crash = _crash_buy(Path(data) / KOREA.prices_file, expected_sessions.get(KOREA.market))
-    return results + ([crash] if crash else [])
+    return results + [crash or _pending("crash-buy", "폭락 매수", KOREA.market, strategy_history.crash_history([strategy_history.CRASH_RUNNING]))]
+
+
+def _pending(identifier, name, market, history):
+    return {"id": identifier, "name": name, "market_key": market, "pending": True, "history": history}
 
 
 def _crash_buy(path, expected_session):

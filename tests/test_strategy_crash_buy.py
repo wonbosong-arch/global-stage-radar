@@ -49,6 +49,12 @@ class CrashBuyTest(unittest.TestCase):
         history, _ = cycles(closes([100] * 300 + fall + [70] * 300 + [30]))
         self.assertEqual(len(history), 2)
 
+    def test_history_keeps_fixed_cycles_and_adds_later_ones_from_stored_closes(self):
+        record = view(closes(CRASH, "2015-01-01"))["history"]["cycles"]
+        self.assertEqual([cycle["year"] for cycle in record[:4]], [1997, 2000, 2003, 2008])
+        self.assertEqual((record[4]["invested_pct"], record[4]["added_pct"]), (60, None))
+        self.assertEqual(len(view(closes(CRASH, "2000-01-03"))["history"]["cycles"]), 4)
+
     def test_short_history_shows_nothing_and_unfinished_sessions_are_ignored(self):
         self.assertIsNone(view(closes([100] * 100)))
         data = closes([100] * 300 + [55])

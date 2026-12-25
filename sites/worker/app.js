@@ -1321,32 +1321,21 @@ function strategyHolding(data) {
   ]);
 }
 
-function strategyBody(data) {
-  const body = div("strategy-body");
-  if (data.stale) body.append(notice("지수 자료가 " + data.as_of + "에 멈춰 있습니다. 최신 거래일이 반영되지 않았을 수 있습니다."));
-  const { market, spots, position } = data;
+function strategyRules(data) {
+  return data.rules ?? { drop_pct: 20, deep_pct: 40, weight_pct: 25, ma_days: 20, exit_days: 2 };
+}
 
-  const today = dashCard("오늘 상태");
-  const steps = el("ol", null, { class: "strategy-states" });
-  for (const state of strategyStates) {
-    steps.append(el("li", state, state === position.state ? { "aria-current": "true" } : {}));
-  }
-  today.append(steps, el("p", strategyStateLine(position), { class: "strategy-line" }));
+// 「하락장」 (docs/strategy-bear-market.md): the two strategies share one screen but never one number.
+function strategyFold(title, ...children) {
+  const fold = el("details", null, { class: "strategy-fold" });
+  fold.append(el("summary", title), ...children);
+  return fold;
+}
 
-  const rules = data.rules ?? { drop_pct: 20, deep_pct: 40, weight_pct: 25, ma_days: 20, exit_days: 2 };
-  const target = data.target_name ?? "코스피200";
+function strategySpotCards(data) {
+  const { market, spots } = data;
+  const rules = strategyRules(data);
   const trend = data.trend_name ?? "코스피";
-  const bear = dashCard("지금 하락장", target + " · 최근 252거래일 최고 종가 기준");
-  bear.append(strategyFacts([
-    ["고점 대비", market.drawdown_pct ? "-" + market.drawdown_pct.toFixed(2) + "%" : "0.00%",
-      market.bear ? "하락장입니다" : "-" + rules.drop_pct + "%부터 하락장"],
-    ["살 비중", market.weight_pct ? market.weight_pct + "%" : "없음", rules.deep_pct
-      ? "-" + rules.drop_pct + "~" + rules.deep_pct + "%는 " + rules.weight_pct + "%, -" + rules.deep_pct + "% 이상은 40%"
-      : "하락장이면 항상 " + rules.weight_pct + "%"],
-    ["지금 종가", points(data.close), "고점 " + points(market.peak)],
-    ["하락장 기준선", points(market.bear_line), numeric(market.deep_line) ? rules.deep_pct + "% 비중선 " + points(market.deep_line) : ""],
-  ]));
-
   const inBear = [market.bear, "하락장(고점 대비 -" + rules.drop_pct + "% 이상)"];
   const exitDays = rules.exit_days === 2 ? "이틀" : "사흘";
   const cards = div("strategy-spots");
@@ -1365,18 +1354,191 @@ function strategyBody(data) {
     [spots.low.days_since_low >= 20, "60일 최저 종가 뒤 " + (spots.low.days_since_low ?? "—") + "거래일 (20일 이상 필요)"],
     [spots.low.above_ma150, trend + " 종가가 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (위여야 함)"],
   ], "60일 최저 종가가 나온 지 20거래일이 지나고 " + trend + " 종가가 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."));
-  const buying = dashCard("사는 자리", "종가로 판단하고 다음 거래일 시가에 매매합니다");
-  buying.append(cards);
+  return cards;
+}
 
-  const holding = dashCard("보유 중일 때", "규칙상 상태이며 실제 계좌의 보유가 아닙니다");
-  holding.append(strategyHolding(data));
-  body.append(today, bear, buying, holding);
+function reboundHistory(history) {
+  const total = history.summary;
+  const nodes = [
+    el("p", "과거 시세로 규칙을 돌려 본 결과이고 실제 매매가 아닙니다. 계산 기간 " + history.from + " ~ " + history.through
+      + " · 정한 비중, 편도 비용 0.15%, 나머지는 현금.", { class: "muted" }),
+    strategyFacts([
+      ["끝난 매매", total.count + "번", "이익 " + total.wins + "번"],
+      ["15% 넘게 번 매매", total.big_wins + "번", "가장 나쁜 매매 " + pct(total.worst_pct)],
+      ["계좌 전체", pct(total.account_pct), "가장 긴 연속 손실 " + total.losing_streak + "번"],
+      ["계좌 최대 낙폭", pct(total.max_fall_pct), "매매가 끝난 시점끼리 비교"],
+    ]),
+  ];
+  const table = el("table", null, { class: "dash-table strategy-trades" });
+  table.append(dashHead(["산 날", "판 날", "자리", "비중", "수익"]));
+  const rows = el("tbody");
+  for (const trade of [...history.trades].reverse()) {
+    const row = el("tr");
+    for (const text of [trade.buy, trade.sell, trade.kind, trade.weight_pct + "%", pct(trade.return_pct)]) row.append(el("td", text));
+    rows.append(row);
+  }
+  table.append(rows);
+  const wrap = div("dash-table-wrap strategy-history-table");
+  wrap.append(table);
+  nodes.push(wrap);
+  return strategyFold("과거 기록 보기 (" + total.count + "번)", ...nodes);
+}
+
+function crashHistory(history) {
+  const nodes = [el("p", "과거 시세로 규칙을 돌려 본 결과이고 실제 매매가 아닙니다. 지수만 2년 들었을 때의 값입니다"
+    + "(실제 규칙은 100일선 위에서 종목으로 바꿉니다). 비용은 뺐습니다.", { class: "muted" })];
+  for (const cycle of [...history.cycles].reverse()) {
+    const block = div("strategy-cycle");
+    block.append(el("h3", cycle.year + "년 · " + cycle.invested_pct + "% 매수 · "
+      + (cycle.added_pct === null ? "진행 중" : "계좌에 " + pct(cycle.added_pct).replace("%", "%p"))));
+    block.append(el("p", "기준 고점 " + points(cycle.reference) + " · 끝나는 날 " + cycle.end));
+    const list = el("ul");
+    for (const [drop, day, close] of cycle.steps) list.append(el("li", "-" + drop + "% " + day + " · " + points(close)));
+    block.append(list);
+    nodes.push(block);
+  }
+  return strategyFold("과거 기록 보기 (" + history.cycles.length + "번)", ...nodes);
+}
+
+function reboundCard(data) {
+  const card = dashCard("반등", (data?.target_name ?? "코스피200") + " 값 · 규칙상 상태이며 실제 계좌의 보유가 아닙니다");
+  if (!data || data.pending) {
+    card.append(el("p", "가격 자료를 아직 모으지 못했습니다.", { class: "muted" }));
+  } else {
+    const { position, market } = data;
+    const states = el("ol", null, { class: "strategy-states" });
+    for (const state of strategyStates) states.append(el("li", state, state === position.state ? { "aria-current": "true" } : {}));
+    card.append(states, el("p", strategyStateLine(position), { class: "strategy-line" }));
+    const facts = [["비중", (position.weight_pct ?? market.weight_pct) ? (position.weight_pct ?? market.weight_pct) + "%" : "없음"]];
+    if (position.kind) facts.push(["산 신호", position.kind, position.buy_date
+      ? "신호 " + position.signal_date + " · 매수 " + position.buy_date : "신호 " + position.signal_date]);
+    card.append(strategyFacts(facts));
+    card.append(strategyHolding(data), strategyFold("사는 자리 조건 보기", strategySpotCards(data)));
+  }
+  if (data?.history) card.append(reboundHistory(data.history));
+  return card;
+}
+
+function crashCard(data) {
+  const card = dashCard("폭락 매수", "코스피로 판단하고 코스피200을 삽니다");
+  if (!data || data.pending) {
+    card.append(el("p", "가격 자료를 아직 모으지 못했습니다.", { class: "muted" }));
+  } else {
+    const reached = data.steps.filter(step => step.date);
+    const next = data.locked || data.selling_today ? null : data.steps.find(step => !step.date);
+    card.append(strategyFacts([
+      ["산 비중", reached.reduce((sum, step) => sum + step.weight_pct, 0) + "%", reached.length
+        ? reached.map(step => "-" + step.drop_pct + "% " + step.date).join(" · ") : "닿은 단계가 없습니다"],
+      ["다음 매수", next ? points(next.price) : "—", next ? "-" + next.drop_pct + "%에서 " + next.weight_pct + "%" : ""],
+      ["손절", "없음", "최대 60%까지만 삽니다"],
+      ["2년 되는 날", data.end_date ?? "—", data.end_date ? "첫 매수 " + data.first_buy : "첫 매수일부터 셉니다"],
+      ["100일선", data.above_ma100 ? "위" : "아래", "코스피 100일선 " + points(data.ma100)],
+    ]));
+    if (data.locked) card.append(el("p", "지난 폭락 매수가 끝났습니다. 코스피가 1년 최고 종가를 새로 쓴 뒤에 다시 열립니다."));
+  }
+  const list = el("ul", null, { class: "strategy-rules" });
+  for (const text of [
+    "-40%에 처음 닿은 날 종가에 계좌의 20%, -45·-50·-55·-60%에 처음 닿은 날마다 10%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
+    "손절은 없습니다. 많아야 계좌의 60%까지만 사는 것으로 위험을 묶습니다.",
+    "코스피가 100일선 위에서 주도주를 살 때 현금이 모자라면, 모자란 만큼만 지수를 팝니다. 폭락 매수 몫을 먼저 팔고 그다음 반등 몫을 팝니다. 바꿀 수량은 계산하지 않습니다.",
+    "첫 매수일부터 2년 되는 날 이후 첫 거래일 종가에 남은 지수를 모두 팔고, 남은 단계도 사지 않습니다.",
+  ]) list.append(el("li", text));
+  card.append(strategyFold("규칙 보기", list));
+  if (data?.history) card.append(crashHistory(data.history));
+  return card;
+}
+
+// One line across both strategies: what to buy or sell now, then the next crash level.
+function strategyToday(rebound, crash, market) {
+  const name = market === "us" ? "SPY" : "코스피200";
+  const actions = [];
+  const position = rebound?.position;
+  if (position?.state === "다음 날 시가 매수") actions.push("살 것: 다음 거래일 시가에 " + name + " " + position.weight_pct + "% (반등)");
+  if (position?.state === "다음 날 시가 매도") actions.push("팔 것: 다음 거래일 시가에 반등 몫 전부 (" + position.reason + ")");
+  let next = "";
+  if (crash && !crash.pending) {
+    const fresh = crash.steps.filter(step => step.date === crash.as_of);
+    if (crash.selling_today) actions.push("팔 것: 오늘 종가에 폭락 매수 몫 전부 (2년 경과)");
+    else if (fresh.length) actions.push("살 것: 오늘 종가에 코스피200 "
+      + fresh.reduce((sum, step) => sum + step.weight_pct, 0) + "% (폭락 매수)");
+    const step = crash.locked || crash.selling_today ? null : crash.steps.find(item => !item.date);
+    if (step) next = "코스피가 " + points(step.price) + "에 닿으면 그날 종가에 " + step.weight_pct + "% 매수.";
+  }
+  // Never claim "nothing to do" while a part of the answer is unknown.
+  const missing = !rebound || rebound.pending || (market === "kr" && (!crash || crash.pending));
+  const head = actions.length ? actions.join(" · ") + "." : missing ? "가격 자료를 아직 모으지 못해 판단할 수 없습니다." : "없음.";
+  if (market === "us" && !missing && !rebound.market.bear)
+    next = "SPY가 " + points(rebound.market.bear_line) + " 이하가 되면 반등 신호를 보기 시작합니다.";
+  return [head, next].filter(Boolean).join(" ");
+}
+
+// The KOSPI fall from the reference peak, with today's level placed between the steps.
+function crashLadder(crash, rebound) {
+  const reference = crash.reference_peak;
+  const fall = (1 - crash.close / reference) * 100;
+  const card = dashCard("낙폭 계단 (코스피)", (crash.state === "진행 중" ? "시작한 날의 고점 " : "최근 1년 최고 종가 ")
+    + points(reference) + (crash.state === "진행 중" ? "에 고정" : ""));
+  const ready = rebound && !rebound.pending;
+  const next = crash.locked || crash.selling_today ? null : crash.steps.find(step => !step.date);
+  const rows = [{
+    drop: 20, price: reference * .8, what: "반등 신호 보기 시작", on: ready && rebound.market.bear,
+    note: ready ? (rebound.market.bear ? "켜짐" : "꺼짐") + " · 코스피200 기준 -" + rebound.market.drawdown_pct.toFixed(1) + "%"
+      : "코스피200 기준",
+  }, ...crash.steps.map(step => ({
+    drop: step.drop_pct, price: step.price, what: step.weight_pct + "% 매수", on: Boolean(step.date),
+    next: step === next,
+    note: step.date ? "닿음 " + step.date + " · 종가 " + points(step.close)
+      : (step === next ? "다음 단계 · " : "") + "지금 종가에서 " + pct(step.gap_pct),
+  }))];
+  const list = el("ol", null, { class: "strategy-ladder" });
+  const now = () => {
+    const item = el("li", null, { class: "is-now" });
+    item.append(el("strong", "지금"), el("b", points(crash.close)), el("span", "-" + Math.max(fall, 0).toFixed(1) + "%"));
+    return item;
+  };
+  let placed = false;
+  for (const row of rows) {
+    if (!placed && crash.close > row.price) { list.append(now()); placed = true; }
+    const item = el("li", null, { class: row.on ? "is-on" : row.next ? "is-next" : "" });
+    item.append(el("strong", "-" + row.drop + "%"), el("b", points(row.price)), el("span", row.what), el("small", row.note));
+    list.append(item);
+  }
+  if (!placed) list.append(now());
+  card.append(list);
+  return card;
+}
+
+function usDrawdown(data) {
+  const rules = strategyRules(data);
+  const card = dashCard("낙폭 (SPY)", "최근 252거래일 최고 종가 기준");
+  card.append(strategyFacts([
+    ["고점 대비", data.market.drawdown_pct ? "-" + data.market.drawdown_pct.toFixed(2) + "%" : "0.00%", "고점 " + points(data.market.peak)],
+    ["지금 종가", points(data.close)],
+    ["-" + rules.drop_pct + "% 시작선", points(data.market.bear_line), data.market.bear ? "지나서 신호를 봅니다" : "아직 위입니다"],
+  ]));
+  return card;
+}
+
+function strategyBody(market, rebound, crash) {
+  const body = div("strategy-body");
+  const stale = [rebound, crash].find(item => item?.stale);
+  if (stale) body.append(notice("지수 자료가 " + stale.as_of + "에 멈춰 있습니다. 최신 거래일이 반영되지 않았을 수 있습니다."));
+  const today = dashCard("오늘 할 일");
+  today.classList.add("strategy-today");
+  today.append(el("p", strategyToday(rebound, crash, market), { class: "strategy-line" }));
+  body.append(today);
+  if (market === "kr" && crash && !crash.pending) body.append(crashLadder(crash, rebound));
+  if (market === "us" && rebound && !rebound.pending) body.append(usDrawdown(rebound));
+  const cards = div("strategy-cards" + (market === "kr" ? "" : " is-single"));
+  cards.append(reboundCard(rebound));
+  if (market === "kr") cards.append(crashCard(crash));
+  body.append(cards);
   return body;
 }
 
 const strategyMarkets = [["kr", "한국"], ["us", "미국"]];
-// Every strategy and the markets it has, so one still waiting for data stays selectable.
-const strategyList = { "하락장 반등": ["kr", "us"], "폭락 매수": ["kr"] };
+// Every screen and the markets it has, so one still waiting for data stays selectable.
+const strategyList = { "하락장": ["kr", "us"] };
 
 function strategyMarket(item) { return item.market_key ?? "kr"; }
 
@@ -1388,66 +1550,6 @@ function strategyChoices(label, choices) {
   return picker;
 }
 
-// 「폭락 매수」 (docs/strategy-crash-buy.md): KOSPI closes only; it knows no account and sizes no switch.
-function crashBody(data) {
-  const body = div("strategy-body");
-  if (data.stale) body.append(notice("지수 자료가 " + data.as_of + "에 멈춰 있습니다. 최신 거래일이 반영되지 않았을 수 있습니다."));
-  const reached = data.steps.filter(step => step.date);
-  const fresh = reached.filter(step => step.date === data.as_of);
-  const next = data.steps.find(step => !step.date);
-  const active = data.state === "진행 중";
-
-  const today = dashCard("오늘 상태");
-  const states = el("ol", null, { class: "strategy-states" });
-  for (const state of ["대기 중", "진행 중"]) {
-    states.append(el("li", state, state === data.state ? { "aria-current": "true" } : {}));
-  }
-  let line;
-  if (data.selling_today) line = "첫 매수일부터 2년이 지났습니다. 규칙상 남은 지수를 모두 파는 날입니다.";
-  else if (fresh.length) line = data.as_of + " 종가가 -" + fresh.map(step => step.drop_pct + "%").join(", -")
-    + " 단계에 닿았습니다. 규칙상 그날 종가에 계좌의 " + fresh.reduce((sum, step) => sum + step.weight_pct, 0)
-    + "%를 삽니다(현금 안에서).";
-  else if (active) line = reached.length + "단계까지 닿았습니다. 규칙상 계좌의 "
-    + reached.reduce((sum, step) => sum + step.weight_pct, 0) + "%를 산 상태입니다(현금 안에서).";
-  else if (data.locked) line = "지난 폭락 매수가 끝났습니다. 코스피가 1년 최고 종가를 새로 쓴 뒤에 다시 열립니다.";
-  else line = "코스피가 1년 고점에서 40% 빠지는 날을 기다립니다.";
-  today.append(states, el("p", line, { class: "strategy-line" }));
-
-  const now = dashCard("지금 코스피", "최근 252거래일 최고 종가 기준");
-  now.append(strategyFacts([
-    ["고점 대비", data.drawdown_pct ? "-" + data.drawdown_pct.toFixed(2) + "%" : "0.00%", "고점 " + points(data.peak)],
-    ["지금 종가", points(data.close), "100일선 " + points(data.ma100) + (data.above_ma100 ? " 위" : " 아래")],
-    ["다음 단계까지", data.locked || data.selling_today ? "—" : next ? pct(next.gap_pct) : "없음",
-      data.locked || data.selling_today ? "" : next ? "-" + next.drop_pct + "% · " + points(next.price) : "다섯 단계 모두 닿음"],
-    ["2년 되는 날", data.end_date ?? "—", data.end_date ? "첫 매수 " + data.first_buy : "첫 매수일부터 셉니다"],
-  ]));
-
-  const steps = dashCard("사는 단계", active ? "시작한 날의 고점 " + points(data.reference_peak) + " 기준"
-    : "지금 고점 기준이며, 시작하는 날의 고점으로 고정됩니다");
-  const cards = div("strategy-spots strategy-steps");
-  for (const step of data.steps) {
-    const spot = div("strategy-spot" + (step.date ? " is-on" : ""));
-    const head = div("strategy-spot-head");
-    head.append(el("h3", "-" + step.drop_pct + "% · " + step.weight_pct + "% 매수"), el("span", step.date ? "닿음" : "안 닿음", { class: "strategy-flag" }));
-    spot.append(head, strategyFacts([[step.date ? "닿은 날 " + step.date : "이 가격 이하면 닿음", points(step.price),
-      step.date ? "그날 종가 " + points(step.close) : "지금 종가에서 " + pct(step.gap_pct)]]));
-    cards.append(spot);
-  }
-  steps.append(cards);
-
-  const rules = dashCard("규칙", "종목으로 바꿀 수량은 계좌를 알아야 해서 계산하지 않습니다");
-  const list = el("ul", null, { class: "strategy-rules" });
-  for (const text of [
-    "-40%에 처음 닿은 날 종가에 계좌의 20%, -45·-50·-55·-60%에 처음 닿은 날마다 10%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
-    "손절은 없습니다. 많아야 계좌의 60%까지만 사는 것으로 위험을 묶습니다.",
-    "코스피가 100일선 위에서 주도주를 살 때 현금이 모자라면, 모자란 만큼만 지수를 팝니다. 폭락 매수 몫을 먼저 팔고 그다음 하락장 반등 몫을 팝니다.",
-    "첫 매수일부터 2년 되는 날 이후 첫 거래일 종가에 남은 지수를 모두 팔고, 남은 단계도 사지 않습니다.",
-  ]) list.append(el("li", text));
-  rules.append(list);
-  body.append(today, now, steps, rules);
-  return body;
-}
-
 function strategyPage() {
   const node = div("section analysis-page compact-workspace dashboard-workspace strategy-workspace");
   node.append(el("h1", title.strategy, { class: "workspace-heading" }));
@@ -1457,7 +1559,10 @@ function strategyPage() {
   const name = Object.hasOwn(strategyList, savedName) ? savedName : Object.keys(strategyList)[0];
   const markets = strategyList[name];
   const market = markets.includes(savedMarket) ? savedMarket : markets[0];
-  const data = strategies.find(item => item.name === name && strategyMarket(item) === market);
+  const of = id => strategies.find(item => item.id === id && strategyMarket(item) === market);
+  const rebound = of(market === "us" ? "bear-rebound-us" : "bear-rebound");
+  const crash = market === "kr" ? of("crash-buy") : undefined;
+  const asOf = [rebound, crash].map(item => item?.as_of).filter(Boolean).sort()[0];
   const bar = div("dash-bar");
   bar.append(
     strategyChoices("전략 고르기", Object.keys(strategyList).map(item => [item, item === name,
@@ -1465,9 +1570,8 @@ function strategyPage() {
     strategyChoices("시장 고르기", strategyMarkets.filter(([key]) => markets.includes(key)).map(([key, label]) =>
       [label, key === market, () => openView("strategy", { chosen: name + ":" + key })])),
   );
-  if (data) bar.append(el("span", data.as_of + " 종가 기준"));
-  node.append(bar, data ? (data.id === "crash-buy" ? crashBody(data) : strategyBody(data))
-    : notice("이 전략의 가격 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
+  if (asOf) bar.append(el("span", asOf + " 종가 기준"));
+  node.append(bar, strategyBody(market, rebound, crash));
   return node;
 }
 

@@ -147,8 +147,24 @@
   .strategy-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .strategy-spots { grid-template-columns: minmax(0, 1fr); }
 }
-.strategy-steps { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-@media (max-width: 900px) { .strategy-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .strategy-steps { grid-template-columns: minmax(0, 1fr); } }
-.strategy-spot .strategy-facts { grid-template-columns: minmax(0, 1fr); }
 .strategy-rules { margin: 2px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; }
+.strategy-today .strategy-line { font-size: 16px; font-weight: 700; }
+.strategy-ladder { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+.strategy-ladder li { display: grid; grid-template-columns: 48px 86px 130px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.strategy-ladder b { text-align: right; }
+.strategy-ladder small { color: var(--secondary); }
+.strategy-ladder li.is-on { background: #f1f8f4; }
+.strategy-ladder li.is-next { box-shadow: inset 3px 0 0 var(--ink); }
+.strategy-ladder li.is-now { background: #15191e; color: #fff; border-radius: 6px; font-weight: 700; }
+.strategy-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-items: start; }
+.strategy-cards.is-single { grid-template-columns: minmax(0, 1fr); }
+.strategy-cards .strategy-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.strategy-cards .strategy-spots, .strategy-cards .strategy-spot .strategy-facts { grid-template-columns: minmax(0, 1fr); }
+.strategy-fold { margin-top: 10px; }
+.strategy-fold summary { cursor: pointer; font-size: 13px; font-weight: 700; }
+.strategy-history-table { max-height: 360px; overflow: auto; }
+.strategy-cycle h3 { margin: 10px 0 2px; font-size: 13.5px; }
+.strategy-cycle p { margin: 0; color: var(--secondary); font-size: 12px; }
+.strategy-cycle ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
+@media (max-width: 900px) { .strategy-cards { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .strategy-ladder li { grid-template-columns: 44px 76px minmax(0, 1fr); } .strategy-ladder small { grid-column: 2 / -1; } }
