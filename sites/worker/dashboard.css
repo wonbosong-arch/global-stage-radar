@@ -147,3 +147,5 @@
   .strategy-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .strategy-spots { grid-template-columns: minmax(0, 1fr); }
 }
+.strategy-spot .strategy-facts { grid-template-columns: minmax(0, 1fr); }
+.strategy-rules { margin: 2px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; }

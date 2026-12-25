@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from strategy_crash_buy import view as crash_view
+
 
 
 @dataclass(frozen=True)
@@ -238,4 +240,18 @@ def strategy_views(data, expected_sessions):
             continue
         if result:
             results.append(result)
-    return results
+    crash = _crash_buy(Path(data) / KOREA.prices_file, expected_sessions.get(KOREA.market))
+    return results + ([crash] if crash else [])
+
+
+def _crash_buy(path, expected_session):
+    """「폭락 매수」 reads the same stored KOSPI closes as the Korea market above."""
+    if not path.exists():
+        return None
+    try:
+        prices = pd.read_csv(path, dtype={"symbol": str})
+        kospi = prices[prices.symbol.eq(KOREA.trend)].drop_duplicates("date", keep="last")
+        return crash_view(pd.Series(kospi.close.astype(float).values, pd.to_datetime(kospi.date)), expected_session)
+    except (OSError, ValueError, KeyError, AttributeError) as error:
+        print(f"::warning::Strategy crash-buy skipped ({type(error).__name__})")
+        return None

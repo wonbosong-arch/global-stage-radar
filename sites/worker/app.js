@@ -1375,6 +1375,8 @@ function strategyBody(data) {
 }
 
 const strategyMarkets = [["kr", "한국"], ["us", "미국"]];
+// Every strategy and the markets it has, so one still waiting for data stays selectable.
+const strategyList = { "하락장 반등": ["kr", "us"], "폭락 매수": ["kr"] };
 
 function strategyMarket(item) { return item.market_key ?? "kr"; }
 
@@ -1386,31 +1388,84 @@ function strategyChoices(label, choices) {
   return picker;
 }
 
+// 「폭락 매수」 (docs/strategy-crash-buy.md): KOSPI closes only; it knows no account and sizes no switch.
+function crashBody(data) {
+  const body = div("strategy-body");
+  if (data.stale) body.append(notice("지수 자료가 " + data.as_of + "에 멈춰 있습니다. 최신 거래일이 반영되지 않았을 수 있습니다."));
+  const reached = data.steps.filter(step => step.date);
+  const fresh = reached.filter(step => step.date === data.as_of);
+  const next = data.steps.find(step => !step.date);
+  const active = data.state === "진행 중";
+
+  const today = dashCard("오늘 상태");
+  const states = el("ol", null, { class: "strategy-states" });
+  for (const state of ["대기 중", "진행 중"]) {
+    states.append(el("li", state, state === data.state ? { "aria-current": "true" } : {}));
+  }
+  let line;
+  if (data.selling_today) line = "첫 매수일부터 2년이 지났습니다. 규칙상 남은 지수를 모두 파는 날입니다.";
+  else if (fresh.length) line = data.as_of + " 종가가 -" + fresh.map(step => step.drop_pct + "%").join(", -")
+    + " 단계에 닿았습니다. 규칙상 그날 종가에 단계마다 계좌의 20%를 삽니다(현금 안에서).";
+  else if (active) line = reached.length + "단계까지 닿았습니다. 규칙상 단계마다 계좌의 20%를 산 상태입니다(현금 안에서).";
+  else if (data.locked) line = "지난 폭락 매수가 끝났습니다. 코스피가 1년 최고 종가를 새로 쓴 뒤에 다시 열립니다.";
+  else line = "코스피가 1년 고점에서 40% 빠지는 날을 기다립니다.";
+  today.append(states, el("p", line, { class: "strategy-line" }));
+
+  const now = dashCard("지금 코스피", "최근 252거래일 최고 종가 기준");
+  now.append(strategyFacts([
+    ["고점 대비", data.drawdown_pct ? "-" + data.drawdown_pct.toFixed(2) + "%" : "0.00%", "고점 " + points(data.peak)],
+    ["지금 종가", points(data.close), "100일선 " + points(data.ma100) + (data.above_ma100 ? " 위" : " 아래")],
+    ["다음 단계까지", data.locked || data.selling_today ? "—" : next ? pct(next.gap_pct) : "없음",
+      data.locked || data.selling_today ? "" : next ? "-" + next.drop_pct + "% · " + points(next.price) : "세 단계 모두 닿음"],
+    ["2년 되는 날", data.end_date ?? "—", data.end_date ? "첫 매수 " + data.first_buy : "첫 매수일부터 셉니다"],
+  ]));
+
+  const steps = dashCard("세 단계", active ? "시작한 날의 고점 " + points(data.reference_peak) + " 기준"
+    : "지금 고점 기준이며, 시작하는 날의 고점으로 고정됩니다");
+  const cards = div("strategy-spots");
+  for (const step of data.steps) {
+    const spot = div("strategy-spot" + (step.date ? " is-on" : ""));
+    const head = div("strategy-spot-head");
+    head.append(el("h3", "-" + step.drop_pct + "%"), el("span", step.date ? "닿음" : "안 닿음", { class: "strategy-flag" }));
+    spot.append(head, strategyFacts([[step.date ? "닿은 날 " + step.date : "이 가격 이하면 닿음", points(step.price),
+      step.date ? "그날 종가 " + points(step.close) : "지금 종가에서 " + pct(step.gap_pct)]]));
+    cards.append(spot);
+  }
+  steps.append(cards);
+
+  const rules = dashCard("규칙", "종목으로 바꿀 수량은 계좌를 알아야 해서 계산하지 않습니다");
+  const list = el("ul", null, { class: "strategy-rules" });
+  for (const text of [
+    "-40%, -50%, -60%에 처음 닿은 날 종가에 계좌의 20%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
+    "손절은 없습니다. 많아야 계좌의 60%까지만 사는 것으로 위험을 묶습니다.",
+    "코스피가 100일선 위에서 주도주를 살 때 현금이 모자라면, 모자란 만큼만 지수를 팝니다. 폭락 매수 몫을 먼저 팔고 그다음 하락장 반등 몫을 팝니다.",
+    "첫 매수일부터 2년 되는 날 이후 첫 거래일 종가에 남은 지수를 모두 팔고, 남은 단계도 사지 않습니다.",
+  ]) list.append(el("li", text));
+  rules.append(list);
+  body.append(today, now, steps, rules);
+  return body;
+}
+
 function strategyPage() {
   const node = div("section analysis-page compact-workspace dashboard-workspace strategy-workspace");
   node.append(el("h1", title.strategy, { class: "workspace-heading" }));
   const strategies = catalog.strategies ?? [];
-  if (!strategies.length) {
-    node.append(notice("전략 계산에 쓰는 지수 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
-    return node;
-  }
-  // The choice is "<strategy name>:<market>", so a market still waiting for data stays selectable.
+  // The choice is "<strategy name>:<market>".
   const [savedName, savedMarket] = (views.strategy.chosen ?? "").split(":");
-  const names = [...new Set(strategies.map(item => item.name))];
-  const name = names.includes(savedName) ? savedName : names[0];
-  const entries = strategies.filter(item => item.name === name);
-  const market = strategyMarkets.some(([key]) => key === savedMarket) ? savedMarket : strategyMarket(entries[0]);
-  const data = entries.find(item => strategyMarket(item) === market);
+  const name = Object.hasOwn(strategyList, savedName) ? savedName : Object.keys(strategyList)[0];
+  const markets = strategyList[name];
+  const market = markets.includes(savedMarket) ? savedMarket : markets[0];
+  const data = strategies.find(item => item.name === name && strategyMarket(item) === market);
   const bar = div("dash-bar");
   bar.append(
-    strategyChoices("전략 고르기", names.map(item => [item, item === name,
+    strategyChoices("전략 고르기", Object.keys(strategyList).map(item => [item, item === name,
       () => openView("strategy", { chosen: item + ":" + market })])),
-    strategyChoices("시장 고르기", strategyMarkets.map(([key, label]) => [label, key === market,
-      () => openView("strategy", { chosen: name + ":" + key })])),
+    strategyChoices("시장 고르기", strategyMarkets.filter(([key]) => markets.includes(key)).map(([key, label]) =>
+      [label, key === market, () => openView("strategy", { chosen: name + ":" + key })])),
   );
   if (data) bar.append(el("span", data.as_of + " 종가 기준"));
-  node.append(bar, data ? strategyBody(data)
-    : notice("이 시장의 가격 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
+  node.append(bar, data ? (data.id === "crash-buy" ? crashBody(data) : strategyBody(data))
+    : notice("이 전략의 가격 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
   return node;
 }
 

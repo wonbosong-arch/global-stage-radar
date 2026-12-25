@@ -144,9 +144,10 @@ class BearReboundTest(unittest.TestCase):
         data = Path(directory.name)
         both(CRASH).to_csv(data / "korea_index_prices.csv", index=False)
         bars(CRASH, "SPY").to_csv(data / "us_strategy_prices.csv", index=False)
-        self.assertEqual([item["market_key"] for item in strategy_views(data, {})], ["kr", "us"])
+        self.assertEqual([(item["name"], item["market_key"]) for item in strategy_views(data, {})],
+                         [("하락장 반등", "kr"), ("하락장 반등", "us"), ("폭락 매수", "kr")])
         (data / "us_strategy_prices.csv").write_text("date\n1\n", encoding="utf-8")
-        self.assertEqual([item["market_key"] for item in strategy_views(data, {})], ["kr"])
+        self.assertEqual([item["id"] for item in strategy_views(data, {})], ["bear-rebound", "crash-buy"])
 
     def test_us_collector_pages_back_with_unadjusted_prices(self):
         calls = []
