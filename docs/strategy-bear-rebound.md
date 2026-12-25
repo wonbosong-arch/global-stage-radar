@@ -8,7 +8,7 @@ index closes. It is not the owner's real position and places no orders.
 
 ## Rules
 
-Target: KOSPI 200. Only the follow-through day (FTD) and the 150-day line use KOSPI.
+Target: KOSPI 200. Only the 150-day line uses KOSPI.
 Signals are judged on the close and traded at the next session's open.
 
 - Buy only when the close is at least 20% below the highest close of the last 252 sessions.
@@ -20,12 +20,13 @@ Signals are judged on the close and traded at the next session's open.
 - 20일선 돌파: previous close at or below the 20-day average, close above it, volume above
   the previous 50-session average. Sell after two closes below the average. Stop -7%.
 - 신저가 멈춤: the lowest close of the last 60 sessions is at least 20 sessions old, and
-  the FTD is alive or KOSPI is above its 150-day average. Sell on a close below the
+  KOSPI is above its 150-day average. The other two entries have no 150-day condition. Sell on a close below the
   lowest close of the previous 20 sessions. Stop -8%.
 - Stops compare the close with the buy price. The sale day's close opens no new
   position. Same-day signals follow the order above.
-- FTD: defined by `ftd_alive`. After a 10% fall the low is tracked; from the fourth day
-  of the rally a 2% gain on higher volume than the previous weekday confirms it.
+
+The owner removed the earlier follow-through-day (FTD) alternative on 2026-12-25.
+Weights were left unchanged.
 
 One-way cost in the trade returns is 0.15%.
 
@@ -35,12 +36,12 @@ One-way cost in the trade returns is 0.15%.
 (`2001`) in `data/korea_index_prices.csv`. It runs inside the Korea close collection
 and backfills on the first run. A failure there leaves the saved file and the ETF
 closes unchanged. The snapshot publishes the result as `strategies` in the catalog.
-The state is replayed from the first stored bar, because the FTD and position state
-carry over. No trade starts in the first year of the file.
+The state is replayed from the first stored bar, because the position state
+carries over. No trade starts in the first year of the file.
 
 ## Reference check
 
-The research session supplied 32 KOSPI 200 trades from 2008 to 2026-12-10 (the last one
+The research session supplied 24 KOSPI 200 trades from 2008 to 2026-12-10 (the last one
 still open). On 2026-12-25 these rules reproduced all of them, including dates, weights,
 prices and returns, from public daily bars used for that test only. The stored KIS
 series must be compared again once it exists.

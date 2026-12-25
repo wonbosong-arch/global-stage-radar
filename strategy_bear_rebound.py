@@ -1,7 +1,7 @@
 """「하락장 반등」 strategy rules (docs/strategy-bear-rebound.md).
 
 Judged on daily closes, traded at the next session's open. Targets KOSPI 200;
-only the follow-through day (FTD) and the 150-day line use KOSPI. The result is
+only the 150-day line uses KOSPI. The result is
 a rule state computed from stored index bars, never the owner's real position.
 """
 from __future__ import annotations
@@ -18,66 +18,12 @@ PRICES_FILE = "korea_index_prices.csv"
 COLUMNS = {"open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"}
 
 
-def ftd_alive(ks, gain=.02, drop=.10):
-    """Days with a live KOSPI FTD (ends above the 150-day line), the 150-day flag and FTD dates."""
-    H, L, C, V = (ks[k].values for k in ("High", "Low", "Close", "Volume"))
-    n = len(C)
-    above = (ks.Close > ks.Close.rolling(150).mean()).values
-    # Compare with the previous weekday's volume; Saturdays were half sessions.
-    dow = ks.index.dayofweek.values
-    pv = np.full(n, np.nan)
-    for i in range(1, n):
-        j = i - 1
-        while j > 0 and dow[j] == 5:
-            j -= 1
-        pv[i] = V[j]
-    state, peak = "up0", C[0]
-    flow = fday = np.nan
-    low, d1, live = np.inf, None, None
-    events, alive = [], np.zeros(n, bool)
-
-    def track(i, low, d1):
-        if L[i] < low:
-            return L[i], (i if C[i] >= (H[i] + L[i]) / 2 else None)
-        if d1 is None and i > 0 and C[i] > C[i - 1]:
-            return low, i
-        return low, d1
-
-    for i in range(n):
-        if state in ("up0", "up"):
-            peak = max(peak, C[i])
-            if (state == "up" and (C[i] < flow or C[i] < fday)) or C[i] <= peak * (1 - drop):
-                # A broken low or a new -10% restarts the low; breaking only the FTD day's low keeps the count.
-                full = not (state == "up" and C[i] >= flow and C[i] > peak * (1 - drop))
-                state = "corr"
-                if full:
-                    low, d1 = np.inf, None
-        if state == "corr":
-            if L[i] < low or d1 is None:
-                low, d1 = track(i, low, d1)
-            elif i - d1 + 1 >= 4 and C[i] / C[i - 1] - 1 >= gain and V[i] > pv[i]:
-                state, peak = "up", C[i]
-                flow, fday = low, L[i]
-                events.append((i, low, L[i]))
-        elif state == "up":
-            low, d1 = track(i, low, d1)
-        if live is not None and (C[i] < live[1] or C[i] < live[2]):
-            live = None
-        if events and events[-1][0] == i:
-            live = events[-1]
-        if above[i]:
-            live = None
-        alive[i] = live is not None
-    return pd.Series(alive, ks.index), pd.Series(above, ks.index), [ks.index[e[0]] for e in events]
-
-
 def signals(k2, ks):
     """One row per KOSPI 200 session with each entry condition."""
     c = k2.Close
     m = c.rolling(20).mean()
     peak = c.rolling(252, min_periods=1).max()
-    alive, above, _ = ftd_alive(ks)
-    alive = alive.reindex(k2.index).fillna(False).astype(bool)
+    above = ks.Close > ks.Close.rolling(150).mean()
     above = above.reindex(k2.index).fillna(False).astype(bool)
     d = pd.DataFrame({"종가": c, "이평20": m, "고점252": peak, "낙폭": 1 - c / peak})
     d["하락장"] = c <= peak * .8
@@ -86,8 +32,8 @@ def signals(k2, ks):
     d["거래량"] = k2.Volume
     d["20일선 돌파"] = d.하락장 & (c > m) & (c.shift(1) <= m.shift(1)) & (k2.Volume > d.평균거래량50)
     age = c.rolling(60).apply(lambda x: len(x) - 1 - int(np.argmin(x)), raw=True)
-    d["FTD"], d["150일선위"] = alive, above
-    d["신저가 멈춤"] = d.하락장 & (age >= 20) & (alive | above)
+    d["150일선위"] = above
+    d["신저가 멈춤"] = d.하락장 & (age >= 20) & above
     d["저점경과일"] = age
     d["직전20일최저종가"] = c.shift(1).rolling(20).min()
     d["비중"] = np.where(c <= peak * .6, .40, .25)
@@ -209,7 +155,6 @@ def view(prices, expected_session=None):
                 "on": bool(row["신저가 멈춤"]),
                 "days_since_low": int(row.저점경과일) if np.isfinite(row.저점경과일) else None,
                 "low_close": _num(low60.min()),
-                "ftd": bool(row.FTD),
                 "above_ma150": bool(row["150일선위"]),
             },
         },

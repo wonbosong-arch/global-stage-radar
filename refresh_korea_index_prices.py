@@ -21,7 +21,7 @@ TR_ID = "FHKUP03500100"
 FIELDS = {"open": "bstp_nmix_oprc", "high": "bstp_nmix_hgpr", "low": "bstp_nmix_lwpr",
           "close": "bstp_nmix_prpr", "volume": "acml_vol"}
 COLUMNS = ["date", "symbol", *FIELDS]
-# The 252-day peak and the carried FTD state need long history; KIS may start later than this.
+# The 252-day peak and the carried position state need long history; KIS may start later than this.
 BACKFILL_START = "19950101"
 
 

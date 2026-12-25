@@ -1354,9 +1354,8 @@ function strategyBody(data) {
     ], "전날은 20일선 이하, 오늘은 위에서 마감하고 거래량이 50일 평균보다 많으면 삽니다. 이틀 연속 20일선 아래면 팔고, 손절은 -7%입니다."),
     strategySpot("신저가 멈춤", spots.low.on, [inBear,
       [spots.low.days_since_low >= 20, "60일 최저 종가 뒤 " + (spots.low.days_since_low ?? "—") + "거래일 (20일 이상 필요)"],
-      [spots.low.ftd || spots.low.above_ma150, "코스피 FTD " + (spots.low.ftd ? "유지 중" : "없음")
-        + " · 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (둘 중 하나 필요)"],
-    ], "60일 최저 종가가 나온 지 20거래일이 지나고 코스피 FTD가 살아 있거나 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."),
+      [spots.low.above_ma150, "코스피 종가가 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (위여야 함)"],
+    ], "60일 최저 종가가 나온 지 20거래일이 지나고 코스피가 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."),
   );
   const buying = dashCard("사는 자리", "종가로 판단하고 다음 거래일 시가에 매매합니다");
   buying.append(cards);
