@@ -16,8 +16,8 @@ ISSUANCE_WINDOW = 65
 RESERVATION_SECONDS = 300
 WAIT_FOR_WRITER_SECONDS = 8
 # A connect timeout means the request never reached KIS, so sending it again
-# issues nothing twice. Together with the request timeouts these waits stay
-# inside RESERVATION_SECONDS.
+# issues nothing twice. Requests timeouts do not bound elapsed time, so a shared
+# reservation is checked again before every resend.
 CONNECT_RETRY_DELAYS = (5, 15, 30, 60)
 KST = timezone(timedelta(hours=9))
 
@@ -156,7 +156,7 @@ class KISTokenAuth:
     def _issue_and_publish(self, reserved, version):
         # R2 limits writes to the same key to one per second.
         next_write = time.monotonic() + 1.1
-        self._issue(reserved)
+        self._issue(reserved, lambda: self._still_reserved(reserved, version))
         time.sleep(max(0, next_write - time.monotonic()))
         try:
             if self.store.write(self.state, version) is None:
@@ -166,7 +166,19 @@ class KISTokenAuth:
             # reservation still blocks other processes from issuing immediately.
             self._event("store_unavailable")
 
-    def _issue(self, previous):
+    def _still_reserved(self, reserved, version):
+        """True while this process owns the reservation with room for one more request."""
+        # One request may take a connect and a read timeout, and KIS then allows
+        # no other issuance for ISSUANCE_WINDOW.
+        if time.time() + ISSUANCE_WINDOW + 2 * self.timeout >= reserved.blocked_until:
+            return False
+        try:
+            return self.store.read()[1] == version
+        except TokenStoreError:
+            self._event("store_unavailable")
+            return False
+
+    def _issue(self, previous, may_resend=lambda: True):
         if self.store is None and time.time() < previous.blocked_until:
             raise KISError("KIS token request failed: refresh temporarily deferred.")
         connect_delays = list(CONNECT_RETRY_DELAYS)
@@ -185,16 +197,18 @@ class KISTokenAuth:
             except requests.RequestException as error:
                 category = network_error_category(error)
                 if category == "connect_timeout" and connect_delays:
-                    self._event("issuance_connect_retry")
                     time.sleep(connect_delays.pop(0))
-                    continue
+                    if may_resend():
+                        self._event("issuance_connect_retry")
+                        continue
                 raise KISError(f"KIS token request failed: network error ({category}).") from None
             payload = response_payload(response, default={})
             code = payload.get("error_code") or payload.get("msg_cd")
             if not response.ok and code == "EGW00133" and not rate_limit_retried:
                 rate_limit_retried = True
                 time.sleep(ISSUANCE_WINDOW)
-                continue
+                if may_resend():
+                    continue
             token = payload.get("access_token")
             if not response.ok or not self._valid_token(token):
                 raise KISError(

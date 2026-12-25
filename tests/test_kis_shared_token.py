@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import requests
 from botocore.exceptions import ClientError
 
 from kis_auth import KISError, KISTokenAuth, KST, TokenState
@@ -106,6 +107,22 @@ def collect_in_process(store_path, domestic):
         print(session.post.call_count)
 
 
+class Clock:
+    """A wall clock that moves only when the code under test waits or sends."""
+
+    def __init__(self, now):
+        self.now = now
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def patch(self):
+        return patch.multiple("kis_auth.time", time=self.time, sleep=self.sleep, monotonic=self.time)
+
+
 class SharedKISTokenTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -120,6 +137,66 @@ class SharedKISTokenTests(unittest.TestCase):
     def provider(self, kind=KISOverseasPrices):
         with patch("kis_provider.configured_token_store", return_value=self.store):
             return kind(APP_KEY, APP_SECRET, session=self.session)
+
+    def post_sequence(self, clock, *steps):
+        """Each step is (seconds the request takes, response or exception)."""
+        remaining = list(steps)
+        sent_at = []
+
+        def post(*args, **kwargs):
+            sent_at.append(clock.now)
+            elapsed, result = remaining.pop(0)
+            clock.now += elapsed
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        self.session.post.side_effect = post
+        return sent_at
+
+    def test_shared_resend_happens_while_the_reservation_is_owned(self):
+        clock = Clock(self.now)
+        timeout = requests.exceptions.ConnectTimeout()
+        sent_at = self.post_sequence(clock, (20, timeout), (20, timeout), (1, issued(NEW_TOKEN, self.now + 3600)))
+        with clock.patch():
+            self.assertEqual(self.auth().get(), NEW_TOKEN)
+        self.assertEqual(len(sent_at), 3)
+        self.assertEqual(self.store.read()[0].token, NEW_TOKEN)
+
+    def test_shared_resend_stops_before_the_reservation_runs_out(self):
+        # A request may outlast its timeout, for example across several addresses.
+        for elapsed in (190, 400):
+            with self.subTest(elapsed=elapsed):
+                self.setUp()
+                clock = Clock(self.now)
+                sent_at = self.post_sequence(clock, (elapsed, requests.exceptions.ConnectTimeout()))
+                with clock.patch(), self.assertRaisesRegex(KISError, "connect_timeout"):
+                    self.auth().get()
+                self.assertEqual(len(sent_at), 1)
+
+    def test_rate_limit_after_connect_timeouts_stays_inside_the_reservation(self):
+        clock = Clock(self.now)
+        timeout = requests.exceptions.ConnectTimeout()
+        limited = response({"error_code": "EGW00133"}, status=403)
+        sent_at = self.post_sequence(clock, *[(20, timeout)] * 4, (20, limited), (1, issued(NEW_TOKEN, self.now + 3600)))
+        with clock.patch(), self.assertRaisesRegex(KISError, "EGW00133"):
+            self.auth().get()
+        self.assertEqual(len(sent_at), 5)
+        self.assertLess(sent_at[-1], self.now + 300 - 105)
+
+    def test_shared_resend_stops_when_another_issuer_holds_the_reservation(self):
+        clock = Clock(self.now)
+        other = TokenState(in_flight=True, blocked_until=self.now + 900)
+
+        def take_over(*args, **kwargs):
+            self.store.write(other, self.store.read()[1])
+            raise requests.exceptions.ConnectTimeout()
+
+        self.session.post.side_effect = take_over
+        with clock.patch(), self.assertRaisesRegex(KISError, "connect_timeout"):
+            self.auth().get()
+        self.assertEqual(self.session.post.call_count, 1)
+        self.assertEqual(self.store.read()[0], other)
 
     def test_two_concurrent_collection_processes_use_one_issuance(self):
         worker = (

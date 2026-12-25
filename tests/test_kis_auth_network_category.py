@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import requests
 from urllib3.exceptions import MaxRetryError, NameResolutionError, NewConnectionError
 
-from kis_auth import CONNECT_RETRY_DELAYS, RESERVATION_SECONDS, KISError, KISTokenAuth
+from kis_auth import CONNECT_RETRY_DELAYS, KISError, KISTokenAuth
 from refresh_candidate_prices import is_kis_auth_failure
 
 SECRET = "do-not-log-this"
@@ -63,7 +63,7 @@ class TokenConnectRetryTests(unittest.TestCase):
         self.assertEqual(session.post.call_count, 3)
         self.assertEqual([c.args[0] for c in sleep.call_args_list], list(CONNECT_RETRY_DELAYS[:2]))
 
-    def test_retries_are_bounded_and_fit_in_the_shared_reservation(self):
+    def test_retries_are_bounded_without_a_shared_store(self):
         auth, session = self.auth(*[requests.exceptions.ConnectTimeout(SECRET)] * 10)
         with patch("kis_auth.time.sleep"), self.assertRaisesRegex(KISError, "connect_timeout"):
             auth.get()
@@ -71,8 +71,6 @@ class TokenConnectRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(KISError, "temporarily deferred"):
             auth.get()
         self.assertEqual(session.post.call_count, 1 + len(CONNECT_RETRY_DELAYS))
-        worst = sum(CONNECT_RETRY_DELAYS) + 20 * (1 + len(CONNECT_RETRY_DELAYS))
-        self.assertLess(worst + 65, RESERVATION_SECONDS)
 
     def test_a_request_that_may_have_reached_kis_is_not_resent(self):
         auth, session = self.auth(requests.exceptions.ReadTimeout(SECRET), issued())
