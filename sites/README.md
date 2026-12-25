@@ -74,6 +74,11 @@ current partial week is excluded, so a mid-week republication changes nothing.
   a lower percentile. The page offers a shared country filter.
 - Entries and exits count Stage 2 vs not Stage 2 between two observed weeks only.
 
+## Strategy menu
+
+The `전략` menu shows rule strategies from the catalog's `strategies` list, currently
+「하락장 반등」. See [its rules and data](../docs/strategy-bear-rebound.md).
+
 ## Pension ETF menu
 
 The `연금` menu lists the retirement-pension ETFs from the official KIS list with

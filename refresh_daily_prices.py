@@ -15,6 +15,7 @@ from data_providers import KISUSProvider, KISKoreaProvider
 from us_regular_close import settle_latest_bar
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_domestic_provider import KISDomesticPrices
+from refresh_korea_index_prices import refresh as refresh_korea_index
 from universe import read_universe
 
 ROOT = Path(__file__).resolve().parent
@@ -171,6 +172,14 @@ def write_status_atomically(path: Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def refresh_strategy_index(client) -> None:
+    """KOSPI index bars for the strategy menu; a failure leaves ETF closes and the saved bars as they are."""
+    try:
+        print(json.dumps({"korea_index": refresh_korea_index(client)}))
+    except Exception as exc:
+        print(f"::warning::Korea index bars not updated ({type(exc).__name__}: {str(exc)[:200]})")
+
+
 def main() -> int:
     key = os.environ.get("KIS_APP_KEY", "")
     secret = os.environ.get("KIS_APP_SECRET", "")
@@ -294,6 +303,8 @@ def main() -> int:
         if set(universe["symbol"]) <= completed and not errors:
             status["last_completed_scheduled_slot"] = scheduled_slot
     write_status_atomically(status_path, status)
+    if korea_close:
+        refresh_strategy_index(client)
     if slot and errors:
         write_step_outputs(incomplete="true")
     print(json.dumps({k: v for k, v in status.items() if k != "errors"}, ensure_ascii=False))

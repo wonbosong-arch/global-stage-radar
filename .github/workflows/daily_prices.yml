@@ -135,6 +135,7 @@ jobs:
             git add data/daily_prices.csv data/japan_operating_prices_status.json
           elif [ "$KOREA_CLOSE" = true ]; then
             git add data/daily_prices.csv data/korea_operating_prices_status.json
+            if [ -f data/korea_index_prices.csv ]; then git add data/korea_index_prices.csv; fi
           else
             git add data/daily_prices.csv data/daily_prices_status.json
           fi

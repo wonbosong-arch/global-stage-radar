@@ -42,6 +42,7 @@ from sites.china_store import SiteChinaStore, SiteInputStore
 from sites.dashboard import build_dashboard, stage_series
 from sites.study_bases import apply_study_entries, bucket_reader
 from sites.market_caps import apply_market_caps, read_private as read_market_caps, status_entry
+from strategy_bear_rebound import strategy_views
 from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
 from unified_stock_explorer import (
     ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns, unified_stock_rows,
@@ -598,6 +599,15 @@ def universe_rosters(topix, china_stocks):
     return rosters
 
 
+def strategy_menu(data, now):
+    """Strategy states from stored index bars; unreadable input never blocks the other menus."""
+    try:
+        return strategy_views(data, scheduled_session_date("KRX", now))
+    except (OSError, ValueError, KeyError, AttributeError) as error:
+        print(f"::warning::Strategy menu skipped ({type(error).__name__})")
+        return []
+
+
 def build(data, now, revision, *, classification=None, china_root=None, japan_private=None,
           japan_stocks=None, topix=None, japan_legacy=None, pension_private=None, china_stocks=None,
           market_caps=None):
@@ -625,6 +635,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     catalog["coverage"].update(discovery_counts(rows))
     catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
+    catalog["strategies"] = strategy_menu(data, now)
     if listing_check := listing_check_status(data):
         statuses["us_listing"] = listing_check
     if market_caps is not None:

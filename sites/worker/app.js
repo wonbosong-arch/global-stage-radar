@@ -1258,6 +1258,137 @@ function statusKpi(label, value, note) {
   return card;
 }
 
+// Strategy menu (docs/strategy-bear-rebound.md): a rule state computed from index closes, never a real holding.
+const strategyStates = ["쉬는 중", "신호 대기", "다음 날 시가 매수", "보유 중", "다음 날 시가 매도"];
+
+function points(value) { return numeric(value) ? value.toFixed(2) : "—"; }
+
+function strategyFacts(entries) {
+  const list = el("dl", null, { class: "strategy-facts" });
+  for (const [label, value, note] of entries) {
+    const item = el("div");
+    item.append(el("dt", label), el("dd", value));
+    if (note) item.append(el("small", note));
+    list.append(item);
+  }
+  return list;
+}
+
+function strategySpot(name, on, conditions, rule) {
+  const spot = div("strategy-spot" + (on ? " is-on" : ""));
+  const head = div("strategy-spot-head");
+  head.append(el("h3", name), el("span", on ? "켜짐" : "꺼짐", { class: "strategy-flag" }), dashInfo(rule));
+  const list = el("ul");
+  for (const [met, text] of conditions) {
+    const item = el("li", null, { class: met ? "met" : "unmet" });
+    item.append(el("span", met ? "충족" : "부족", { class: "strategy-mark" }), el("span", text));
+    list.append(item);
+  }
+  spot.append(head, list);
+  return spot;
+}
+
+function strategyStateLine(position) {
+  const { state, kind, weight_pct: weight, reason } = position;
+  if (state === "다음 날 시가 매수") return kind + " 자리가 켜졌습니다. 다음 거래일 시가에 계좌의 " + weight + "%를 삽니다.";
+  if (state === "보유 중") return kind + " 자리로 산 상태입니다(비중 " + weight + "%). 보유 중에는 다른 신호를 보지 않습니다.";
+  if (state === "다음 날 시가 매도") return "파는 조건(" + reason + ")이 됐습니다. 다음 거래일 시가에 팝니다.";
+  if (state === "신호 대기") return "하락장입니다. 사는 자리 세 개 중 하나가 켜지기를 기다립니다.";
+  return "하락장이 아니어서 사지 않습니다.";
+}
+
+function strategyHolding(data) {
+  const position = data.position;
+  if (!numeric(position.buy_price)) {
+    return el("p", position.state === "다음 날 시가 매수"
+      ? "산 가격과 손절 가격은 다음 거래일 시가가 나온 뒤에 표시됩니다."
+      : "지금은 규칙상 보유한 것이 없습니다.", { class: "muted" });
+  }
+  let exit;
+  if (position.exit_rule === "low20") {
+    exit = ["20일 신저가 매도선", points(position.exit_line), "종가가 이 아래면 팝니다 · 지금 종가에서 " + pct(position.exit_gap_pct)];
+  } else {
+    const progress = position.armed === false ? "20일선 위에서 한 번 마감한 뒤부터 적용"
+      : position.below_days ? "이틀 중 " + position.below_days + "일째 아래" : "이틀 연속 아래면 팝니다";
+    exit = ["20일선 매도선", points(position.exit_line), progress + " · 지금 종가에서 " + pct(position.exit_gap_pct)];
+  }
+  return strategyFacts([
+    ["산 가격", points(position.buy_price), position.buy_date + " 시가"],
+    ["지금 종가", points(data.close), "산 가격 대비 " + pct(position.return_pct)],
+    ["손절 가격", points(position.stop_price), "매수가 " + position.stop_pct + "% · 지금 종가에서 " + pct(position.stop_gap_pct)],
+    exit,
+  ]);
+}
+
+function strategyBody(data) {
+  const body = div("strategy-body");
+  if (data.stale) body.append(notice("지수 자료가 " + data.as_of + "에 멈춰 있습니다. 최신 거래일이 반영되지 않았을 수 있습니다."));
+  const { market, spots, position } = data;
+
+  const today = dashCard("오늘 상태");
+  const steps = el("ol", null, { class: "strategy-states" });
+  for (const state of strategyStates) {
+    steps.append(el("li", state, state === position.state ? { "aria-current": "true" } : {}));
+  }
+  today.append(steps, el("p", strategyStateLine(position), { class: "strategy-line" }));
+
+  const bear = dashCard("지금 하락장", "코스피200 · 최근 252거래일 최고 종가 기준");
+  bear.append(strategyFacts([
+    ["고점 대비", market.drawdown_pct ? "-" + market.drawdown_pct.toFixed(2) + "%" : "0.00%",
+      market.bear ? "하락장입니다" : "-20%부터 하락장"],
+    ["살 비중", market.weight_pct ? market.weight_pct + "%" : "없음", "-20~40%는 25%, -40% 이상은 40%"],
+    ["지금 종가", points(data.close), "고점 " + points(market.peak)],
+    ["하락장 기준선", points(market.bear_line), "40% 비중선 " + points(market.deep_line)],
+  ]));
+
+  const inBear = [market.bear, "하락장(고점 대비 -20% 이상)"];
+  const cards = div("strategy-spots");
+  cards.append(
+    strategySpot("이격도", spots.gap.on, [inBear,
+      [spots.gap.gap_pct <= -10, "20일선 대비 " + pct(spots.gap.gap_pct) + " (-10% 이하 필요, 약 " + points(spots.gap.level) + " 이하)"],
+    ], "종가가 20일선보다 10% 이상 아래면 삽니다. 20일선 위에서 한 번 마감한 뒤 이틀 연속 아래면 팔고, 손절은 -8%입니다."),
+    strategySpot("20일선 돌파", spots.cross.on, [inBear,
+      [spots.cross.was_below, "전날 종가가 20일선 이하"],
+      [spots.cross.above, "오늘 종가가 20일선(" + points(spots.cross.ma20) + ") 위"],
+      [spots.cross.volume_pct > 100, "거래량이 직전 50일 평균의 " + (spots.cross.volume_pct ?? "—") + "% (100% 초과 필요)"],
+    ], "전날은 20일선 이하, 오늘은 위에서 마감하고 거래량이 50일 평균보다 많으면 삽니다. 이틀 연속 20일선 아래면 팔고, 손절은 -7%입니다."),
+    strategySpot("신저가 멈춤", spots.low.on, [inBear,
+      [spots.low.days_since_low >= 20, "60일 최저 종가 뒤 " + (spots.low.days_since_low ?? "—") + "거래일 (20일 이상 필요)"],
+      [spots.low.ftd || spots.low.above_ma150, "코스피 FTD " + (spots.low.ftd ? "유지 중" : "없음")
+        + " · 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (둘 중 하나 필요)"],
+    ], "60일 최저 종가가 나온 지 20거래일이 지나고 코스피 FTD가 살아 있거나 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."),
+  );
+  const buying = dashCard("사는 자리", "종가로 판단하고 다음 거래일 시가에 매매합니다");
+  buying.append(cards);
+
+  const holding = dashCard("보유 중일 때", "규칙상 상태이며 실제 계좌의 보유가 아닙니다");
+  holding.append(strategyHolding(data));
+  body.append(today, bear, buying, holding);
+  return body;
+}
+
+function strategyPage() {
+  const node = div("section analysis-page compact-workspace dashboard-workspace strategy-workspace");
+  node.append(el("h1", title.strategy, { class: "workspace-heading" }));
+  const strategies = catalog.strategies ?? [];
+  if (!strategies.length) {
+    node.append(notice("전략 계산에 쓰는 지수 자료를 아직 모으지 못했습니다. 다음 한국장 마감 수집 뒤에 표시됩니다."));
+    return node;
+  }
+  const chosen = strategies.find(item => item.id === views.strategy.chosen) ?? strategies[0];
+  const bar = div("dash-bar");
+  const picker = div("strategy-picker");
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", "전략 고르기");
+  for (const item of strategies) {
+    picker.append(button(item.name, () => openView("strategy", { chosen: item.id }),
+      { "aria-pressed": String(item === chosen) }));
+  }
+  bar.append(picker, el("span", chosen.as_of + " 종가 기준"));
+  node.append(bar, strategyBody(chosen));
+  return node;
+}
+
 function runtimeStatus() {
   const node = div("section analysis-page compact-workspace dashboard-workspace status-workspace");
   node.append(el("h1", title.status, { class: "workspace-heading" }));
@@ -2822,7 +2953,8 @@ function render() {
   }
   if (!catalog) return;
   const result = active === "overview" ? overview() : active === "status" ? runtimeStatus() :
-    active === "compare" ? comparisonPage() : listPage();
+    active === "compare" ? comparisonPage() :
+    active === "strategy" ? strategyPage() : listPage();
   clearCellTooltip();
   main.replaceChildren(result);
   const [left, top] = views[active].scroll;
