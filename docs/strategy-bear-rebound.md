@@ -1,7 +1,7 @@
 # Strategy menu: 하락장 반등
 
 The `전략` menu shows rule strategies; `strategy_bear_rebound.strategy_views` returns one
-entry per strategy. The first is 「하락장 반등」. The owner chose the menu and strategy
+entry per strategy. The first is 「하락장 반등」; the second, [「폭락 매수」](strategy-crash-buy.md), has its own note. The owner chose the menu and strategy
 names (2026-12-25). The rules below came from the owner's research session and were
 handed to this project with that request. The menu shows a rule state computed from
 index closes. It is not the owner's real position and places no orders.
