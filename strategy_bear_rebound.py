@@ -1,56 +1,81 @@
 """「하락장 반등」 strategy rules (docs/strategy-bear-rebound.md).
 
-Judged on daily closes, traded at the next session's open. Targets KOSPI 200;
-only the 150-day line uses KOSPI. The result is
-a rule state computed from stored index bars, never the owner's real position.
+Judged on daily closes, traded at the next session's open. Korea targets KOSPI 200
+and reads the 150-day line from KOSPI; the US market uses SPY for both. The result
+is a rule state computed from stored bars, never the owner's real position.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-KINDS = ("이격도", "20일선 돌파", "신저가 멈춤")
+
+
+@dataclass(frozen=True)
+class Rules:
+    id: str
+    market: str
+    label: str
+    target: str  # stored symbol that is bought
+    trend: str  # stored symbol whose 150-day line gates 신저가 멈춤
+    target_name: str
+    trend_name: str
+    prices_file: str
+    drop: float  # fall from the 252-session high close that opens buying
+    deep: float | None  # fall from which the larger weight applies
+    weight: float
+    ma: int  # average used by 이격도
+    exit_days: int  # closes below that average that sell
+    kinds: tuple  # entry order on the same day
+
+
+KOREA = Rules("bear-rebound", "kr", "한국", "KOSPI200", "KOSPI", "코스피200", "코스피",
+              "korea_index_prices.csv", .20, .40, .25, 20, 2, ("이격도", "20일선 돌파", "신저가 멈춤"))
+US = Rules("bear-rebound-us", "us", "미국", "SPY", "SPY", "SPY", "SPY",
+           "us_strategy_prices.csv", .15, None, .40, 30, 3, ("이격도", "신저가 멈춤"))
+MARKETS = (KOREA, US)
 STOPS = {"이격도": .92, "20일선 돌파": .93, "신저가 멈춤": .92}
 COST = 0.0015
-PRICES_FILE = "korea_index_prices.csv"
 COLUMNS = {"open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"}
 
 
-def signals(k2, ks):
-    """One row per KOSPI 200 session with each entry condition."""
+def signals(k2, ks, rules=KOREA):
+    """One row per traded-index session with each entry condition."""
     c = k2.Close
-    m = c.rolling(20).mean()
+    m = c.rolling(rules.ma).mean()
     peak = c.rolling(252, min_periods=1).max()
     above = ks.Close > ks.Close.rolling(150).mean()
     above = above.reindex(k2.index).fillna(False).astype(bool)
-    d = pd.DataFrame({"종가": c, "이평20": m, "고점252": peak, "낙폭": 1 - c / peak})
-    d["하락장"] = c <= peak * .8
+    d = pd.DataFrame({"종가": c, "이평": m, "고점252": peak, "낙폭": 1 - c / peak})
+    d["하락장"] = c <= peak * (1 - rules.drop)
     d["이격도"] = d.하락장 & (c <= m * .9)
     d["평균거래량50"] = k2.Volume.shift(1).rolling(50).mean()
     d["거래량"] = k2.Volume
-    d["20일선 돌파"] = d.하락장 & (c > m) & (c.shift(1) <= m.shift(1)) & (k2.Volume > d.평균거래량50)
+    if "20일선 돌파" in rules.kinds:
+        d["20일선 돌파"] = d.하락장 & (c > m) & (c.shift(1) <= m.shift(1)) & (k2.Volume > d.평균거래량50)
     age = c.rolling(60).apply(lambda x: len(x) - 1 - int(np.argmin(x)), raw=True)
     d["150일선위"] = above
     d["신저가 멈춤"] = d.하락장 & (age >= 20) & above
     d["저점경과일"] = age
     d["직전20일최저종가"] = c.shift(1).rolling(20).min()
-    d["비중"] = np.where(c <= peak * .6, .40, .25)
+    d["비중"] = rules.weight if rules.deep is None else np.where(c <= peak * (1 - rules.deep), .40, rules.weight)
     return d
 
 
-def run(k2, ks, start="1995-01-01", table=None):
+def run(k2, ks, start="1995-01-01", table=None, rules=KOREA):
     """Return the closed trades and the state after the last stored close."""
-    d = signals(k2, ks) if table is None else table
+    d = signals(k2, ks, rules) if table is None else table
     C = d.종가.values
     O = k2.Open.fillna(k2.Close.shift(1)).values
-    m, floor = d.이평20.values, d.직전20일최저종가.values
+    m, floor = d.이평.values, d.직전20일최저종가.values
     n = len(C)
     i = d.index.searchsorted(pd.Timestamp(start))
     trades = []
     while i < n:
-        kind = next((x for x in KINDS if d[x].iloc[i]), None)  # Same-day signals follow KINDS order.
+        kind = next((x for x in rules.kinds if d[x].iloc[i]), None)  # Same-day signals follow this order.
         if kind is None:
             i += 1
             continue
@@ -66,14 +91,14 @@ def run(k2, ks, start="1995-01-01", table=None):
                 why = "손절"
             elif kind == "신저가 멈춤":
                 why = "20일 신저가" if C[q] < floor[q] else None
-            elif armed and below >= 2:
-                why = "20일선 이틀 이탈"
+            elif armed and below >= rules.exit_days:
+                why = f"{rules.ma}일선 {'이틀' if rules.exit_days == 2 else '사흘'} 이탈"
             if why:
                 break
         trade = dict(신호일=d.index[i], 자리=kind, 비중=float(d.비중.iloc[i]),
                      매수일=d.index[entry], 매수가=float(O[entry]), 손절가=float(stop))
         if why is None:
-            return trades, dict(상태="보유 중", **trade, 이평20아래연속=int(below), 이평20위로올라섬=bool(armed))
+            return trades, dict(상태="보유 중", **trade, 아래연속=int(below), 위로올라섬=bool(armed))
         if q == n - 1:
             return trades, dict(상태="다음 날 시가 매도", 이유=why, **trade)
         exit_ = q + 1
@@ -83,10 +108,10 @@ def run(k2, ks, start="1995-01-01", table=None):
     return trades, dict(상태="신호 대기" if d.하락장.iloc[-1] else "쉬는 중")
 
 
-def index_frames(prices):
-    """Split the stored long table into KOSPI 200 and KOSPI OHLCV frames."""
+def index_frames(prices, rules=KOREA):
+    """Split the stored long table into the traded and the trend OHLCV frames."""
     frames = []
-    for symbol in ("KOSPI200", "KOSPI"):
+    for symbol in (rules.target, rules.trend):
         frame = prices[prices.symbol.eq(symbol)].copy()
         frame["date"] = pd.to_datetime(frame.date)
         frame = frame.sort_values("date").drop_duplicates("date", keep="last").set_index("date")
@@ -102,9 +127,9 @@ def _day(value):
     return value.strftime("%Y-%m-%d")
 
 
-def view(prices, expected_session=None):
+def view(prices, expected_session=None, rules=KOREA):
     """Compact JSON for the Sites menu, or None when the stored history is too short."""
-    k2, ks = index_frames(prices)
+    k2, ks = index_frames(prices, rules)
     if expected_session:
         # A bar for a session that has not closed yet is never judged.
         cutoff = pd.Timestamp(expected_session)
@@ -115,16 +140,27 @@ def view(prices, expected_session=None):
     if ks.index[-1] != last:
         last = min(last, ks.index[-1])
         k2, ks = k2[k2.index <= last], ks[ks.index <= last]
-    d = signals(k2, ks)
+    d = signals(k2, ks, rules)
     # The first year has no complete 252-day peak, so no trade may start there.
     start = max(pd.Timestamp("1995-01-01"), k2.index[0] + pd.DateOffset(years=1))
-    trades, state = run(k2, ks, start=start, table=d)
+    _, state = run(k2, ks, start=start, table=d, rules=rules)
     row, previous = d.iloc[-1], d.iloc[-2]
-    close, ma = float(row.종가), float(row.이평20)
+    close, ma = float(row.종가), float(row.이평)
     low60 = k2.Close.iloc[-60:]
     result = {
-        "id": "bear-rebound",
+        "id": rules.id,
         "name": "하락장 반등",
+        "market_key": rules.market,
+        "market_label": rules.label,
+        "target_name": rules.target_name,
+        "trend_name": rules.trend_name,
+        "rules": {
+            "drop_pct": int(round(rules.drop * 100)),
+            "deep_pct": int(round(rules.deep * 100)) if rules.deep else None,
+            "weight_pct": int(round(rules.weight * 100)),
+            "ma_days": rules.ma,
+            "exit_days": rules.exit_days,
+        },
         "as_of": _day(last),
         "stale": bool(expected_session and _day(last) < str(expected_session)),
         "history_from": _day(k2.index[0]),
@@ -133,23 +169,16 @@ def view(prices, expected_session=None):
             "bear": bool(row.하락장),
             "peak": _num(row.고점252),
             "drawdown_pct": _num(row.낙폭 * 100),
-            "bear_line": _num(row.고점252 * .8),
-            "deep_line": _num(row.고점252 * .6),
+            "bear_line": _num(row.고점252 * (1 - rules.drop)),
+            "deep_line": _num(row.고점252 * (1 - rules.deep)) if rules.deep else None,
             "weight_pct": int(round(row.비중 * 100)) if row.하락장 else None,
         },
         "spots": {
             "gap": {
                 "on": bool(row["이격도"]),
-                "ma20": _num(ma),
+                "ma": _num(ma),
                 "gap_pct": _num((close / ma - 1) * 100),
                 "level": _num(ma * .9),
-            },
-            "cross": {
-                "on": bool(row["20일선 돌파"]),
-                "ma20": _num(ma),
-                "was_below": bool(previous.종가 <= previous.이평20),
-                "above": bool(close > ma),
-                "volume_pct": _num(row.거래량 / row.평균거래량50 * 100, 0),
             },
             "low": {
                 "on": bool(row["신저가 멈춤"]),
@@ -159,6 +188,14 @@ def view(prices, expected_session=None):
             },
         },
     }
+    if "20일선 돌파" in rules.kinds:
+        result["spots"]["cross"] = {
+            "on": bool(row["20일선 돌파"]),
+            "ma20": _num(ma),
+            "was_below": bool(previous.종가 <= previous.이평),
+            "above": bool(close > ma),
+            "volume_pct": _num(row.거래량 / row.평균거래량50 * 100, 0),
+        }
     detail = {"state": state["상태"]}
     if "자리" in state:
         detail.update(kind=state["자리"], weight_pct=int(round(state["비중"] * 100)), signal_date=_day(state["신호일"]))
@@ -176,9 +213,9 @@ def view(prices, expected_session=None):
             detail.update(exit_rule="low20", exit_line=_num(exit_line))
         else:
             exit_line = ma
-            detail.update(exit_rule="ma20", exit_line=_num(exit_line))
-            if "이평20아래연속" in state:
-                detail.update(below_days=state["이평20아래연속"], armed=state["이평20위로올라섬"])
+            detail.update(exit_rule="ma", exit_line=_num(exit_line))
+            if "아래연속" in state:
+                detail.update(below_days=state["아래연속"], armed=state["위로올라섬"])
         detail["exit_gap_pct"] = _num((exit_line / close - 1) * 100)
     if "이유" in state:
         detail["reason"] = state["이유"]
@@ -186,10 +223,19 @@ def view(prices, expected_session=None):
     return result
 
 
-def strategy_views(data, expected_session):
-    """Every strategy the menu lists; new strategies are appended here."""
-    path = Path(data) / PRICES_FILE
-    if not path.exists():
-        return []
-    result = view(pd.read_csv(path, dtype={"symbol": str}), expected_session)
-    return [result] if result else []
+def strategy_views(data, expected_sessions):
+    """Every strategy and market the menu lists; `expected_sessions` is keyed by market."""
+    results = []
+    for rules in MARKETS:
+        path = Path(data) / rules.prices_file
+        if not path.exists():
+            continue
+        try:
+            result = view(pd.read_csv(path, dtype={"symbol": str}), expected_sessions.get(rules.market), rules)
+        except (OSError, ValueError, KeyError, AttributeError) as error:
+            # One unreadable market never hides the other.
+            print(f"::warning::Strategy market {rules.market} skipped ({type(error).__name__})")
+            continue
+        if result:
+            results.append(result)
+    return results

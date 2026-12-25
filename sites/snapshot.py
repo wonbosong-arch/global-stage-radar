@@ -602,7 +602,7 @@ def universe_rosters(topix, china_stocks):
 def strategy_menu(data, now):
     """Strategy states from stored index bars; unreadable input never blocks the other menus."""
     try:
-        return strategy_views(data, scheduled_session_date("KRX", now))
+        return strategy_views(data, {"kr": scheduled_session_date("KRX", now), "us": scheduled_session_date("AMS", now)})
     except (OSError, ValueError, KeyError, AttributeError) as error:
         print(f"::warning::Strategy menu skipped ({type(error).__name__})")
         return []

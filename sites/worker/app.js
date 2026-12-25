@@ -1293,7 +1293,7 @@ function strategyStateLine(position) {
   if (state === "다음 날 시가 매수") return kind + " 자리가 켜졌습니다. 다음 거래일 시가에 계좌의 " + weight + "%를 삽니다.";
   if (state === "보유 중") return kind + " 자리로 산 상태입니다(비중 " + weight + "%). 보유 중에는 다른 신호를 보지 않습니다.";
   if (state === "다음 날 시가 매도") return "파는 조건(" + reason + ")이 됐습니다. 다음 거래일 시가에 팝니다.";
-  if (state === "신호 대기") return "하락장입니다. 사는 자리 세 개 중 하나가 켜지기를 기다립니다.";
+  if (state === "신호 대기") return "하락장입니다. 사는 자리 중 하나가 켜지기를 기다립니다.";
   return "하락장이 아니어서 사지 않습니다.";
 }
 
@@ -1305,12 +1305,13 @@ function strategyHolding(data) {
       : "지금은 규칙상 보유한 것이 없습니다.", { class: "muted" });
   }
   let exit;
+  const days = data.rules?.exit_days ?? 2;
   if (position.exit_rule === "low20") {
     exit = ["20일 신저가 매도선", points(position.exit_line), "종가가 이 아래면 팝니다 · 지금 종가에서 " + pct(position.exit_gap_pct)];
   } else {
     const progress = position.armed === false ? "20일선 위에서 한 번 마감한 뒤부터 적용"
-      : position.below_days ? "이틀 중 " + position.below_days + "일째 아래" : "이틀 연속 아래면 팝니다";
-    exit = ["20일선 매도선", points(position.exit_line), progress + " · 지금 종가에서 " + pct(position.exit_gap_pct)];
+      : position.below_days ? days + "일 중 " + position.below_days + "일째 아래" : days + "일 연속 아래면 팝니다";
+    exit = [(data.rules?.ma_days ?? 20) + "일선 매도선", points(position.exit_line), progress + " · 지금 종가에서 " + pct(position.exit_gap_pct)];
   }
   return strategyFacts([
     ["산 가격", points(position.buy_price), position.buy_date + " 시가"],
@@ -1332,31 +1333,38 @@ function strategyBody(data) {
   }
   today.append(steps, el("p", strategyStateLine(position), { class: "strategy-line" }));
 
-  const bear = dashCard("지금 하락장", "코스피200 · 최근 252거래일 최고 종가 기준");
+  const rules = data.rules ?? { drop_pct: 20, deep_pct: 40, weight_pct: 25, ma_days: 20, exit_days: 2 };
+  const target = data.target_name ?? "코스피200";
+  const trend = data.trend_name ?? "코스피";
+  const bear = dashCard("지금 하락장", target + " · 최근 252거래일 최고 종가 기준");
   bear.append(strategyFacts([
     ["고점 대비", market.drawdown_pct ? "-" + market.drawdown_pct.toFixed(2) + "%" : "0.00%",
-      market.bear ? "하락장입니다" : "-20%부터 하락장"],
-    ["살 비중", market.weight_pct ? market.weight_pct + "%" : "없음", "-20~40%는 25%, -40% 이상은 40%"],
+      market.bear ? "하락장입니다" : "-" + rules.drop_pct + "%부터 하락장"],
+    ["살 비중", market.weight_pct ? market.weight_pct + "%" : "없음", rules.deep_pct
+      ? "-" + rules.drop_pct + "~" + rules.deep_pct + "%는 " + rules.weight_pct + "%, -" + rules.deep_pct + "% 이상은 40%"
+      : "하락장이면 항상 " + rules.weight_pct + "%"],
     ["지금 종가", points(data.close), "고점 " + points(market.peak)],
-    ["하락장 기준선", points(market.bear_line), "40% 비중선 " + points(market.deep_line)],
+    ["하락장 기준선", points(market.bear_line), numeric(market.deep_line) ? rules.deep_pct + "% 비중선 " + points(market.deep_line) : ""],
   ]));
 
-  const inBear = [market.bear, "하락장(고점 대비 -20% 이상)"];
+  const inBear = [market.bear, "하락장(고점 대비 -" + rules.drop_pct + "% 이상)"];
+  const exitDays = rules.exit_days === 2 ? "이틀" : "사흘";
   const cards = div("strategy-spots");
-  cards.append(
-    strategySpot("이격도", spots.gap.on, [inBear,
-      [spots.gap.gap_pct <= -10, "20일선 대비 " + pct(spots.gap.gap_pct) + " (-10% 이하 필요, 약 " + points(spots.gap.level) + " 이하)"],
-    ], "종가가 20일선보다 10% 이상 아래면 삽니다. 20일선 위에서 한 번 마감한 뒤 이틀 연속 아래면 팔고, 손절은 -8%입니다."),
-    strategySpot("20일선 돌파", spots.cross.on, [inBear,
+  cards.append(strategySpot("이격도", spots.gap.on, [inBear,
+    [spots.gap.gap_pct <= -10, rules.ma_days + "일선 대비 " + pct(spots.gap.gap_pct) + " (-10% 이하 필요, 약 " + points(spots.gap.level) + " 이하)"],
+  ], "종가가 " + rules.ma_days + "일선보다 10% 이상 아래면 삽니다. " + rules.ma_days + "일선 위에서 한 번 마감한 뒤 "
+    + exitDays + " 연속 아래면 팔고, 손절은 -8%입니다."));
+  if (spots.cross) {
+    cards.append(strategySpot("20일선 돌파", spots.cross.on, [inBear,
       [spots.cross.was_below, "전날 종가가 20일선 이하"],
       [spots.cross.above, "오늘 종가가 20일선(" + points(spots.cross.ma20) + ") 위"],
       [spots.cross.volume_pct > 100, "거래량이 직전 50일 평균의 " + (spots.cross.volume_pct ?? "—") + "% (100% 초과 필요)"],
-    ], "전날은 20일선 이하, 오늘은 위에서 마감하고 거래량이 50일 평균보다 많으면 삽니다. 이틀 연속 20일선 아래면 팔고, 손절은 -7%입니다."),
-    strategySpot("신저가 멈춤", spots.low.on, [inBear,
-      [spots.low.days_since_low >= 20, "60일 최저 종가 뒤 " + (spots.low.days_since_low ?? "—") + "거래일 (20일 이상 필요)"],
-      [spots.low.above_ma150, "코스피 종가가 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (위여야 함)"],
-    ], "60일 최저 종가가 나온 지 20거래일이 지나고 코스피가 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."),
-  );
+    ], "전날은 20일선 이하, 오늘은 위에서 마감하고 거래량이 50일 평균보다 많으면 삽니다. 이틀 연속 20일선 아래면 팔고, 손절은 -7%입니다."));
+  }
+  cards.append(strategySpot("신저가 멈춤", spots.low.on, [inBear,
+    [spots.low.days_since_low >= 20, "60일 최저 종가 뒤 " + (spots.low.days_since_low ?? "—") + "거래일 (20일 이상 필요)"],
+    [spots.low.above_ma150, trend + " 종가가 150일선 " + (spots.low.above_ma150 ? "위" : "아래") + " (위여야 함)"],
+  ], "60일 최저 종가가 나온 지 20거래일이 지나고 " + trend + " 종가가 150일선 위면 삽니다. 직전 20일 최저 종가 아래면 팔고, 손절은 -8%입니다."));
   const buying = dashCard("사는 자리", "종가로 판단하고 다음 거래일 시가에 매매합니다");
   buying.append(cards);
 
@@ -1366,25 +1374,43 @@ function strategyBody(data) {
   return body;
 }
 
+const strategyMarkets = [["kr", "한국"], ["us", "미국"]];
+
+function strategyMarket(item) { return item.market_key ?? "kr"; }
+
+function strategyChoices(label, choices) {
+  const picker = div("strategy-picker");
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", label);
+  for (const [name, pressed, choose] of choices) picker.append(button(name, choose, { "aria-pressed": String(pressed) }));
+  return picker;
+}
+
 function strategyPage() {
   const node = div("section analysis-page compact-workspace dashboard-workspace strategy-workspace");
   node.append(el("h1", title.strategy, { class: "workspace-heading" }));
   const strategies = catalog.strategies ?? [];
   if (!strategies.length) {
-    node.append(notice("전략 계산에 쓰는 지수 자료를 아직 모으지 못했습니다. 다음 한국장 마감 수집 뒤에 표시됩니다."));
+    node.append(notice("전략 계산에 쓰는 지수 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
     return node;
   }
-  const chosen = strategies.find(item => item.id === views.strategy.chosen) ?? strategies[0];
+  // The choice is "<strategy name>:<market>", so a market still waiting for data stays selectable.
+  const [savedName, savedMarket] = (views.strategy.chosen ?? "").split(":");
+  const names = [...new Set(strategies.map(item => item.name))];
+  const name = names.includes(savedName) ? savedName : names[0];
+  const entries = strategies.filter(item => item.name === name);
+  const market = strategyMarkets.some(([key]) => key === savedMarket) ? savedMarket : strategyMarket(entries[0]);
+  const data = entries.find(item => strategyMarket(item) === market);
   const bar = div("dash-bar");
-  const picker = div("strategy-picker");
-  picker.setAttribute("role", "group");
-  picker.setAttribute("aria-label", "전략 고르기");
-  for (const item of strategies) {
-    picker.append(button(item.name, () => openView("strategy", { chosen: item.id }),
-      { "aria-pressed": String(item === chosen) }));
-  }
-  bar.append(picker, el("span", chosen.as_of + " 종가 기준"));
-  node.append(bar, strategyBody(chosen));
+  bar.append(
+    strategyChoices("전략 고르기", names.map(item => [item, item === name,
+      () => openView("strategy", { chosen: item + ":" + market })])),
+    strategyChoices("시장 고르기", strategyMarkets.map(([key, label]) => [label, key === market,
+      () => openView("strategy", { chosen: name + ":" + key })])),
+  );
+  if (data) bar.append(el("span", data.as_of + " 종가 기준"));
+  node.append(bar, data ? strategyBody(data)
+    : notice("이 시장의 가격 자료를 아직 모으지 못했습니다. 다음 장 마감 수집 뒤에 표시됩니다."));
   return node;
 }
 

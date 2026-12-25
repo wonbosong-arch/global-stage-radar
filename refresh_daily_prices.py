@@ -16,6 +16,7 @@ from us_regular_close import settle_latest_bar
 from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_domestic_provider import KISDomesticPrices
 from refresh_korea_index_prices import refresh as refresh_korea_index
+from refresh_us_strategy_prices import refresh as refresh_us_strategy
 from universe import read_universe
 
 ROOT = Path(__file__).resolve().parent
@@ -180,6 +181,14 @@ def refresh_strategy_index(client) -> None:
         print(f"::warning::Korea index bars not updated ({type(exc).__name__}: {str(exc)[:200]})")
 
 
+def refresh_strategy_us(client) -> None:
+    """SPY bars without dividend adjustment for the strategy menu; a failure keeps the saved bars."""
+    try:
+        print(json.dumps({"us_strategy": refresh_us_strategy(client)}))
+    except Exception as exc:
+        print(f"::warning::US strategy bars not updated ({type(exc).__name__}: {str(exc)[:200]})")
+
+
 def main() -> int:
     key = os.environ.get("KIS_APP_KEY", "")
     secret = os.environ.get("KIS_APP_SECRET", "")
@@ -305,6 +314,8 @@ def main() -> int:
     write_status_atomically(status_path, status)
     if korea_close:
         refresh_strategy_index(client)
+    elif not japan_close:
+        refresh_strategy_us(client)
     if slot and errors:
         write_step_outputs(incomplete="true")
     print(json.dumps({k: v for k, v in status.items() if k != "errors"}, ensure_ascii=False))
