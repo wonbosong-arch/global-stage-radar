@@ -107,6 +107,7 @@ class KISOverseasPrices:
         end_date: str | None = None,
         max_pages: int = 5,
         pause_seconds: float = 1.0,
+        adjusted: bool = True,
     ) -> pd.DataFrame:
         """Return normalized daily OHLCV. end_date is YYYYMMDD; default means latest."""
         symbol = symbol.strip().upper()
@@ -136,7 +137,7 @@ class KISOverseasPrices:
                 "SYMB": symbol,
                 "GUBN": "0",
                 "BYMD": cursor,
-                "MODP": "1",
+                "MODP": "1" if adjusted else "0",
             }
             # KIS limits apply across requests, including consecutive symbols.
             # Retry only known transient/rate-limit failures, with bounded backoff.

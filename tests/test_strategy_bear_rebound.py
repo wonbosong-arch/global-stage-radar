@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 import refresh_korea_index_prices as collector
-from strategy_bear_rebound import index_frames, run, signals, view
+import refresh_us_strategy_prices as us_collector
+from strategy_bear_rebound import US, index_frames, run, signals, strategy_views, view
 
 
 def bars(closes, symbol="KOSPI200", volumes=None, start="2000-01-03"):
@@ -118,6 +119,56 @@ class BearReboundTest(unittest.TestCase):
         result = collector.refresh(Client(), path, noon.replace(hour=17))
         assert result["KOSPI"] == ("2026-12-22", "2026-12-28", 4)
         assert requests_seen[0]["FID_INPUT_DATE_1"] == "20261210"
+
+    def test_us_buys_from_a_fifteen_percent_fall_with_one_weight_and_no_cross_spot(self):
+        for close in (83.0, 55.0):
+            prices = bars([100.0] * 300 + [close], "SPY")
+            k2, ks = index_frames(prices, US)
+            state = run(k2, ks, rules=US)[1]
+            self.assertEqual((state["상태"], state["자리"], state["비중"]), ("다음 날 시가 매수", "이격도", .40))
+        result = view(bars([100.0] * 300 + [83.0], "SPY"), rules=US)
+        self.assertNotIn("cross", result["spots"])
+        self.assertIsNone(result["market"]["deep_line"])
+
+    def test_us_average_exit_needs_three_closes_below(self):
+        closes = [100.0] * 300 + [83.0, 83.0, 110.0, 84.0, 84.0]
+        k2, ks = index_frames(bars(closes, "SPY"), US)
+        self.assertEqual(run(k2, ks, rules=US)[1]["상태"], "보유 중")
+        k2, ks = index_frames(bars(closes + [84.0], "SPY"), US)
+        state = run(k2, ks, rules=US)[1]
+        self.assertEqual((state["상태"], state["이유"]), ("다음 날 시가 매도", "30일선 사흘 이탈"))
+
+    def test_markets_are_listed_separately_and_one_bad_file_hides_only_itself(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        data = Path(directory.name)
+        both(CRASH).to_csv(data / "korea_index_prices.csv", index=False)
+        bars(CRASH, "SPY").to_csv(data / "us_strategy_prices.csv", index=False)
+        self.assertEqual([item["market_key"] for item in strategy_views(data, {})], ["kr", "us"])
+        (data / "us_strategy_prices.csv").write_text("date\n1\n", encoding="utf-8")
+        self.assertEqual([item["market_key"] for item in strategy_views(data, {})], ["kr"])
+
+    def test_us_collector_pages_back_with_unadjusted_prices(self):
+        calls = []
+
+        class Client:
+            def daily_bars(self, symbol, exchange, end_date=None, max_pages=1, pause_seconds=1.0, adjusted=True):
+                calls.append((symbol, exchange, adjusted))
+                days = [d for d in ("2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24")
+                        if not end_date or d.replace("-", "") <= end_date][-2:]
+                if not days:
+                    return pd.DataFrame(columns=["date", "symbol", "open", "high", "low", "close", "volume"])
+                frame = bars([700.0] * len(days), "SPY")
+                return frame.assign(date=pd.to_datetime(days))
+
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "spy.csv"
+        morning = datetime(2026, 12, 26, 7, tzinfo=ZoneInfo("Asia/Seoul"))
+        with patch.object(us_collector, "settle_latest_bar", lambda client, frame, *args: (frame, "not_needed")):
+            self.assertEqual(us_collector.refresh(Client(), path, morning), ("2026-12-21", "2026-12-24", 4))
+            self.assertEqual(us_collector.refresh(Client(), path, morning)[2], 4)
+        self.assertEqual(set(calls), {("SPY", "AMS", False)})
 
 
 if __name__ == "__main__":

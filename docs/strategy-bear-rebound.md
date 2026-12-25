@@ -6,7 +6,7 @@ names (2026-12-25). The rules below came from the owner's research session and w
 handed to this project with that request. The menu shows a rule state computed from
 index closes. It is not the owner's real position and places no orders.
 
-## Rules
+## Rules: 한국
 
 Target: KOSPI 200. Only the 150-day line uses KOSPI.
 Signals are judged on the close and traded at the next session's open.
@@ -30,12 +30,26 @@ Weights were left unchanged.
 
 One-way cost in the trade returns is 0.15%.
 
+## Rules: 미국
+
+The owner asked for the US market on 2026-12-25. It applies the same judging and trading
+times to SPY, with these differences. Korea and the US are separate rule states.
+
+- Buy from 15% below the 252-session high close. The weight is always 40%.
+- 이격도 uses the 30-day average: close at least 10% below it. After one close above it,
+  three closes in a row below it sell. Stop -8%.
+- No 20일선 돌파 entry. 이격도 comes first when both signal.
+- 신저가 멈춤 reads SPY's own 150-day average. Its exit and stop match Korea.
+- Prices are not dividend adjusted.
+
 ## Data and publication
 
 `refresh_korea_index_prices.py` stores KIS daily bars for KOSPI (`0001`) and KOSPI 200
 (`2001`) in `data/korea_index_prices.csv`. It runs inside the Korea close collection
 and backfills on the first run. A failure there leaves the saved file and the ETF
 closes unchanged. The snapshot publishes the result as `strategies` in the catalog.
+`refresh_us_strategy_prices.py` stores SPY bars (KIS `MODP=0`, from 2007) in
+`data/us_strategy_prices.csv`, inside the 07:00 KST operating collection.
 The state is replayed from the first stored bar, because the position state
 carries over. No trade starts in the first year of the file.
 
@@ -45,3 +59,8 @@ The research session supplied 24 KOSPI 200 trades from 2008 to 2026-12-10 (the l
 still open). On 2026-12-25 these rules reproduced all of them, including dates, weights,
 prices and returns, from public daily bars used for that test only. The stored KIS
 series must be compared again once it exists.
+
+For the US, the session supplied 24 SPY trades from 1998, computed on Yahoo daily bars.
+On 2026-12-25 these rules reproduced all 24 on those bars, and the 17 from 2008 also
+when the history starts in 2007. KIS history starts in 2007 and its unadjusted prices
+before late 2012 are not fully raw, so compare the stored series again once it exists.
