@@ -626,9 +626,9 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
       await meritz.getByRole("button", { name: "메리츠 잔고 불러오기" }).click();
       await meritz.getByText(/^조회 \d/).waitFor();
       await meritz.getByText("잔고를 불러오는 중입니다.").waitFor({ state: "detached" });
-      await meritz.getByText("참고(합계 미포함): 달러 현금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
+      await meritz.getByText("합계에는 추정 예수금(결제 전 매매 반영)을 씁니다. 참고(합계 미포함): 달러 현재 예수금 1,234.50 USD · 달러 주문가능액(일반 기준) 987.65 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "메리츠 해외계좌 평가액(USD)" }).getByText("3,490.50 USD").waitFor();
-      await meritz.locator(".pf-kpi").filter({ hasText: "예수금 소계" }).getByText("1,334.50 USD").waitFor();
+      await meritz.locator(".pf-kpi").filter({ hasText: "추정 예수금 소계" }).getByText("1,334.50 USD").waitFor();
       await meritz.locator(".pf-kpi").filter({ hasText: "보유 주식 소계" }).getByText("2,156.00 USD").waitFor();
       await meritz.getByText(/환율 출처: ECB 일별 기준환율 \(Frankfurter 경유, 일별 고시환율, 실시간 아님\) · 1 USD = 8 HKD \(기준일 2026-12-18\)/).waitFor();
       assert.deepEqual(await meritz.locator('table[aria-label="메리츠 해외 보유종목"] tbody tr td:first-child').allTextContents(), ["7203.T", "AAA.OQ"]);

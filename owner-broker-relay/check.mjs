@@ -48,9 +48,15 @@ globalThis.fetch = async (url, options) => {
   }
   if (u.pathname.endsWith("/currencies")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [
     { crcd: "USD", frcr_amt: "10000", estm_frcr_amt: "11000", ovrs_stck_vltn_amt: 40000000 }, { crcd: "JPY", frcr_amt: "250000", estm_frcr_amt: "260000" }] });
+  if (u.pathname.endsWith("/deposit")) {
+    if (mode === "deposit-denied") return Response.json({ rsp_cd: "BUSINESS_ERROR" }, { status: 500 });
+    if (mode === "deposit-list") return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [] });
+    return Response.json({ rsp_cd: "5766", tr_cont: "0", data: mode === "deposit-partial" ? { tfam: 700000 }
+      : { tfam: 700000, d2_aft_tfam: 250000, drng_able_amt: 99999999, oder_able_cash_amt: 88888888, ovrs_othr_crnc_marg: mode === "margin" ? 5 : 0, dmst_othr_crnc_marg: 0 } });
+  }
   assert.equal(u.pathname, "/trading/v1/overseas/orders/estimate");
   assert.equal(u.searchParams.get("intg_marg_iqry_yn"), "N");
-  return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "12000" }] });
+  return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "12000", frcr_amt: "11000" }] });
 };
 export async function connect() {
   return post("/connect", { passphrase: TOKEN, app_key: KEY, app_secret: SECRET });
@@ -100,6 +106,19 @@ try {
   assert.deepEqual([body.holdings[0].symbol, body.holdings[0].qty, body.holdings[0].market], ["X0", 1.1234567891, "0537"]);
   assert.equal(body.holdings[30].last, null);
   assert.deepEqual([body.currencies[0].cash, body.currencies[0].estimated, body.currencies[1].cash, body.buying_power[0].amount], [10000, 11000, 250000, 12000]);
+  // Won cash: the current and D+2 deposit only; orderable and withdrawable amounts never stand in for them.
+  assert.deepEqual(body.krw_deposit, { cash: 700000, estimated: 250000, cross_margin: false });
+  assert.doesNotMatch(text, /99999999|88888888/);
+  assert.equal(body.buying_power[0].estimated, 11000);
+  mode = "margin";
+  assert.equal((await (await get("/v1/snapshot")).json()).krw_deposit.cross_margin, true);
+  mode = "deposit-partial";
+  assert.deepEqual((await (await get("/v1/snapshot")).json()).krw_deposit, { cash: 700000, estimated: null, cross_margin: false }, "a missing D+2 figure is not zero");
+  for (mode of ["deposit-denied", "deposit-list"]) {
+    const failed = await get("/v1/snapshot"), answer = await failed.json();
+    assert.deepEqual([failed.status, answer.holdings, answer.kind], [502, undefined, mode === "deposit-denied" ? "deposit_denied" : "format"], mode);
+  }
+  mode = "ok";
   await get("/v1/snapshot");
   assert.equal(tokenCount, 1, "reads reuse the session token; keys are not needed again");
   assert.equal(new Set(calls.filter(call => call.path !== "/oauth2/token").map(call => call.options.headers.mac_address)).size, 1);

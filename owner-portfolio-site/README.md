@@ -123,9 +123,28 @@ says to connect on the relay. Orders are in the `주문` view (`src/orders.mjs`)
 locked unless both this Site and the relay are armed: see
 [order-development](order-development/README.md).
 
-USD total (owner request 2026-12-21): `메리츠 해외계좌 평가액(USD)` = current cash in every
-currency + holdings valuation, each converted to USD; estimated cash and orderable amounts
-are reference only and never added. Rates come automatically from the ECB euro reference
+USD total (owner request 2026-12-21; cash basis changed 2026-12-24, issue #463):
+`메리츠 해외계좌 평가액(USD)` = estimated cash in every currency + holdings valuation, each
+converted to USD. Holdings already include unsettled trades, so the cash must too: foreign cash
+is `estm_frcr_amt` and won cash is the D+2 deposit `d2_aft_tfam`. Current cash (`frcr_amt`,
+`tfam`) is shown apart and never added; orderable amounts never stand in for cash.
+
+- A currency without an estimate (or a relay that sends no won deposit) is named and left out,
+  never zero or the current cash. A currency that only the orderable-amount inquiry shows,
+  with an estimate that is not a stated zero, is missing in the same way.
+- A currency that had cash and is gone from both inquiries is missing too, until an inquiry
+  states zero or the owner presses `0 확인` after checking the Meritz app.
+- While the latest read failed or was not taken over, the saved total stays on screen with its
+  time, and the order form calculates no account weight or weight-based quantity from it.
+- A balance is confirmed only with every estimate present, both inquiries agreeing and no
+  other currency used as margin. An unconfirmed read does not replace a confirmed saved
+  balance. With none saved it is shown as unconfirmed (`미검증`), the day is not recorded and
+  no account weight is calculated. This clears with the next confirmed read; the margin rule
+  is to be relaxed only after real data shows that the estimates do not overlap.
+- A balance saved before the change is marked as current-cash based until the next good read.
+  Recorded valuations are not rewritten.
+- A won row in the foreign list is replaced by the won deposit, never added to it.
+- Only overseas holdings are read. Won cash is included, domestic (Korean) stocks are not. Rates come automatically from the ECB euro reference
 rates (one publication per TARGET business day, around 16:00 CET), read as USD crosses
 through `https://api.frankfurter.dev/v2/providers/ecb/rates?base=USD&quotes=…`; only the
 needed currency codes are sent. No manual rate is read. The last automatic rate per

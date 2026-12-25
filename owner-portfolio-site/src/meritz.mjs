@@ -14,6 +14,7 @@ const meritzPkgMessages = Object.freeze({
   device: "메리츠가 호출 단말 정보를 승인하지 않았습니다.",
   format: "메리츠 응답이 불완전해 잔고를 갱신하지 않았습니다.",
   denied: "메리츠가 잔고 조회 요청을 거부했습니다.",
+  deposit_denied: "메리츠가 원화 예수금 조회를 거부했습니다.",
   limit: "메리츠 조회 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.",
 });
 class MeritzReadError extends Error {
@@ -42,11 +43,20 @@ function meritzClean(body) {
     return { code, symbol: meritzText(x.symbol, 40) || code, market: meritzText(x.market, 6), kind: meritzText(x.kind, 40), qty,
       currency: meritzCurrency(x.currency), average: meritzNum(x.average), last: meritzNum(x.last), value: meritzNum(x.value) };
   });
-  const currencies = body.currencies.map(x => ({ currency: meritzCurrency(x?.currency), cash: meritzNum(x.cash), estimated: meritzNum(x.estimated) }));
-  const buyingPower = body.buying_power.map(x => ({ currency: meritzCurrency(x?.currency), amount: meritzNum(x.amount) }));
+  let currencies = body.currencies.map(x => ({ currency: meritzCurrency(x?.currency), cash: meritzNum(x.cash), estimated: meritzNum(x.estimated) }));
+  const buyingPower = body.buying_power.map(x => ({ currency: meritzCurrency(x?.currency), amount: meritzNum(x.amount), estimated: meritzNum(x.estimated) }));
   if (currencies.some(x => x.cash === null) || buyingPower.some(x => x.amount === null)) throw new MeritzReadError("format");
+  // The won deposit is the only source of won cash, so a won row in the foreign list is never added on top of it.
+  const krw = body.krw_deposit && typeof body.krw_deposit === "object" ? body.krw_deposit : null;
+  if (krw) currencies = [...currencies.filter(x => x.currency !== "KRW"), { currency: "KRW", cash: meritzNum(krw.cash), estimated: meritzNum(krw.estimated) }];
+  // A currency seen only in the orderable-amount inquiry is missing from the balance unless its estimate is a stated zero.
+  const listed = new Set(currencies.map(x => x.currency));
+  for (const x of buyingPower) if (x.currency !== "KRW" && !listed.has(x.currency) && x.estimated !== 0)
+    currencies.push({ currency: x.currency, cash: null, estimated: null });
   const fetched = typeof body.fetched_at === "string" && !Number.isNaN(Date.parse(body.fetched_at)) ? body.fetched_at : new Date().toISOString();
-  return { status: "ok", fetched_at: fetched, holdings, currencies, buying_power: buyingPower };
+  // A relay from before the won deposit sends none: won cash is then unknown, not zero.
+  return { status: "ok", fetched_at: fetched, holdings, currencies, buying_power: buyingPower,
+    krw_missing: !currencies.some(x => x.currency === "KRW"), cross_margin: krw?.cross_margin === true };
 }
 async function meritzSnapshot(env) {
   let res;
@@ -128,16 +138,19 @@ async function meritzFx(env, codes) {
     fetched_at: codes.length ? now : null, error, rates, missing: codes.filter(code => !rates.some(rate => rate.currency === code)) };
 }
 const meritzRound = value => Math.round(value * 100) / 100;
-// Totals: current cash (all currencies) + holdings valuation, each converted to USD. Estimated cash and orderable amounts
-// are reference only and never added. Anything without a usable rate or valuation is excluded and listed, never zero.
+// Totals: estimated cash (all currencies, unsettled trades included, the same basis as the holdings) + holdings
+// valuation, each converted to USD. Current cash and orderable amounts are reference only and never added. Anything
+// without an estimate, a usable rate or a valuation is excluded and listed, never zero or replaced by another figure.
 function meritzUsd(snapshot, fx) {
   const rate = new Map(fx.rates.map(x => [x.currency, x.rate]));
   const toUsd = (amount, code) => amount === 0 ? 0 : code === "USD" ? amount : rate.has(code) ? amount / rate.get(code) : null;
-  const excludedCurrencies = new Set(), excludedHoldings = [];
+  const excludedCurrencies = new Set(), excludedHoldings = [], unknownCash = new Set(snapshot.krw_missing ? ["KRW"] : []);
   let cash = 0, stocks = 0;
   const currencies = snapshot.currencies.map(x => {
-    const usd = toUsd(x.cash, x.currency);
-    if (usd === null) excludedCurrencies.add(x.currency); else cash += usd;
+    const usd = x.estimated === null ? null : toUsd(x.estimated, x.currency);
+    if (x.estimated === null) unknownCash.add(x.currency);
+    else if (usd === null) excludedCurrencies.add(x.currency);
+    else cash += usd;
     return { ...x, cash_usd: usd === null ? null : meritzRound(usd) };
   });
   const holdings = snapshot.holdings.map(x => {
@@ -148,12 +161,17 @@ function meritzUsd(snapshot, fx) {
     return { ...x, value_usd: usd === null ? null : meritzRound(usd) };
   });
   holdings.sort((a, b) => (b.value_usd ?? -Infinity) - (a.value_usd ?? -Infinity) || a.code.localeCompare(b.code));
-  return { ...snapshot, currencies, holdings, fx, usd: { cash: meritzRound(cash), holdings: meritzRound(stocks), total: meritzRound(cash + stocks),
-    partial: excludedCurrencies.size > 0 || excludedHoldings.length > 0, excluded_currencies: [...excludedCurrencies].sort(), excluded_holdings: excludedHoldings } };
+  // The two broker statements of one estimate should agree; a difference is named, not resolved by guessing.
+  const estimates = new Map(snapshot.currencies.map(x => [x.currency, x.estimated]));
+  // Won is left out: its only source is the won deposit.
+  const mismatched = snapshot.buying_power.filter(x => x.currency !== "KRW" && typeof x.estimated === "number" && typeof estimates.get(x.currency) === "number"
+    && Math.abs(x.estimated - estimates.get(x.currency)) >= 1).map(x => x.currency);
+  return { ...snapshot, currencies, holdings, fx, mismatched, usd: { cash: meritzRound(cash), holdings: meritzRound(stocks), total: meritzRound(cash + stocks),
+    partial: excludedCurrencies.size > 0 || excludedHoldings.length > 0 || unknownCash.size > 0, unverified: mismatched.length > 0 || snapshot.cross_margin === true, unknown_cash: [...unknownCash].sort(), excluded_currencies: [...excludedCurrencies].sort(), excluded_holdings: excludedHoldings } };
 }
 function meritzFxNeeds(snapshot) {
   const codes = new Set();
-  for (const x of snapshot.currencies) if (x.cash !== 0) codes.add(x.currency);
+  for (const x of snapshot.currencies) if (x.estimated !== null && x.estimated !== 0) codes.add(x.currency);
   for (const x of snapshot.holdings) if (x.value !== null && x.value !== 0) codes.add(x.currency);
   codes.delete("USD");
   return [...codes].sort();

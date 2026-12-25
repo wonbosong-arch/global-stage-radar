@@ -41,7 +41,8 @@ globalThis.fetch = async (url, options) => {
   if (u.pathname.endsWith("/holdings")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ iscd: "AAA.O", ovrs_stck_symb_iscd: "AAA",
     ovrs_exch_vndr_idno: "0537", crcd: "USD", rmnd_dqty: "10", avrg_unpr: "80", psnt_prc: "100", frcr_vltn_amt: "1000" }] });
   if (u.pathname.endsWith("/currencies")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", frcr_amt: "10000", estm_frcr_amt: "11000" }] });
-  return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "12000" }] });
+  if (u.pathname.endsWith("/deposit")) return Response.json({ rsp_cd: "5766", tr_cont: "0", data: { tfam: 0, d2_aft_tfam: 0 } });
+  return Response.json({ rsp_cd: "5766", tr_cont: "0", data: [{ crcd: "USD", oder_crnc_oder_able_camt: "12000", frcr_amt: "11000" }] });
 };
 // The owner connects on the relay's own page (keys go to the relay only, never to this Site).
 assert.match(await (await relay.fetch(new Request("https://relay.example.invalid/connect", { method: "POST",
@@ -83,7 +84,8 @@ try {
   relayMode = "ok";
   // USD-only account: no FX call, total = cash + holdings.
   assert.deepEqual([body.usd.total, body.usd.cash, body.usd.holdings, body.usd.partial, body.fx.rates.length, body.fx.fetched_at],
-    [11000, 10000, 1000, false, 0, null]);
+    [12000, 11000, 1000, false, 0, null], "the estimated cash, not the current cash");
+  assert.deepEqual([body.usd.unknown_cash, body.mismatched, body.krw_missing], [[], [], false]);
 
   // Mixed USD·JPY·HKD account with automatic FX (fictional ECB rates through the provider route), D1 cache.
   const db = new DatabaseSync(":memory:");
@@ -112,8 +114,9 @@ try {
   assert.equal(code, 200);
   assert.equal(fxCalls.length, 1);
   assert.equal(new URL(fxCalls[0]).searchParams.get("quotes"), "HKD,JPY", "only needed non-USD currencies (HKD cash 0 still needed for its holding)");
-  // cash 500 + 16000/160 = 600; stocks 1000 + 320000/160 + 16000/8 = 5000; estimated and orderable amounts never added.
-  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total], [600, 5000, 5600]);
+  // cash 600 + 99999/160 = 1224.99 (estimated); stocks 1000 + 320000/160 + 16000/8 = 5000; current and orderable amounts never added.
+  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total], [1224.99, 5000, 6224.99]);
+  assert.deepEqual(mixed.usd.unknown_cash, ["KRW"], "a relay that sends no won deposit leaves it unknown, not zero");
   assert.deepEqual(mixed.usd.excluded_holdings, [{ code: "ZERO.O", currency: "USD", reason: "평가액 없음" }]);
   assert.equal(mixed.usd.partial, true, "a holding without valuation makes it a partial total");
   assert.deepEqual(mixed.holdings.map(x => [x.code, x.value_usd]), [["0700.HK", 2000], ["7203.T", 2000], ["AAA.O", 1000], ["ZERO.O", null]]);
@@ -125,28 +128,64 @@ try {
   fxRates = { JPY: 200, HKD: 8 };
   [code, mixed] = await read(fxEnv);
   assert.equal(originals(mixed), before, "original-currency amounts unchanged");
-  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total], [580, 4600, 5180]);
+  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total], [1099.99, 4600, 5700]);
   // FX source down: last automatic rates, marked stale with their date.
   fxMode = "down";
   [code, mixed] = await read(fxEnv);
   assert.equal(code, 200);
   assert.match(mixed.fx.error, /환율 출처에 연결하지 못했습니다/);
   assert.deepEqual(mixed.fx.rates.map(x => [x.currency, x.rate, x.stale, x.date]), [["HKD", 8, true, "2026-12-18"], ["JPY", 200, true, "2026-12-18"]]);
-  assert.deepEqual([mixed.usd.total, mixed.usd.excluded_currencies], [5180, []]);
+  assert.deepEqual([mixed.usd.total, mixed.usd.excluded_currencies], [5700, []]);
   // No rate at all for a currency (source down, nothing cached): partial total, currency and holding listed, never zero.
   db.exec("DELETE FROM meritz_fx_cache");
   [code, mixed] = await read(fxEnv);
   assert.deepEqual(mixed.usd.excluded_currencies, ["HKD", "JPY"]);
   assert.deepEqual(mixed.usd.excluded_holdings.map(x => x.reason).sort(), ["HKD 환율 없음", "JPY 환율 없음", "평가액 없음"]);
-  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total, mixed.usd.partial], [500, 1000, 1500, true]);
+  assert.deepEqual([mixed.usd.cash, mixed.usd.holdings, mixed.usd.total, mixed.usd.partial], [600, 1000, 1600, true]);
   assert.equal(mixed.currencies.find(x => x.currency === "JPY").cash_usd, null);
   assert.equal(mixed.currencies.find(x => x.currency === "HKD").cash_usd, 0, "zero cash needs no rate");
   // Source up but a currency unsupported: only that one is excluded.
   fxMode = "ok"; fxRates = { JPY: 160 };
   [code, mixed] = await read(fxEnv);
   assert.deepEqual([mixed.usd.excluded_currencies, mixed.fx.missing, mixed.fx.error], [["HKD"], ["HKD"], null]);
+  // Unsettled trades, every case on the same basis: sold (current 0, estimated 10,000), bought (current 10,000,
+  // estimated 0), settled, a negative estimate, a missing estimate, and won cash with no rate or listed twice.
+  fxMode = "ok"; fxRates = { KRW: 1000 };
+  const cashCase = async (currencies, krw_deposit = { cash: 0, estimated: 0 }) => {
+    mixedSnapshot = { status: "ok", fetched_at: "2026-12-21T01:00:00Z", holdings: [h("AAA.O", "USD", 1000)], currencies, krw_deposit, buying_power: [] };
+    return (await read(fxEnv))[1];
+  };
+  const usdRow = (cash, estimated) => [{ currency: "USD", cash, estimated }];
+  for (const [label, cash, estimated, total] of [["sold", 0, 10000, 11000], ["bought", 10000, 0, 1000], ["settled", 500, 500, 1500], ["negative", 200, -300, 700]])
+    assert.equal((await cashCase(usdRow(cash, estimated))).usd.total, total, label);
+  let result = await cashCase(usdRow(9000, null));
+  assert.deepEqual([result.usd.total, result.usd.partial, result.usd.unknown_cash, result.currencies[0].cash_usd], [1000, true, ["USD"], null]);
+  result = await cashCase(usdRow(0, 100), { cash: 0, estimated: 2000000 });
+  assert.deepEqual([result.usd.cash, result.usd.total, result.usd.partial], [2100, 3100, false], "won D+2 deposit, converted");
+  result = await cashCase([...usdRow(0, 100), { currency: "KRW", cash: 1, estimated: 2000000 }], { cash: 0, estimated: 2000000 });
+  assert.deepEqual([result.usd.cash, result.currencies.filter(x => x.currency === "KRW").length], [2100, 1], "won is counted once");
+  result = await cashCase(usdRow(0, 100), { cash: 3000, estimated: null });
+  assert.deepEqual([result.usd.unknown_cash, result.usd.total], [["KRW"], 1100]);
+  db.exec("DELETE FROM meritz_fx_cache"); fxMode = "down";
+  result = await cashCase(usdRow(0, 100), { cash: 0, estimated: 2000000 });
+  assert.deepEqual([result.usd.excluded_currencies, result.usd.total, result.usd.partial], [["KRW"], 1100, true], "no won rate: named, not zero");
+  fxMode = "ok";
+  mixedSnapshot.buying_power = [{ currency: "USD", amount: 1, estimated: 150 }];
+  let [, doubted] = await read(fxEnv);
+  assert.deepEqual([doubted.mismatched, doubted.usd.unverified], [["USD"], true], "two statements of one estimate that differ are named");
+  // A currency only in the orderable-amount inquiry: missing unless its estimate there is a stated zero.
+  for (const [estimated, unknown] of [[10000, ["JPY"]], [undefined, ["JPY"]], [0, []]]) {
+    mixedSnapshot.buying_power = [{ currency: "JPY", amount: 0, estimated }, { currency: "KRW", amount: 0, estimated: 5 }];
+    [, doubted] = await read(fxEnv);
+    assert.deepEqual([doubted.usd.unknown_cash, doubted.usd.partial, doubted.usd.cash, doubted.mismatched], [unknown, unknown.length > 0, 2100, []], "JPY " + estimated);
+  }
+  mixedSnapshot.buying_power = [];
+  mixedSnapshot.cross_margin = false;
+  mixedSnapshot.krw_deposit.cross_margin = true;
+  [, doubted] = await read(fxEnv);
+  assert.deepEqual([doubted.cross_margin, doubted.usd.unverified], [true, true]);
   // Empty account is a real zero, not a failure; a failed read has no total.
-  mixedSnapshot = { status: "ok", fetched_at: "2026-12-21T01:00:00Z", holdings: [], currencies: [{ currency: "USD", cash: 0, estimated: 0 }], buying_power: [] };
+  mixedSnapshot = { status: "ok", fetched_at: "2026-12-21T01:00:00Z", holdings: [], currencies: [{ currency: "USD", cash: 0, estimated: 0 }], krw_deposit: { cash: 0, estimated: 0 }, buying_power: [] };
   const callsBefore = fxCalls.length;
   [code, mixed] = await read(fxEnv);
   assert.deepEqual([code, mixed.status, mixed.usd.total, mixed.usd.partial, fxCalls.length], [200, "ok", 0, false, callsBefore]);

@@ -38,7 +38,7 @@ const value = core.valuate(state, quotes, Date.now(), state.position_plans);
 assert.equal(Math.round(value.equity_usd), 40 * 100 + 100 * 3000 / 150, "converted with the rate of the read");
 assert(value.missing >= 1, "a holding without a price is reported, not counted as zero");
 // A later read: a new holding is dated, a missing one keeps its plan, and the same average price means the same position.
-state = apply(state, snapshot([holding("CCC", 1, 10, 10)]), "2026-12-02");
+state = apply(state, snapshot([holding("CCC", 1, 10, 10)], [money("USD", 1000), money("JPY", 0)]), "2026-12-02");
 assert.deepEqual([state.broker_entries.CCC.entry_date, state.broker_entries.CCC.auto], ["2026-12-02", true]);
 assert.equal(state.broker_entries.AAA.gone, "2026-12-02");
 const missing = state;
@@ -52,6 +52,69 @@ state.settings.broker_sync = false;
 assert.deepEqual(core.positions(state).list.map(item => [item.symbol, item.qty]), [["AAA", 1]], "switched off: the typed ledger again");
 assert.deepEqual(core.cashBalances(state).map(item => item.amount), [77]);
 assert.throws(() => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [{ key: "A", symbol: "A", currency: "USD", qty: -1 }], cash: [], fx: {} } }));
+
+// ---------- Estimated cash is the basis (issue #463) ----------
+const cashOf = data => core.cashBalances(data).map(item => [item.currency, item.amount]);
+const totalOf = data => core.valuate(data, new Map([["AAA", { price: 100 }]]), Date.now());
+const stock = (qty, currencies, extra = {}) => ({ ...snapshot(qty ? [holding("AAA", qty, 80, 100)] : [], currencies), ...extra });
+let basis = apply(core.emptyState(), stock(0, [money("USD", 0, 10000)]), "2026-12-24");
+assert.deepEqual([cashOf(basis), totalOf(basis).total_usd], [[["USD", 10000]], 10000], "sold, not settled: the proceeds are counted");
+basis = apply(basis, stock(100, [money("USD", 10000, 0)]), "2026-12-24");
+assert.deepEqual([totalOf(basis).total_usd, basis.broker.cash[0].current], [10000, 10000], "bought, not settled: not counted twice");
+basis = apply(basis, stock(100, [money("USD", 0, 0)]), "2026-12-26");
+assert.equal(totalOf(basis).total_usd, 10000, "settled: the same total");
+assert.equal(totalOf(apply(basis, stock(100, [money("USD", 0, -500)]), "2026-12-26")).total_usd, 9500, "a negative estimate is subtracted");
+// A read that lost an estimate keeps the whole complete balance; it is never zero or the current cash.
+for (const lost of [stock(1, [money("USD", 9999, null)]), stock(1, [money("USD", 1, 1)], { krw_missing: true })]) {
+  assert.ok(core.brokerHeld(basis, lost).length);
+  assert.deepEqual(core.applyBroker(basis, lost, on("2026-12-27")), basis);
+}
+// With nothing complete to keep, holdings show, the currency is named and the day is not recorded.
+const partial = apply(core.emptyState(), stock(10, [money("USD", 9999, null)], { krw_missing: true }), "2026-12-24");
+const partialValue = totalOf(partial);
+assert.deepEqual([partialValue.total_usd, partialValue.complete, partialValue.missing, partial.broker.unknown], [1000, false, 2, ["KRW", "USD"]]);
+assert.equal(core.recordValuation(partial, partialValue, "2026-12-24", null), null);
+assert.match(partialValue.errors.join(), /KRW 추정 예수금을 확인하지 못해/);
+// A balance saved before this change is on the current cash: it is marked, and never preferred over a new read.
+const legacy = () => core.cleanState({ ...core.emptyState(), broker: { at, holdings: [], cash: [{ currency: "USD", amount: 5 }], fx: {} } });
+assert.deepEqual([legacy().broker.basis, core.brokerHeld(legacy(), stock(0, [money("USD", 0, null)]))], [null, []]);
+
+// Estimates that disagree, or another currency used as margin, are not a confirmed total (WonBot review of #464).
+for (const doubt of [{ mismatched: ["USD"] }, { cross_margin: true }]) {
+  const lost = stock(1, [money("USD", 0, 1200)], doubt);
+  assert.ok(core.brokerHeld(basis, lost).length, "a confirmed balance is kept");
+  assert.deepEqual(core.applyBroker(basis, lost, on("2026-12-27")), basis);
+  const first = apply(core.emptyState(), lost, "2026-12-27"), firstValue = totalOf(first);
+  assert.deepEqual([firstValue.total_usd, firstValue.complete, firstValue.unverified.length], [1300, false, 1]);
+  assert.equal(core.recordValuation(first, firstValue, "2026-12-27", null), null, "no automatic record");
+  assert.equal(core.withToday(first, firstValue, "2026-12-27"), first);
+  assert.equal(core.projection(firstValue, { key: "AAA", side: "buy", qty: 1, limit: 100, currency: "USD", stop: 90, fx_rate: 1 }).weight_after, null, "no weight");
+  // It clears by itself with the next confirmed read.
+  assert.equal(totalOf(apply(first, stock(1, [money("USD", 0, 1200)]), "2026-12-28")).complete, true);
+}
+assert.equal(totalOf(legacy()).complete, false, "a current-cash balance is not recorded or used for weights");
+
+// A currency that drops out of both inquiries is not a zero (second review of #464).
+const won = money("KRW", 0, 14000), rates = [{ currency: "KRW", rate: 1400, date: at.slice(0, 10), stale: false }];
+const both = (currencies, extra = {}) => ({ ...snapshot([holding("AAA", 1, 80, 100)], currencies, rates), ...extra });
+const had = apply(core.emptyState(), both([money("USD", 70), won]), "2026-12-24");
+assert.equal(totalOf(had).total_usd, 180);
+const dropped = both([won]);
+assert.deepEqual([core.brokerVanished(had, dropped), core.brokerHeld(had, dropped)], [["USD"], ["USD 추정 예수금 확인 불가"]]);
+assert.deepEqual(core.applyBroker(had, dropped, on("2026-12-25")), had, "the confirmed balance stays and nothing is recorded");
+// Stated zeros, in either inquiry, are a normal result; so is the owner's own check.
+for (const zero of [both([money("USD", 0), won]), both([won], { buying_power: [{ currency: "USD", amount: 0, estimated: 0 }] })])
+  assert.deepEqual([core.brokerHeld(had, zero), totalOf(apply(had, zero, "2026-12-25")).total_usd, totalOf(apply(had, zero, "2026-12-25")).complete], [[], 110, true]);
+const checked = core.cleanState(core.applyBroker(had, dropped, on("2026-12-25"), ["USD"]));
+assert.deepEqual([totalOf(checked).total_usd, totalOf(checked).complete], [110, true]);
+// Over an unconfirmed saved balance it is applied, but stays unknown until something says what it is.
+let loose = apply(core.emptyState(), both([money("USD", 70), won], { cross_margin: true }), "2026-12-24");
+for (const day of ["2026-12-25", "2026-12-26"]) {
+  loose = apply(loose, dropped, day);
+  assert.deepEqual([loose.broker.unknown, totalOf(loose).complete], [["USD"], false], day);
+}
+// With no saved balance, holding a USD stock does not imply USD cash.
+assert.deepEqual([totalOf(apply(core.emptyState(), dropped, "2026-12-24")).complete], [true]);
 
 // ---------- Matching holdings to GSR rows that often state no currency (issue #456) ----------
 const watch = (symbol, exchange, extra = {}) => ({ asset_id: "us-research/" + exchange + ":" + symbol, symbol, name: "가상 " + symbol, currency: null, exchange,
@@ -131,9 +194,13 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         // Retry fills holdings and cash without typing, and records the day.
         reply = { status: 200, body: snapshot([holding("AAA", 10, 80, 100), holding("BBB", 5, 40, 50)], [money("USD", 1000, 800)]) };
         await main.getByRole("button", { name: "다시 시도" }).click();
-        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        await main.getByText("$2,050", { exact: false }).first().waitFor();
         await until(async () => (await saved())?.valuations.length === 1, "the value of the day is recorded");
-        assert.equal((await saved()).valuations[0].value_usd, 2250);
+        assert.equal((await saved()).valuations[0].value_usd, 2050);
+        // The cash behind the total is the estimate (800); the current deposit (1,000) is shown apart from it.
+        if (width < 760) await page.locator(".fold-head").filter({ hasText: "메리츠 잔고" }).click();
+        await main.getByText("USD 추정 예수금").waitFor();
+        await main.getByText("USD 현재 예수금 (결제 전, 합계 미포함)").waitFor();
         await main.getByText("매수일을 적으면 고점이 자동으로 채워집니다: AAA, BBB").waitFor();
         await shot("filled");
         // The entry date fills the high since entry; a read during the save does not lose it.
@@ -150,7 +217,7 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)]) };
         await page.reload();
         await main.getByText("메리츠 잔고를 새로 가져오는 중입니다.", { exact: false }).waitFor();
-        await main.getByText("$2,250", { exact: false }).first().waitFor();
+        await main.getByText("$2,050", { exact: false }).first().waitFor();
         release(); hold = null;
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         await until(async () => (await saved()).broker_entries.CCC?.auto === true, "a new holding is dated by itself");
@@ -162,6 +229,56 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         await main.getByText(/가져오지 못했습니다: .* 잔고로 계산합니다\./).waitFor();
         await main.getByText("$3,210", { exact: false }).first().waitFor();
         assert.equal((await saved()).broker.holdings.length, 2);
+        // A read without the estimate keeps the complete balance, says why, and leaves the record alone.
+        const before = JSON.stringify([(await saved()).broker, (await saved()).valuations]);
+        reply = { status: 200, body: snapshot([holding("AAA", 99, 90, 110)], [money("USD", 7777, null)]) };
+        await page.reload();
+        await main.getByText("새 잔고를 반영하지 않았습니다: USD 추정 예수금 확인 불가.", { exact: false }).waitFor();
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
+        assert.equal(JSON.stringify([(await saved()).broker, (await saved()).valuations]), before);
+        await shot("held");
+        // While the latest read is held or has failed, a new order takes a quantity but no account weight.
+        for (const [label, answer] of [["held", { status: 200, body: snapshot([holding("AAA", 99, 90, 110)], [money("USD", 7777, null)]) }],
+          ["failed", { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } }]]) {
+          reply = answer;
+          await page.goto(origin + "/?view=orders&id=AAA");
+          await main.getByText("최신 메리츠 잔고를 확인하지 못해 비중은 계산하지 않습니다.", { exact: false }).waitFor();
+          await main.getByText("총 평가액 $3,210", { exact: false }).waitFor();
+          await page.getByLabel("계좌 비중(%)").fill("10");
+          await main.getByText("USD 순자산을 확인할 수 없습니다.").waitFor();
+          assert.equal(await page.getByLabel("수량(주)").inputValue(), "", label + ": no quantity from a weight");
+          await page.getByLabel("수량(주)").fill("3");
+          await main.getByText("주문 금액").first().waitFor();
+          await shot("orders-" + label);
+        }
+        reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)]) };
+        await page.goto(origin + "/?view=orders&id=AAA");
+        await main.getByText("총 평가액 $3,210 기준").waitFor();
+        await page.goto(origin + "/");
+        await main.getByText("$3,210", { exact: false }).first().waitFor();
+        // A currency gone from the reply is held until the owner says it is empty.
+        const beforeGone = (await saved()).broker;
+        reply = { status: 200, body: snapshot([holding("AAA", 20, 90, 110), holding("CCC", 1, 10, 10)], []) };
+        await page.reload();
+        await main.getByText("USD 잔고가 메리츠 응답에서 사라졌습니다.", { exact: false }).waitFor();
+        assert.deepEqual((await saved()).broker, beforeGone);
+        await shot("gone");
+        await main.getByRole("button", { name: "USD 0 확인" }).click();
+        await until(async () => (await saved()).broker.cash.length === 0, "the checked zero is applied");
+        await main.getByText("$2,210", { exact: false }).first().waitFor();
+        // On a first read that is not confirmed the page says so and records nothing.
+        const good = db.prepare("SELECT body FROM owner_portfolio").get().body;
+        db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(JSON.stringify(core.emptyState()));
+        reply = { status: 200, body: { ...snapshot([holding("AAA", 20, 90, 110)], [money("USD", 0, 500)]), cross_margin: true } };
+        await page.reload();
+        await main.getByText("총 평가액과 비중은 미검증입니다", { exact: false }).waitFor();
+        await until(async () => (await saved()).broker?.cross_margin === true, "the unconfirmed balance is stored as such");
+        assert.equal((await saved()).valuations.length, 0);
+        await shot("unverified");
+        await page.goto(origin + "/?view=orders&id=AAA");
+        await main.getByText("총 평가액을 확인할 수 없어 수량으로 적으세요").waitFor();
+        db.prepare("UPDATE owner_portfolio SET body = ?, version = version + 1").run(good);
+        reply = { status: 502, body: { status: "error", error: "중계 서버에 연결하지 못했습니다." } };
         // The order form sells what Meritz holds.
         await page.goto(origin + "/?view=orders&id=AAA");
         await main.getByRole("button", { name: "매도", exact: true }).click();

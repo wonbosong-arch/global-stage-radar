@@ -169,7 +169,8 @@
       target.row?.level?.stop && S.typed(form.stop) === target.row.level.stop ? "GSR 구조적 손절가를 채웠습니다" : S.typed(form.stop) === null ? "비우면 이 주문의 위험은 계산하지 않습니다" : ""));
     const shownPct = form.by === "pct" ? form.pct : ok && m.result.pct !== null ? String(Number(m.result.pct.toFixed(2))) : "";
     const wanted = form.by === "pct" ? S.typed(form.pct) : null;
-    const pctHint = m.nav === null ? "총 평가액을 확인할 수 없어 수량으로 적으세요" : wanted !== null && ok && Math.abs(wanted - m.result.pct) >= 0.005
+    const pctHint = value.behind ? "최신 메리츠 잔고를 확인하지 못해 비중은 계산하지 않습니다. 수량으로 적으세요 (마지막 반영 " + S.stamp(value.behind) + ", 총 평가액 " + S.usd(value.total_usd) + ")"
+      : m.nav === null ? "총 평가액을 확인할 수 없어 수량으로 적으세요" : wanted !== null && ok && Math.abs(wanted - m.result.pct) >= 0.005
       ? m.lot + "주 단위로 맞춰 " + app.number(m.result.qty) + "주, 실제 " + m.result.pct.toFixed(2) + "%" : wanted !== null && !ok && m.limit !== null ? m.lot + "주 가격보다 작은 비중입니다" : "총 평가액 " + S.usd(m.nav) + " 기준";
     const quick = S.el("div", "quick", null, { role: "group", "aria-label": form.side === "buy" ? "자주 쓰는 비중" : "보유 물량에서 고르기" });
     if (form.side === "buy") for (const weight of weights) quick.append(app.button(weight + "%", () => { form.by = "pct"; form.pct = weight; form.slices = []; app.render(); }, { "aria-pressed": String(form.by === "pct" && form.pct === weight) }));
@@ -222,7 +223,7 @@
     const after = S.core.projection(value, { key, side: form.side, qty: m.result.qty, limit: m.limit, currency: code, stop: m.stop, fx_rate: m.fx.rate });
     const arrow = (from, to, tone) => { const node = S.el("span", "", from + " → "); node.append(S.el("b", tone ?? "", to)); return node; };
     const row = (label, node) => S.box("kv", S.el("span", "", label), node);
-    const pct = usd => typeof usd === "number" && value.total_usd > 0 ? (usd / value.total_usd * 100).toFixed(2) + "%" : "미산정";
+    const pct = usd => typeof usd === "number" && value.complete && value.total_usd > 0 ? (usd / value.total_usd * 100).toFixed(2) + "%" : "미산정";
     const cash = value.cash.find(item => item.currency === code)?.amount ?? 0, moved = form.side === "buy" ? cash - m.result.amount : cash + m.result.amount;
     const money = amount => code === "USD" ? S.usd(amount) : S.stopText(amount, code) + " " + code;
     const risk = row("모든 손절 시 손실", arrow(pct(after.risk_before), pct(after.risk_after), "risk"));
@@ -415,7 +416,7 @@
   function view() {
     const blocked = S.gate("주문");
     if (blocked) return blocked;
-    const node = S.box("page orders"), state = S.store.state, value = S.valuation(state), target = S.orderTarget(state);
+    const node = S.box("page orders"), state = S.store.state, value = S.orderValuation(state), target = S.orderTarget(state);
     if (!store.loaded && !store.busy && !store.error) queueMicrotask(() => run("state", loadState));
     const messages = [S.noticeLine(), S.store.watch?.status === "ok" ? null : S.watchStatus(), store.error && store.error !== stateNames.unknown ? app.notice(store.error) : null,
       store.message ? S.el("p", "pf-status", store.message, { role: "status" }) : null,
