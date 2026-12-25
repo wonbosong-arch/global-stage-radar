@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-STEPS = (.40, .50, .60)  # falls from the fixed reference peak; 20% of the account each
+# Fall from the fixed reference peak -> share of the account bought there.
+STEPS = {.40: .20, .45: .10, .50: .10, .55: .10, .60: .10}
 HOLD_YEARS = 2
 
 
@@ -22,7 +23,7 @@ def cycles(close, start=None):
         # A new 252-session high close after a cycle started opens the next one.
         if locked and price >= peak[day]:
             locked = False
-        if current is None and not locked and price <= peak[day] * (1 - STEPS[0]) + 1e-9:
+        if current is None and not locked and price <= peak[day] * (1 - min(STEPS)) + 1e-9:
             reference = float(peak[day])
             current = dict(reference=reference, buys={}, first_buy=day,
                            due=day + pd.DateOffset(years=HOLD_YEARS), sold=None)
@@ -69,6 +70,7 @@ def view(close, expected_session=None):
         bought = active["buys"].get(step) if active else None
         steps.append({
             "drop_pct": int(round(step * 100)),
+            "weight_pct": int(round(STEPS[step] * 100)),
             "price": _num(level),
             "gap_pct": _num((level / price - 1) * 100),
             "date": _day(bought[0]) if bought else None,

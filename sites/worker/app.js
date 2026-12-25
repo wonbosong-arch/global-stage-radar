@@ -1405,8 +1405,10 @@ function crashBody(data) {
   let line;
   if (data.selling_today) line = "첫 매수일부터 2년이 지났습니다. 규칙상 남은 지수를 모두 파는 날입니다.";
   else if (fresh.length) line = data.as_of + " 종가가 -" + fresh.map(step => step.drop_pct + "%").join(", -")
-    + " 단계에 닿았습니다. 규칙상 그날 종가에 단계마다 계좌의 20%를 삽니다(현금 안에서).";
-  else if (active) line = reached.length + "단계까지 닿았습니다. 규칙상 단계마다 계좌의 20%를 산 상태입니다(현금 안에서).";
+    + " 단계에 닿았습니다. 규칙상 그날 종가에 계좌의 " + fresh.reduce((sum, step) => sum + step.weight_pct, 0)
+    + "%를 삽니다(현금 안에서).";
+  else if (active) line = reached.length + "단계까지 닿았습니다. 규칙상 계좌의 "
+    + reached.reduce((sum, step) => sum + step.weight_pct, 0) + "%를 산 상태입니다(현금 안에서).";
   else if (data.locked) line = "지난 폭락 매수가 끝났습니다. 코스피가 1년 최고 종가를 새로 쓴 뒤에 다시 열립니다.";
   else line = "코스피가 1년 고점에서 40% 빠지는 날을 기다립니다.";
   today.append(states, el("p", line, { class: "strategy-line" }));
@@ -1416,17 +1418,17 @@ function crashBody(data) {
     ["고점 대비", data.drawdown_pct ? "-" + data.drawdown_pct.toFixed(2) + "%" : "0.00%", "고점 " + points(data.peak)],
     ["지금 종가", points(data.close), "100일선 " + points(data.ma100) + (data.above_ma100 ? " 위" : " 아래")],
     ["다음 단계까지", data.locked || data.selling_today ? "—" : next ? pct(next.gap_pct) : "없음",
-      data.locked || data.selling_today ? "" : next ? "-" + next.drop_pct + "% · " + points(next.price) : "세 단계 모두 닿음"],
+      data.locked || data.selling_today ? "" : next ? "-" + next.drop_pct + "% · " + points(next.price) : "다섯 단계 모두 닿음"],
     ["2년 되는 날", data.end_date ?? "—", data.end_date ? "첫 매수 " + data.first_buy : "첫 매수일부터 셉니다"],
   ]));
 
-  const steps = dashCard("세 단계", active ? "시작한 날의 고점 " + points(data.reference_peak) + " 기준"
+  const steps = dashCard("사는 단계", active ? "시작한 날의 고점 " + points(data.reference_peak) + " 기준"
     : "지금 고점 기준이며, 시작하는 날의 고점으로 고정됩니다");
-  const cards = div("strategy-spots");
+  const cards = div("strategy-spots strategy-steps");
   for (const step of data.steps) {
     const spot = div("strategy-spot" + (step.date ? " is-on" : ""));
     const head = div("strategy-spot-head");
-    head.append(el("h3", "-" + step.drop_pct + "%"), el("span", step.date ? "닿음" : "안 닿음", { class: "strategy-flag" }));
+    head.append(el("h3", "-" + step.drop_pct + "% · " + step.weight_pct + "% 매수"), el("span", step.date ? "닿음" : "안 닿음", { class: "strategy-flag" }));
     spot.append(head, strategyFacts([[step.date ? "닿은 날 " + step.date : "이 가격 이하면 닿음", points(step.price),
       step.date ? "그날 종가 " + points(step.close) : "지금 종가에서 " + pct(step.gap_pct)]]));
     cards.append(spot);
@@ -1436,7 +1438,7 @@ function crashBody(data) {
   const rules = dashCard("규칙", "종목으로 바꿀 수량은 계좌를 알아야 해서 계산하지 않습니다");
   const list = el("ul", null, { class: "strategy-rules" });
   for (const text of [
-    "-40%, -50%, -60%에 처음 닿은 날 종가에 계좌의 20%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
+    "-40%에 처음 닿은 날 종가에 계좌의 20%, -45·-50·-55·-60%에 처음 닿은 날마다 10%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
     "손절은 없습니다. 많아야 계좌의 60%까지만 사는 것으로 위험을 묶습니다.",
     "코스피가 100일선 위에서 주도주를 살 때 현금이 모자라면, 모자란 만큼만 지수를 팝니다. 폭락 매수 몫을 먼저 팔고 그다음 하락장 반등 몫을 팝니다.",
     "첫 매수일부터 2년 되는 날 이후 첫 거래일 종가에 남은 지수를 모두 팔고, 남은 단계도 사지 않습니다.",

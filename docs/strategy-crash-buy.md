@@ -1,7 +1,7 @@
 # Strategy menu: 폭락 매수
 
-The owner asked for this rule in the `전략` menu on 2026-12-25. The rules below came from
-the owner's research session with that request. Korea only, on KOSPI daily closes. The
+The owner asked for this rule in the `전략` menu on 2026-12-25 and chose the five steps the
+same day. The rules below came from the owner's research session with that request. Korea only, on KOSPI daily closes. The
 menu shows a rule state. It is not the owner's real position, sends no alert and places
 no orders.
 
@@ -10,8 +10,9 @@ no orders.
 - Peak: the highest close of the last 252 sessions, today included.
 - A cycle starts on the first close at least 40% below the peak. That day's peak stays
   the reference for the cycle.
-- Buy 20% of the account at the close of the first day that reaches 40%, 50% and 60%
-  below the reference, within available cash. There is no stop.
+- Buy at the close of the first day that reaches each step below the reference: 20% of the
+  account at 40%, then 10% each at 45%, 50%, 55% and 60%, within available cash. Steps
+  passed on the same day are bought together. There is no stop, and at most 60% is bought.
 - Two years after the first buy, on the first session from that date, sell all remaining
   index holdings at the close. Unreached steps are then dropped.
 - After a cycle starts, the next one opens only after a new 252-session high close.
