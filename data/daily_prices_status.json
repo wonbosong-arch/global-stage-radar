@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-24T23:46:23.542863+00:00",
-  "updated_at_kst": "2026-12-25T08:46:23.542863+09:00",
+  "updated_at_utc": "2026-12-25T00:09:56.059397+00:00",
+  "updated_at_kst": "2026-12-25T09:09:56.059397+09:00",
   "requested_symbols": 120,
   "requested_symbol_list": [
     "1306",
@@ -125,131 +125,7 @@
     "XRT"
   ],
   "symbols_with_data": 120,
-  "fresh_data_symbols": [],
-  "missing_symbols": [],
-  "latest_date_by_symbol": {
-    "1306": "2026-12-24",
-    "1615": "2026-12-24",
-    "1617": "2026-12-24",
-    "1618": "2026-12-24",
-    "1619": "2026-12-24",
-    "1620": "2026-12-24",
-    "1621": "2026-12-24",
-    "1622": "2026-12-24",
-    "1623": "2026-12-24",
-    "1624": "2026-12-24",
-    "1625": "2026-12-24",
-    "1626": "2026-12-24",
-    "1627": "2026-12-24",
-    "1628": "2026-12-24",
-    "1629": "2026-12-24",
-    "1630": "2026-12-24",
-    "1631": "2026-12-24",
-    "1632": "2026-12-24",
-    "1633": "2026-12-24",
-    "213A": "2026-12-24",
-    "2644": "2026-12-24",
-    "ACWI": "2026-12-23",
-    "AMLP": "2026-12-23",
-    "BOTZ": "2026-12-23",
-    "CHIQ": "2026-12-23",
-    "CIBR": "2026-12-23",
-    "COPX": "2026-12-23",
-    "CORN": "2026-12-23",
-    "CPER": "2026-12-23",
-    "CQQQ": "2026-12-23",
-    "DBA": "2026-12-23",
-    "DBB": "2026-12-23",
-    "DRIV": "2026-12-23",
-    "DTCR": "2026-12-23",
-    "EIDO": "2026-12-23",
-    "EWA": "2026-12-23",
-    "EWC": "2026-12-23",
-    "EWG": "2026-12-23",
-    "EWH": "2026-12-23",
-    "EWJ": "2026-12-23",
-    "EWL": "2026-12-23",
-    "EWQ": "2026-12-23",
-    "EWS": "2026-12-23",
-    "EWT": "2026-12-23",
-    "EWU": "2026-12-23",
-    "EWW": "2026-12-23",
-    "EWY": "2026-12-23",
-    "EWZ": "2026-12-23",
-    "EXI": "2026-12-23",
-    "EZA": "2026-12-23",
-    "FDN": "2026-12-23",
-    "FINX": "2026-12-23",
-    "GDX": "2026-12-23",
-    "GLD": "2026-12-23",
-    "GRID": "2026-12-23",
-    "IEMG": "2026-12-23",
-    "IGV": "2026-12-23",
-    "IHI": "2026-12-23",
-    "INCO": "2026-12-23",
-    "INDA": "2026-12-23",
-    "IXC": "2026-12-23",
-    "IXG": "2026-12-23",
-    "IXJ": "2026-12-23",
-    "IXN": "2026-12-23",
-    "IXP": "2026-12-23",
-    "IYT": "2026-12-23",
-    "JETS": "2026-12-23",
-    "JXI": "2026-12-23",
-    "KCE": "2026-12-23",
-    "KIE": "2026-12-23",
-    "KRE": "2026-12-23",
-    "KWEB": "2026-12-23",
-    "KXI": "2026-12-23",
-    "LIT": "2026-12-23",
-    "MCHI": "2026-12-23",
-    "MXI": "2026-12-23",
-    "NLR": "2026-12-23",
-    "OIH": "2026-12-23",
-    "PAVE": "2026-12-23",
-    "PDBC": "2026-12-23",
-    "PPLT": "2026-12-23",
-    "QQQ": "2026-12-23",
-    "QTUM": "2026-12-23",
-    "REET": "2026-12-23",
-    "RXI": "2026-12-23",
-    "SIL": "2026-12-23",
-    "SKYY": "2026-12-23",
-    "SLV": "2026-12-23",
-    "SLX": "2026-12-23",
-    "SMH": "2026-12-23",
-    "SOXX": "2026-12-23",
-    "SOYB": "2026-12-23",
-    "SPY": "2026-12-23",
-    "TAN": "2026-12-23",
-    "UFO": "2026-12-23",
-    "UNG": "2026-12-23",
-    "URA": "2026-12-23",
-    "URTH": "2026-12-23",
-    "USO": "2026-12-23",
-    "VGK": "2026-12-23",
-    "WEAT": "2026-12-23",
-    "XAR": "2026-12-23",
-    "XBI": "2026-12-23",
-    "XHB": "2026-12-23",
-    "XHS": "2026-12-23",
-    "XLB": "2026-12-23",
-    "XLC": "2026-12-23",
-    "XLE": "2026-12-23",
-    "XLF": "2026-12-23",
-    "XLI": "2026-12-23",
-    "XLK": "2026-12-23",
-    "XLP": "2026-12-23",
-    "XLRE": "2026-12-23",
-    "XLU": "2026-12-23",
-    "XLV": "2026-12-23",
-    "XLY": "2026-12-23",
-    "XME": "2026-12-23",
-    "XOP": "2026-12-23",
-    "XPH": "2026-12-23",
-    "XRT": "2026-12-23"
-  },
-  "symbols_preserved_from_previous_snapshot": [
+  "fresh_data_symbols": [
     "ACWI",
     "AMLP",
     "BOTZ",
@@ -350,507 +226,138 @@
     "XPH",
     "XRT"
   ],
-  "error_count": 99,
-  "errors": [
-    {
-      "symbol": "SPY",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: network error (connect_timeout)."
-    },
-    {
-      "symbol": "ACWI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "URTH",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IEMG",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "QQQ",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWC",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "VGK",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWJ",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWY",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWT",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWH",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "INDA",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "MCHI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWZ",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWA",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWW",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWU",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWG",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWQ",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWL",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EWS",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EIDO",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EZA",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLB",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLC",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLE",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLF",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLK",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLP",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLRE",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLU",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLV",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XLY",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SOXX",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SMH",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IXN",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IXC",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IXG",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IXJ",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "EXI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "RXI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "KXI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "MXI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "JXI",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IXP",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "REET",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "CIBR",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SKYY",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "BOTZ",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "DTCR",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "GRID",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "PAVE",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "NLR",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "URA",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "COPX",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "LIT",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "UFO",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "QTUM",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "FINX",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IGV",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XBI",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IHI",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XAR",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "KRE",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XHB",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XRT",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XOP",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "IYT",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "TAN",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "DRIV",
-      "exchange": "NAS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "FDN",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "GDX",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SIL",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SLX",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XME",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "OIH",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "AMLP",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "KIE",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "KCE",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XPH",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "XHS",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "JETS",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "GLD",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SLV",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "USO",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "UNG",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "CPER",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "DBA",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "DBB",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "PDBC",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "PPLT",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "CORN",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "WEAT",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "SOYB",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "INCO",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "KWEB",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "CQQQ",
-      "exchange": "NYS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    },
-    {
-      "symbol": "CHIQ",
-      "exchange": "AMS",
-      "error": "KISError: KIS token request failed: refresh temporarily deferred."
-    }
-  ],
+  "missing_symbols": [],
+  "latest_date_by_symbol": {
+    "1306": "2026-12-24",
+    "1615": "2026-12-24",
+    "1617": "2026-12-24",
+    "1618": "2026-12-24",
+    "1619": "2026-12-24",
+    "1620": "2026-12-24",
+    "1621": "2026-12-24",
+    "1622": "2026-12-24",
+    "1623": "2026-12-24",
+    "1624": "2026-12-24",
+    "1625": "2026-12-24",
+    "1626": "2026-12-24",
+    "1627": "2026-12-24",
+    "1628": "2026-12-24",
+    "1629": "2026-12-24",
+    "1630": "2026-12-24",
+    "1631": "2026-12-24",
+    "1632": "2026-12-24",
+    "1633": "2026-12-24",
+    "213A": "2026-12-24",
+    "2644": "2026-12-24",
+    "ACWI": "2026-12-24",
+    "AMLP": "2026-12-24",
+    "BOTZ": "2026-12-24",
+    "CHIQ": "2026-12-24",
+    "CIBR": "2026-12-24",
+    "COPX": "2026-12-24",
+    "CORN": "2026-12-24",
+    "CPER": "2026-12-24",
+    "CQQQ": "2026-12-24",
+    "DBA": "2026-12-24",
+    "DBB": "2026-12-24",
+    "DRIV": "2026-12-24",
+    "DTCR": "2026-12-24",
+    "EIDO": "2026-12-24",
+    "EWA": "2026-12-24",
+    "EWC": "2026-12-24",
+    "EWG": "2026-12-24",
+    "EWH": "2026-12-24",
+    "EWJ": "2026-12-24",
+    "EWL": "2026-12-24",
+    "EWQ": "2026-12-24",
+    "EWS": "2026-12-24",
+    "EWT": "2026-12-24",
+    "EWU": "2026-12-24",
+    "EWW": "2026-12-24",
+    "EWY": "2026-12-24",
+    "EWZ": "2026-12-24",
+    "EXI": "2026-12-24",
+    "EZA": "2026-12-24",
+    "FDN": "2026-12-24",
+    "FINX": "2026-12-24",
+    "GDX": "2026-12-24",
+    "GLD": "2026-12-24",
+    "GRID": "2026-12-24",
+    "IEMG": "2026-12-24",
+    "IGV": "2026-12-24",
+    "IHI": "2026-12-24",
+    "INCO": "2026-12-24",
+    "INDA": "2026-12-24",
+    "IXC": "2026-12-24",
+    "IXG": "2026-12-24",
+    "IXJ": "2026-12-24",
+    "IXN": "2026-12-24",
+    "IXP": "2026-12-24",
+    "IYT": "2026-12-24",
+    "JETS": "2026-12-24",
+    "JXI": "2026-12-24",
+    "KCE": "2026-12-24",
+    "KIE": "2026-12-24",
+    "KRE": "2026-12-24",
+    "KWEB": "2026-12-24",
+    "KXI": "2026-12-24",
+    "LIT": "2026-12-24",
+    "MCHI": "2026-12-24",
+    "MXI": "2026-12-24",
+    "NLR": "2026-12-24",
+    "OIH": "2026-12-24",
+    "PAVE": "2026-12-24",
+    "PDBC": "2026-12-24",
+    "PPLT": "2026-12-24",
+    "QQQ": "2026-12-24",
+    "QTUM": "2026-12-24",
+    "REET": "2026-12-24",
+    "RXI": "2026-12-24",
+    "SIL": "2026-12-24",
+    "SKYY": "2026-12-24",
+    "SLV": "2026-12-24",
+    "SLX": "2026-12-24",
+    "SMH": "2026-12-24",
+    "SOXX": "2026-12-24",
+    "SOYB": "2026-12-24",
+    "SPY": "2026-12-24",
+    "TAN": "2026-12-24",
+    "UFO": "2026-12-24",
+    "UNG": "2026-12-24",
+    "URA": "2026-12-24",
+    "URTH": "2026-12-24",
+    "USO": "2026-12-24",
+    "VGK": "2026-12-24",
+    "WEAT": "2026-12-24",
+    "XAR": "2026-12-24",
+    "XBI": "2026-12-24",
+    "XHB": "2026-12-24",
+    "XHS": "2026-12-24",
+    "XLB": "2026-12-24",
+    "XLC": "2026-12-24",
+    "XLE": "2026-12-24",
+    "XLF": "2026-12-24",
+    "XLI": "2026-12-24",
+    "XLK": "2026-12-24",
+    "XLP": "2026-12-24",
+    "XLRE": "2026-12-24",
+    "XLU": "2026-12-24",
+    "XLV": "2026-12-24",
+    "XLY": "2026-12-24",
+    "XME": "2026-12-24",
+    "XOP": "2026-12-24",
+    "XPH": "2026-12-24",
+    "XRT": "2026-12-24"
+  },
+  "symbols_preserved_from_previous_snapshot": [],
+  "error_count": 0,
+  "errors": [],
   "data_note": "Latest available daily bars from KIS; market holidays may leave the last bar date unchanged.",
   "as_of_date_kst": "2026-12-25",
-  "us_regular_close": {},
+  "us_regular_close": {
+    "confirmed": 41,
+    "corrected": 58
+  },
   "us_regular_close_unconfirmed": [],
   "scheduled_slot": "2026-12-24T22:00:00+00:00",
   "scheduled_completed_symbols": [
@@ -874,6 +381,106 @@
     "1632",
     "1633",
     "213A",
-    "2644"
-  ]
+    "2644",
+    "ACWI",
+    "AMLP",
+    "BOTZ",
+    "CHIQ",
+    "CIBR",
+    "COPX",
+    "CORN",
+    "CPER",
+    "CQQQ",
+    "DBA",
+    "DBB",
+    "DRIV",
+    "DTCR",
+    "EIDO",
+    "EWA",
+    "EWC",
+    "EWG",
+    "EWH",
+    "EWJ",
+    "EWL",
+    "EWQ",
+    "EWS",
+    "EWT",
+    "EWU",
+    "EWW",
+    "EWY",
+    "EWZ",
+    "EXI",
+    "EZA",
+    "FDN",
+    "FINX",
+    "GDX",
+    "GLD",
+    "GRID",
+    "IEMG",
+    "IGV",
+    "IHI",
+    "INCO",
+    "INDA",
+    "IXC",
+    "IXG",
+    "IXJ",
+    "IXN",
+    "IXP",
+    "IYT",
+    "JETS",
+    "JXI",
+    "KCE",
+    "KIE",
+    "KRE",
+    "KWEB",
+    "KXI",
+    "LIT",
+    "MCHI",
+    "MXI",
+    "NLR",
+    "OIH",
+    "PAVE",
+    "PDBC",
+    "PPLT",
+    "QQQ",
+    "QTUM",
+    "REET",
+    "RXI",
+    "SIL",
+    "SKYY",
+    "SLV",
+    "SLX",
+    "SMH",
+    "SOXX",
+    "SOYB",
+    "SPY",
+    "TAN",
+    "UFO",
+    "UNG",
+    "URA",
+    "URTH",
+    "USO",
+    "VGK",
+    "WEAT",
+    "XAR",
+    "XBI",
+    "XHB",
+    "XHS",
+    "XLB",
+    "XLC",
+    "XLE",
+    "XLF",
+    "XLI",
+    "XLK",
+    "XLP",
+    "XLRE",
+    "XLU",
+    "XLV",
+    "XLY",
+    "XME",
+    "XOP",
+    "XPH",
+    "XRT"
+  ],
+  "last_completed_scheduled_slot": "2026-12-24T22:00:00+00:00"
 }
