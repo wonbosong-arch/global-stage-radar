@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+import strategy_history
+
 # Fall from the fixed reference peak -> share of the account bought there.
 STEPS = {.40: .20, .45: .10, .50: .10, .55: .10, .60: .10}
 HOLD_YEARS = 2
@@ -42,11 +44,25 @@ def cycles(close, start=None):
 
 
 def _num(value):
-    return round(float(value), 2)
+    # Half-way levels such as 4557.275 round up despite binary float error.
+    return round(float(value) + 1e-9, 2)
 
 
 def _day(value):
     return value.strftime("%Y-%m-%d")
+
+
+def _record(cycle, close):
+    """A replayed cycle in the shape of strategy_history.CRASH_CYCLES."""
+    steps = [(int(round(step * 100)), _day(day), _num(price)) for step, (day, price) in sorted(cycle["buys"].items())]
+    sold = cycle["sold"]
+    added = None
+    if sold is not None:
+        added = round(sum(STEPS[step] * (float(close[sold]) / price - 1)
+                          for step, (_, price) in cycle["buys"].items()) * 100, 1)
+    return {"year": cycle["first_buy"].year, "reference": _num(cycle["reference"]), "end": _day(cycle["due"]),
+            "invested_pct": int(round(sum(STEPS[step] for step in cycle["buys"]) * 100)),
+            "added_pct": added, "steps": steps}
 
 
 def view(close, expected_session=None):
@@ -97,4 +113,5 @@ def view(close, expected_session=None):
         "selling_today": bool(active and active["sold"] == last),
         "ma100": _num(ma100),
         "above_ma100": bool(price > ma100),
+        "history": strategy_history.crash_history([_record(cycle, close) for cycle in history]),
     }
