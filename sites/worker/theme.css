@@ -256,6 +256,9 @@ body:has(.compact-workspace) nav button[aria-current=page]{-webkit-text-stroke:.
 @media (max-width:380px){body:has(.compact-workspace) nav{padding:0 7px}body:has(.compact-workspace) nav button{font-size:12.5px}}
 @media (min-width:381px) and (max-width:410px){body:has(.compact-workspace) nav button{font-size:13px}}
 @media (max-width:380px){body:has(.compact-workspace) nav button{padding:0 2px}}
+/* Ten menus: phones give up a little size so the row still fits without sideways scrolling. */
+@media (max-width:410px){body:has(.compact-workspace) nav{padding:0 6px}body:has(.compact-workspace) nav button{font-size:12.5px;letter-spacing:-.06em;padding:0 1px}}
+@media (max-width:370px){body:has(.compact-workspace) nav{padding:0 4px}body:has(.compact-workspace) nav button{font-size:11.5px}}
 
 /* === phone comfort === */
 @media (max-width:640px){

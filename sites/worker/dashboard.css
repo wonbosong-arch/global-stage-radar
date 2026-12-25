@@ -116,3 +116,34 @@
   .status-jobs td:nth-child(n+2) { white-space: nowrap; }
   .status-badge { padding: 1px 6px; font-size: 11px; }
 }
+
+/* Strategy menu: state, market, entry spots and the rule position. */
+.strategy-workspace .dash-bar { align-items: center; }
+.strategy-picker { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 8px; background: #f4f6f7; }
+.strategy-picker button { min-height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; }
+.strategy-picker button[aria-pressed=true] { background: #fff; color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--border); }
+.strategy-body { display: grid; gap: 9px; max-width: 980px; }
+.strategy-states { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; padding: 0; list-style: none; }
+.strategy-states li { padding: 4px 11px; border-radius: 16px; background: #f4f6f7; color: #737b84; font-size: 12.5px; }
+.strategy-states li[aria-current] { background: #15191e; color: #fff; font-weight: 700; }
+.strategy-line { margin: 0; font-size: 14px; }
+.strategy-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 0; }
+.strategy-facts dt, .strategy-facts small { color: var(--secondary); font-size: 11.5px; }
+.strategy-facts dd { margin: 1px 0; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.strategy-facts small { display: block; }
+.strategy-spots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.strategy-spot { padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.strategy-spot.is-on { border-color: var(--positive); background: #f1f8f4; }
+.strategy-spot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.strategy-spot-head h3 { margin: 0; font-size: 13.5px; }
+.strategy-flag { padding: 0 8px; border-radius: 10px; background: #e6e9ec; color: #454d56; font-size: 11.5px; font-weight: 700; }
+.is-on .strategy-flag { background: var(--positive); color: #fff; }
+.strategy-spot ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.strategy-spot li { display: flex; gap: 7px; padding: 2px 0; }
+.strategy-mark { flex: none; font-weight: 700; }
+.strategy-spot li.met .strategy-mark { color: var(--positive); }
+.strategy-spot li.unmet .strategy-mark { color: #737b84; }
+@media (max-width: 760px) {
+  .strategy-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .strategy-spots { grid-template-columns: minmax(0, 1fr); }
+}

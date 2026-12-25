@@ -150,6 +150,7 @@ nav button::before {
 }
 [data-view="overview"] { --nav-icon:url("radar-asset:SquaresFour.svg"); }
 [data-view="stage2"] { --nav-icon:url("radar-asset:Crosshair.svg"); }
+[data-view="strategy"] { --nav-icon:url("radar-asset:ChartBar.svg"); }
 [data-view="markets"] { --nav-icon:url("radar-asset:GlobeHemisphereWest.svg"); }
 [data-view="sectors"] { --nav-icon:url("radar-asset:Factory.svg"); }
 [data-view="stocks"],

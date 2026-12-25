@@ -515,13 +515,13 @@ async function assertTheme(page) {
 // The page ends with its content (no empty area to scroll into), and desktop lists fit the window.
 async function assertPageEnd(page, width) {
   for (const view of ["markets", "sectors", "stocks&market=United%20States", "stage2&candidateMode=all&rsHigh13=0", "pension",
-    "search&q=ST0", "compare", "status", "overview"]) {
+    "search&q=ST0", "compare", "status", "strategy", "overview"]) {
     await page.goto(origin + "/?view=" + view);
     await page.locator("main :is(table,.chart,.notice)").first().waitFor();
     const { height, viewport, content } = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, viewport: innerHeight,
       content: Math.max(...[...document.querySelectorAll("main > * > *")].map(node => node.getBoundingClientRect().bottom + scrollY)) }));
     assert(height <= Math.max(viewport, content + 60), view + " scrolls " + (height - content) + "px past its content");
-    if (width > 900 && !["compare", "status", "overview"].includes(view)) assert(height <= viewport, view + " fits the window");
+    if (width > 900 && !["compare", "status", "strategy", "overview"].includes(view)) assert(height <= viewport, view + " fits the window");
   }
   const lines = await page.locator(".dash-kpi-head").evaluateAll(heads => heads.map(head =>
     [...head.querySelectorAll(".dash-link, strong, .dash-count, .dash-delta")].map(node => {
