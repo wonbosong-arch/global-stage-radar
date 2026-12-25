@@ -198,6 +198,29 @@ class SharedKISTokenTests(unittest.TestCase):
         self.assertEqual(self.session.post.call_count, 1)
         self.assertEqual(self.store.read()[0], other)
 
+    def test_slow_reservation_write_or_check_read_sends_nothing(self):
+        # Each case leaves less than the margin only once the slow call returns.
+        for slow in ("put_object", "get_object"):
+            with self.subTest(slow=slow):
+                self.setUp()
+                clock = Clock(self.now)
+                original = getattr(self.r2, slow)
+                calls = []
+
+                def delayed(**kwargs):
+                    result = original(**kwargs)
+                    calls.append(None)
+                    # First call that returns: the reserving write, or the check
+                    # read (the cold read before it raises NoSuchKey).
+                    if len(calls) == 1:
+                        clock.now += 250
+                    return result
+
+                with patch.object(self.r2, slow, delayed), clock.patch():
+                    with self.assertRaisesRegex(KISError, "temporarily deferred"):
+                        self.auth().get()
+                self.session.post.assert_not_called()
+
     def test_two_concurrent_collection_processes_use_one_issuance(self):
         worker = (
             "import runpy, sys; "

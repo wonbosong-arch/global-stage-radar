@@ -17,7 +17,7 @@ RESERVATION_SECONDS = 300
 WAIT_FOR_WRITER_SECONDS = 8
 # A connect timeout means the request never reached KIS, so sending it again
 # issues nothing twice. Requests timeouts do not bound elapsed time, so a shared
-# reservation is checked again before every resend.
+# reservation is checked again before every send.
 CONNECT_RETRY_DELAYS = (5, 15, 30, 60)
 KST = timezone(timedelta(hours=9))
 
@@ -170,17 +170,26 @@ class KISTokenAuth:
         """True while this process owns the reservation with room for one more request."""
         # One request may take a connect and a read timeout, and KIS then allows
         # no other issuance for ISSUANCE_WINDOW.
-        if time.time() + ISSUANCE_WINDOW + 2 * self.timeout >= reserved.blocked_until:
+        # The margin is a cushion, not a limit on how long a request can take.
+        def has_room():
+            return time.time() + ISSUANCE_WINDOW + 2 * self.timeout < reserved.blocked_until
+
+        if not has_room():
             return False
         try:
-            return self.store.read()[1] == version
+            owned = self.store.read()[1] == version
         except TokenStoreError:
             self._event("store_unavailable")
             return False
+        # The read itself takes time.
+        return owned and has_room()
 
-    def _issue(self, previous, may_resend=lambda: True):
+    def _issue(self, previous, may_send=lambda: True):
         if self.store is None and time.time() < previous.blocked_until:
             raise KISError("KIS token request failed: refresh temporarily deferred.")
+        # The reservation write may itself have been slow.
+        if not may_send():
+            raise KISError("KIS token request failed: shared refresh temporarily deferred.")
         connect_delays = list(CONNECT_RETRY_DELAYS)
         rate_limit_retried = False
         while True:
@@ -198,7 +207,7 @@ class KISTokenAuth:
                 category = network_error_category(error)
                 if category == "connect_timeout" and connect_delays:
                     time.sleep(connect_delays.pop(0))
-                    if may_resend():
+                    if may_send():
                         self._event("issuance_connect_retry")
                         continue
                 raise KISError(f"KIS token request failed: network error ({category}).") from None
@@ -207,7 +216,7 @@ class KISTokenAuth:
             if not response.ok and code == "EGW00133" and not rate_limit_retried:
                 rate_limit_retried = True
                 time.sleep(ISSUANCE_WINDOW)
-                if may_resend():
+                if may_send():
                     continue
             token = payload.get("access_token")
             if not response.ok or not self._valid_token(token):
