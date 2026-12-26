@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 import us_kis_evidence_readiness
 import us_research_snapshot
@@ -80,23 +79,23 @@ REVIEWED_ABBREVIATIONS = (
 )
 
 
-@pytest.mark.parametrize("symbol,venue,issuer,kis_name", REVIEWED_ABBREVIATIONS)
-def test_reviewed_abbreviation_needs_the_reviewed_issuer_class_and_venue(symbol, venue, issuer, kis_name):
-    extra = master(symbol, kis_name, venue)
-    row = identity(registry(symbol, issuer, venue), extra)
-    assert row["identity_basis"] == "kis_master_consistent"
-    other_venue = "NAS" if venue == "NYS" else "NYS"
-    for candidates, rows in (
-        (registry(symbol, "OTHER HOLDINGS INC", venue), extra),
-        (registry(symbol, issuer, other_venue), extra),
-        (registry(symbol, issuer, other_venue), master(symbol, kis_name, other_venue)),
-        (registry(symbol, issuer, venue, "adr_candidate"), extra),
-        (registry(symbol, issuer, venue, "equity_candidate_unverified"), extra),
-        (registry(symbol, issuer, venue), master(symbol, kis_name, venue, "3")),
-        (registry(symbol, issuer, venue), master(symbol, "RENAMED HOLDINGS", venue)),
-        (registry(symbol, issuer, venue, discovery_dr_country_code="GB"), extra),
-    ):
-        assert identity(candidates, rows)["identity_basis"] != "kis_master_consistent", (symbol, candidates)
+def test_reviewed_abbreviation_needs_the_reviewed_issuer_class_and_venue():
+    for symbol, venue, issuer, kis_name in REVIEWED_ABBREVIATIONS:
+        extra = master(symbol, kis_name, venue)
+        row = identity(registry(symbol, issuer, venue), extra)
+        assert row["identity_basis"] == "kis_master_consistent"
+        other_venue = "NAS" if venue == "NYS" else "NYS"
+        for candidates, rows in (
+            (registry(symbol, "OTHER HOLDINGS INC", venue), extra),
+            (registry(symbol, issuer, other_venue), extra),
+            (registry(symbol, issuer, other_venue), master(symbol, kis_name, other_venue)),
+            (registry(symbol, issuer, venue, "adr_candidate"), extra),
+            (registry(symbol, issuer, venue, "equity_candidate_unverified"), extra),
+            (registry(symbol, issuer, venue), master(symbol, kis_name, venue, "3")),
+            (registry(symbol, issuer, venue), master(symbol, "RENAMED HOLDINGS", venue)),
+            (registry(symbol, issuer, venue, discovery_dr_country_code="GB"), extra),
+        ):
+            assert identity(candidates, rows)["identity_basis"] != "kis_master_consistent", (symbol, candidates)
 
 
 def ranked_discovery(**changes):
