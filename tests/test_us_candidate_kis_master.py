@@ -296,9 +296,13 @@ DAMAGE = {
 }
 
 
-@pytest.mark.parametrize("damage", DAMAGE)
-def test_unverified_file_never_releases_and_is_never_certified_again(tmp_path, damage):
-    path = tmp_path / "us_candidate_kis_master.csv"
+def test_unverified_file_never_releases_and_is_never_certified_again(tmp_path):
+    for damage in DAMAGE:
+        check_damaged_file(tmp_path / damage, damage)
+
+
+def check_damaged_file(folder, damage):
+    path = folder / "us_candidate_kis_master.csv"
     status = write_saved(path)
     DAMAGE[damage](path, status)
     before = path.read_bytes(), status.read_bytes() if status.exists() else None
@@ -339,10 +343,14 @@ def test_verified_previous_file_is_retained_and_a_lost_file_keeps_its_hash(tmp_p
     assert read_candidate_us_master(path)[1]["collection_status"] == "retained_previous"
 
 
-@pytest.mark.parametrize("column", [
-    "english_name", "master_security_type", "master_dr_flag", "listing_exchange", "source_url", "observed_at"])
-def test_row_missing_required_evidence_is_held(tmp_path, column):
-    path = tmp_path / "us_candidate_kis_master.csv"
+def test_row_missing_required_evidence_is_held(tmp_path):
+    for column in ("english_name", "master_security_type", "master_dr_flag", "listing_exchange",
+                   "source_url", "observed_at"):
+        check_incomplete_row(tmp_path / column, column)
+
+
+def check_incomplete_row(folder, column):
+    path = folder / "us_candidate_kis_master.csv"
     status = write_saved(path)
     rows = pd.read_csv(path, dtype=str, keep_default_na=False)
     # A status that describes the bytes does not make an incomplete row usable.
