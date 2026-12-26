@@ -263,8 +263,12 @@ def _crash_buy(path, expected_session):
         return None
     try:
         prices = pd.read_csv(path, dtype={"symbol": str})
-        kospi = prices[prices.symbol.eq(KOREA.trend)].drop_duplicates("date", keep="last")
-        return crash_view(pd.Series(kospi.close.astype(float).values, pd.to_datetime(kospi.date)), expected_session)
+        closes = []
+        for symbol in (KOREA.trend, KOREA.target):
+            rows = prices[prices.symbol.eq(symbol)].drop_duplicates("date", keep="last")
+            closes.append(pd.Series(rows.close.astype(float).values, pd.to_datetime(rows.date)).sort_index())
+        kospi, kospi200 = closes
+        return crash_view(kospi, expected_session, kospi200 if len(kospi200) else None)
     except (OSError, ValueError, KeyError, AttributeError) as error:
         print(f"::warning::Strategy crash-buy skipped ({type(error).__name__})")
         return None

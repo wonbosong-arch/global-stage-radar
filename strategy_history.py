@@ -44,23 +44,21 @@ US_REBOUND = """
 RECORDS = {"kr": (KOREA_REBOUND, "1996-01"), "us": (US_REBOUND, "1993-01")}
 KINDS = {"이": "이격도", "2": "20일선 돌파", "신": "신저가 멈춤"}
 
-# KOSPI crash cycles before the current one: steps reached (%, date, close), and the
-# gain added to the account when the index was simply held two years (no switch, no cost).
+# KOSPI crash cycles before the current one: steps reached (%, date, KOSPI close), and the
+# gain added to the account when KOSPI200 was simply held two years (no switch, no cost).
 CRASH_CYCLES = (
-    {"year": 1997, "reference": 792.29, "end": "1999-10-31", "invested_pct": 60, "added_pct": 86.5,
-     "steps": [(40, "1997-10-31", 470.79), (45, "1997-11-27", 433.10), (50, "1997-12-01", 393.16),
-               (55, "1997-12-12", 350.68), (60, "1998-05-26", 311.99)]},
-    {"year": 2000, "reference": 1059.04, "end": "2002-09-15", "invested_pct": 50, "added_pct": 13.8,
-     "steps": [(40, "2000-09-15", 628.20), (45, "2000-09-18", 577.56), (50, "2000-10-13", 524.60),
-               (55, "2001-09-12", 475.60)]},
-    {"year": 2003, "reference": 937.61, "end": "2005-03-05", "invested_pct": 30, "added_pct": 26.5,
-     "steps": [(40, "2003-03-05", 560.26), (45, "2003-03-17", 515.24)]},
-    {"year": 2008, "reference": 2064.85, "end": "2010-10-16", "invested_pct": 40, "added_pct": 26.8,
-     "steps": [(40, "2008-10-16", 1213.78), (45, "2008-10-22", 1134.59), (50, "2008-10-24", 938.75)]},
+    {"year": 1997, "reference": 792.29, "end": "1999-10-31", "invested_pct": 40, "added_pct": 56.8,
+     "steps": [(40, "1997-10-31", 470.79), (50, "1997-12-01", 393.16), (60, "1998-05-26", 311.99)]},
+    {"year": 2000, "reference": 1059.04, "end": "2002-09-15", "invested_pct": 30, "added_pct": 6.3,
+     "steps": [(40, "2000-09-15", 628.20), (50, "2000-10-13", 524.60)]},
+    {"year": 2003, "reference": 937.61, "end": "2005-03-05", "invested_pct": 20, "added_pct": 16.7,
+     "steps": [(40, "2003-03-05", 560.26)]},
+    {"year": 2008, "reference": 2064.85, "end": "2010-10-16", "invested_pct": 30, "added_pct": 20.5,
+     "steps": [(40, "2008-10-16", 1213.78), (50, "2008-10-24", 938.75)]},
 )
 # The cycle running at THROUGH, shown only until GSR holds its own KOSPI closes.
-CRASH_RUNNING = {"year": 2026, "reference": 9114.55, "end": "2028-11-05", "invested_pct": 30, "added_pct": None,
-                 "steps": [(40, "2026-11-05", 5383.80), (45, "2026-11-17", 4968.48)]}
+CRASH_RUNNING = {"year": 2026, "reference": 9114.55, "end": "2028-11-05", "invested_pct": 20, "added_pct": None,
+                 "steps": [(40, "2026-11-05", 5383.80)]}
 
 
 def _date(text):

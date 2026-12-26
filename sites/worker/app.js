@@ -1385,7 +1385,7 @@ function reboundHistory(history) {
 }
 
 function crashHistory(history) {
-  const nodes = [el("p", "과거 시세로 규칙을 돌려 본 결과이고 실제 매매가 아닙니다. 지수만 2년 들었을 때의 값입니다"
+  const nodes = [el("p", "과거 시세로 규칙을 돌려 본 결과이고 실제 매매가 아닙니다. 코스피200 지수만 2년 들었을 때의 값입니다"
     + "(실제 규칙은 100일선 위에서 종목으로 바꿉니다). 비용은 뺐습니다.", { class: "muted" })];
   for (const cycle of [...history.cycles].reverse()) {
     const block = div("strategy-cycle");
@@ -1438,7 +1438,7 @@ function crashCard(data) {
   }
   const list = el("ul", null, { class: "strategy-rules" });
   for (const text of [
-    "-40%에 처음 닿은 날 종가에 계좌의 20%, -45·-50·-55·-60%에 처음 닿은 날마다 10%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
+    "-40%에 처음 닿은 날 종가에 계좌의 20%, -50·-60·-70·-80%에 처음 닿은 날마다 10%씩 삽니다. 현금이 모자라면 있는 만큼만 삽니다.",
     "손절은 없습니다. 많아야 계좌의 60%까지만 사는 것으로 위험을 묶습니다.",
     "코스피가 100일선 위에서 주도주를 살 때 현금이 모자라면, 모자란 만큼만 지수를 팝니다. 폭락 매수 몫을 먼저 팔고 그다음 반등 몫을 팝니다. 바꿀 수량은 계산하지 않습니다.",
     "첫 매수일부터 2년 되는 날 이후 첫 거래일 종가에 남은 지수를 모두 팔고, 남은 단계도 사지 않습니다.",
@@ -1504,7 +1504,8 @@ function crashLadder(crash, rebound) {
     list.append(item);
   }
   if (!placed) list.append(now());
-  card.append(list);
+  card.append(list, el("p", "기준 고점: 반등은 코스피200의 최근 252거래일 최고 종가를 날마다 새로 잡고, 폭락 매수는 -40%에 처음 닿은 날의 1년 최고 종가(코스피)로 고정합니다"
+    + (crash.state === "진행 중" ? "(이번 " + points(crash.reference_peak) + ")." : "."), { class: "muted" }));
   return card;
 }
 

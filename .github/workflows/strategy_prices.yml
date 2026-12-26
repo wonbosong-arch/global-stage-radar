@@ -1,0 +1,54 @@
+name: Strategy index bars (on demand)
+
+# Manual only: the Korea close and US morning collections already refresh these files.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  # The shared KIS queue.
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Fetch index bars
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
+        run: python refresh_strategy_prices.py
+      - name: Commit the bars that arrived
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for file in data/korea_index_prices.csv data/us_strategy_prices.csv; do
+            if [ -f "$file" ]; then git add "$file"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "No new bars."
+            exit 0
+          fi
+          git commit -m "Refresh strategy index bars"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin data-validation-mvp
+            git rebase origin/data-validation-mvp && git push origin HEAD:data-validation-mvp && exit 0
+            git rebase --abort || true
+            sleep "$((attempt * 2))"
+          done
+          exit 1
