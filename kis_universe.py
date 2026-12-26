@@ -408,8 +408,47 @@ def candidate_master_status_path(path):
     return Path(path).with_name(Path(path).stem + "_status.json")
 
 
+CANDIDATE_MASTER_EVIDENCE = (
+    "listing_exchange", "symbol", "english_name", "master_security_type", "master_dr_flag",
+    "source_url", "observed_at",
+)
+
+
+def _load_candidate_us_master(path):
+    """(bytes, rows, status, verified) of the saved file.
+
+    Verified means the saved status describes exactly these bytes of a successful collection. A
+    missing or malformed status, another hash, size or row count, or an unreadable or incomplete
+    table is not verified.
+    """
+    path = Path(path)
+    content = path.read_bytes() if path.exists() else b""
+    try:
+        status = json.loads(candidate_master_status_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = {}
+    status = status if isinstance(status, dict) else {}
+    try:
+        rows = pd.read_csv(path, dtype=str, keep_default_na=False) if content else pd.DataFrame()
+    except ValueError:
+        rows = pd.DataFrame()
+    verified = (
+        bool(content)
+        and status.get("status") in ("fresh", "retained_previous")
+        and status.get("sha256") == hashlib.sha256(content).hexdigest()
+        and status.get("bytes") == len(content) and status.get("rows") == len(rows)
+        and bool(status.get("attempted_at")) and (rows.empty or bool(status.get("observed_at")))
+        and set(CANDIDATE_MASTER_EVIDENCE) <= set(rows.columns)
+    )
+    return content, rows, status, verified
+
+
 def write_candidate_us_master(path, security_master, registry, unranked_master, *, attempted_at, error=""):
-    """Save fresh identity rows, or record that a failed download left the previous file in place."""
+    """Save fresh identity rows, or record that a failed download left a verified file in place.
+
+    After a failed download an unverified file and its status stay untouched: hashing the current
+    bytes again would certify a damaged file and lose the hash that could still verify a restore.
+    """
     path, status_path = Path(path), candidate_master_status_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = security_master is not None and not security_master.empty
@@ -418,42 +457,49 @@ def write_candidate_us_master(path, security_master, registry, unranked_master, 
         rows["source_url"] = rows.listing_exchange.map(us_security_master_url)
         rows["observed_at"] = attempted_at
         rows.to_csv(path, index=False)
-    saved = pd.read_csv(path, dtype=str, keep_default_na=False) if path.exists() else pd.DataFrame()
-    observed = sorted(set(saved.get("observed_at", pd.Series(dtype=str))) - {""})
-    content = path.read_bytes() if path.exists() else b""
+        content = path.read_bytes()
+    else:
+        content, rows, previous, verified = _load_candidate_us_master(path)
+        if not verified and (content or previous.get("sha256")):
+            return
+    observed = sorted(set(rows.get("observed_at", pd.Series(dtype=str))) - {""})
     status_path.write_text(json.dumps({
         "status": "fresh" if fresh else "retained_previous" if content else "unavailable",
         "attempted_at": attempted_at, "observed_at": observed[-1] if observed else "",
-        "rows": len(saved), "sha256": hashlib.sha256(content).hexdigest() if content else "",
+        "rows": len(rows), "sha256": hashlib.sha256(content).hexdigest() if content else "",
         "bytes": len(content),
-        "source_urls": sorted(set(saved.get("source_url", pd.Series(dtype=str))) - {""}),
+        "source_urls": sorted(set(rows.get("source_url", pd.Series(dtype=str))) - {""}),
         "error": "" if fresh else error,
     }, indent=2) + "\n", encoding="utf-8")
 
 
 def read_candidate_us_master(path):
-    """Saved rows with their provenance attached, plus the file-level evidence; (None, {}) if absent."""
-    path, status_path = Path(path), candidate_master_status_path(path)
+    """Saved rows with their provenance attached, plus the file-level evidence; (None, {}) if absent.
+
+    Only rows marked fresh or retained_previous may support an identity. A row of an unverified
+    file, or one missing a required evidence field, is marked unverified.
+    """
+    path = Path(path)
     if not path.exists():
         return None, {}
-    content = path.read_bytes()
-    rows = pd.read_csv(path, dtype=str, keep_default_na=False)
-    try:
-        status = json.loads(status_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        status = {}
+    content, rows, status, verified = _load_candidate_us_master(path)
     digest = hashlib.sha256(content).hexdigest()
-    matches = status.get("sha256") == digest
     evidence = {
         "file": path.name, "sha256": digest, "bytes": len(content),
-        # A status that does not describe these exact bytes says nothing about their freshness.
-        "collection_status": status.get("status", "unverified") if matches else "unverified",
-        "last_attempt_at": status.get("attempted_at", "") if matches else "",
-        "observed_at": status.get("observed_at", "") if matches else "",
+        "collection_status": status["status"] if verified else "unverified",
+        "last_attempt_at": status.get("attempted_at", "") if verified else "",
+        "observed_at": status.get("observed_at", "") if verified else "",
         "source_urls": sorted(set(rows.get("source_url", pd.Series(dtype=str))) - {""}),
-        "error": status.get("error", "") if matches else "",
+        "error": status.get("error", "") if verified else "",
     }
+    for column in CANDIDATE_MASTER_EVIDENCE:
+        if column not in rows:
+            rows[column] = ""
+    complete = rows[list(CANDIDATE_MASTER_EVIDENCE)].apply(lambda values: values.str.strip().ne("")).all(axis=1)
+    official = rows.source_url.eq(rows.listing_exchange.map(
+        lambda venue: us_security_master_url(venue) if venue in ("NAS", "NYS", "AMS") else None))
     rows["collection_status"] = evidence["collection_status"]
+    rows.loc[~(complete & official), "collection_status"] = "unverified"
     rows["source_sha256"] = digest
     rows["source_bytes"] = str(len(content))
     return rows, evidence

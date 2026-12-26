@@ -45,6 +45,14 @@ def _cut_ranking_name(record, kis_name):
             and str(kis_name).strip().upper().startswith(name))
 
 
+def unverified_candidate_symbols(candidate_master):
+    """Symbols whose saved KIS master row cannot be verified."""
+    if candidate_master is None or "collection_status" not in candidate_master:
+        return set()
+    rows = candidate_master[candidate_master.collection_status.eq("unverified")]
+    return set(rows.symbol.fillna("").astype(str).str.strip().str.upper()) - {""}
+
+
 def with_candidate_master(registry, master, candidate_master):
     """Add the saved KIS master rows of candidates that the unranked inventory leaves out.
 
@@ -54,6 +62,8 @@ def with_candidate_master(registry, master, candidate_master):
     does not match the registered issuer may be a reused ticker: it is marked as a conflict, which
     also keeps the older ranking discovery from answering instead. A depositary receipt keeps its
     separate review: a clean row changes nothing there, only a conflicting one is added.
+    Unverified rows never support an identity: they are added only when they show a conflict, so
+    another saved path cannot pass over it; otherwise the symbol is judged without them.
     """
     if candidate_master is None or candidate_master.empty:
         return master
@@ -65,7 +75,8 @@ def with_candidate_master(registry, master, candidate_master):
     rows["symbol"] = clean(rows.symbol)
     rows["listing_exchange"] = clean(rows.listing_exchange)
     saved = set(zip(clean(master.listing_exchange), clean(master.symbol)))
-    used, conflicts, sources, receipts = [], [], [], {}
+    used, conflicts, sources, guarded = [], [], [], {}
+    unverified = unverified_candidate_symbols(candidate_master)
     for row in rows.to_dict("records"):
         record = records.get(row["symbol"])
         if record is None or (row["listing_exchange"], row["symbol"]) in saved:
@@ -84,17 +95,20 @@ def with_candidate_master(registry, master, candidate_master):
         used.append(True)
         conflicts.append("" if matched else "Y")
         sources.append(listing[2] if reviewed else "")
-        if "adr" in record.get("instrument_type", "").lower():
-            receipts.setdefault(row["symbol"], []).append(
-                not matched or row["listing_exchange"] != record["exchange"]
-                or str(row.get("master_security_type", "")).strip() != "2")
-    # A depositary receipt keeps its separate review: its rows are used only to expose a conflict.
+        if "adr" in record.get("instrument_type", "").lower() or row["symbol"] in unverified:
+            # A blank field is missing evidence, not a conflict.
+            kind = str(row.get("master_security_type", "")).strip()
+            guarded.setdefault(row["symbol"], []).append(
+                bool(row["english_name"].strip()) and not matched
+                or row["listing_exchange"] not in ("", record["exchange"])
+                or kind not in ("", "2"))
+    # Depositary receipts (separate review) and unverified rows are used only to expose a conflict.
     counts = clean(master.symbol).value_counts()
-    clean_receipts = {symbol for symbol, found in receipts.items()
-                      if not any(found) and len(found) + counts.get(symbol, 0) == 1}
+    silent = {symbol for symbol, found in guarded.items()
+              if not any(found) and len(found) + counts.get(symbol, 0) == 1}
     rows = rows[used].assign(issuer_conflict=conflicts, reviewed_source=sources,
                              evidence_source=CANDIDATE_MASTER_NAME)
-    rows = rows[~rows.symbol.isin(clean_receipts)]
+    rows = rows[~rows.symbol.isin(silent)]
     return pd.concat([master, rows], ignore_index=True).fillna("") if not rows.empty else master
 
 
@@ -225,7 +239,9 @@ def build_report(data: Path, as_of: str):
     candidate_master, candidate_evidence = read_candidate_us_master(data / CANDIDATE_MASTER_NAME)
     before = {r["symbol"]: r for r in assess_candidates(registry, master, dims)}
     rows = assess_candidates(registry, with_candidate_master(registry, master, candidate_master), dims)
+    unverified = unverified_candidate_symbols(candidate_master)
     for row in rows:
+        row["candidate_master_unverified"] = row["symbol"] in unverified
         previous = before[row["symbol"]]
         row["identity_basis_without_candidate_master"] = previous["identity_basis"]
         row["review_reasons_without_candidate_master"] = previous["review_reasons"]

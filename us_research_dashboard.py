@@ -16,7 +16,7 @@ from nasdaq_local_csv_review import read_table
 from nasdaq_single_source import mapping_packets
 from us_etf_subindustry_review import find_etf_alternative, verified_specialist_etf
 from stage_engine import relative_return_difference, volume_confirmation
-from us_kis_evidence_readiness import assess_candidates, with_candidate_master
+from us_kis_evidence_readiness import assess_candidates, unverified_candidate_symbols, with_candidate_master
 from us_listing_events import (
     apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end, trim_reused_history,
 )
@@ -143,6 +143,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
     before = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     master = with_candidate_master(us, master, candidate_master)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
+    unverified = unverified_candidate_symbols(candidate_master)
     packets = {}
     if raw is not None:
         verified_dates(raw, receipt, now)
@@ -224,6 +225,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             row["previous_listing"] and identity["identity_basis"] == "missing_kis_master")
         if not identity_pass:
             reasons.append("kis_identity_review_required")
+            if symbol in unverified:
+                reasons.append("kis_candidate_master_unverified")
         # A blank sector ETF is "not linked" (market-only RS); an assigned one must be valid.
         # A proposed ETF rejected for conflicting or invalid metadata is a data problem, not "not linked".
         if not mapping["sector_benchmark"] and LINK_ERRORS.intersection(packet.get("mapping_reasons") or ()):
@@ -267,6 +270,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
                           if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
             **identity_provenance(identity, before[symbol]),
+            "identity_candidate_master_unverified": symbol in unverified,
             "previous_listing": row["previous_listing"],
             "listing_transfer_pending": symbol in unverified_transfers, "quote_carried": symbol in carried_quotes,
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],

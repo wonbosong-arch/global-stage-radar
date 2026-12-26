@@ -34,8 +34,13 @@ discovery가 답하던 경우에만 현재 행을 대조한다. 거래소 불일
 
 출처: 각 행의 `source_url`·`observed_at`과 `us_candidate_kis_master_status.json`의
 `status`(`fresh`/`retained_previous`/`unavailable`), 시도 시각, SHA256, 크기를 감사와
-연구 report에 같은 값으로 남긴다(상태 파일이 내용과 다르면 `unverified`). 다운로드가
-실패하면 직전 파일을 유지하고 `retained_previous`로 표시한다. 감사는 `master_rows`와
+연구 report에 같은 값으로 남긴다. 상태 파일이 없거나 형식이 틀리거나, SHA256·크기·행 수가
+내용과 다르거나, 필수 열이 없으면 `unverified`다. 필수 근거 필드가 비었거나 KIS 공식 URL이
+아닌 행도 `unverified`다. `unverified` 행은 신원 해제 근거로 쓰지 않는다. 명시적 충돌이 있으면
+보류하고, 없으면 unranked·랭킹 근거만으로 판정하며 그것도 없으면
+`kis_candidate_master_unverified`로 보류한다. 다운로드가 실패하면 검증된 직전 파일만
+`retained_previous`로 표시한다. 검증되지 않은 파일과 상태는 다시 해시하거나 덮어쓰지 않고,
+정상 다운로드가 새로 저장할 때 다시 평가한다. 감사는 `master_rows`와
 `*_without_candidate_master`, 연구 report는 `identity_*`·`identity_*_before` 열에
 사용 행과 적용 전후 사유를 남긴다. Site 데이터의 `hold_reason`은 보류 사유 코드다.
 

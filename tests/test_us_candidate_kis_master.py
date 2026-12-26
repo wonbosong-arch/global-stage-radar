@@ -265,3 +265,157 @@ def test_audit_cli_runs_with_a_twice_registered_symbol(tmp_path):
     assert audit["candidate_master"]["sha256"] == digest
     held = [r for r in audit["candidates"] if r["symbol"] == "CSCO"]
     assert len(held) == 2 and all("duplicate_ticker_or_master" in r["review_reasons"] for r in held)
+
+
+def write_saved(path, rows=None):
+    write_candidate_us_master(path, master() if rows is None else rows, registry(), master().iloc[:0],
+                              attempted_at="2026-12-25T00:00:00+00:00")
+    return path.with_name(path.stem + "_status.json")
+
+
+def fail_download(path):
+    write_candidate_us_master(path, master().iloc[:0], registry(), master().iloc[:0],
+                              attempted_at="2026-12-26T00:00:00+00:00", error="down")
+
+
+def edit_status(status_path, **changes):
+    status = {**json.loads(status_path.read_text(encoding="utf-8")), **changes}
+    status_path.write_text(json.dumps({k: v for k, v in status.items() if v is not None}), encoding="utf-8")
+
+
+DAMAGE = {
+    "edited_row": lambda path, status: path.write_bytes(path.read_bytes().replace(b"2026-12-25", b"2026-12-24")),
+    "status_missing": lambda path, status: status.unlink(),
+    "status_not_json": lambda path, status: status.write_text("{", encoding="utf-8"),
+    "status_not_object": lambda path, status: status.write_text("[]", encoding="utf-8"),
+    "status_unknown": lambda path, status: edit_status(status, status="ok"),
+    "status_hash": lambda path, status: edit_status(status, sha256="0" * 64),
+    "status_rows": lambda path, status: edit_status(status, rows=2),
+    "status_bytes": lambda path, status: edit_status(status, bytes=None),
+    "status_observed": lambda path, status: edit_status(status, observed_at=""),
+    "table_unreadable": lambda path, status: path.write_bytes(b""),
+}
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_unverified_file_never_releases_and_is_never_certified_again(tmp_path, damage):
+    path = tmp_path / "us_candidate_kis_master.csv"
+    status = write_saved(path)
+    DAMAGE[damage](path, status)
+    before = path.read_bytes(), status.read_bytes() if status.exists() else None
+
+    def check():
+        rows, evidence = read_candidate_us_master(path)
+        assert evidence["collection_status"] == "unverified"
+        row = identity(registry(), rows)
+        assert row["identity_basis"] != "kis_master_consistent"
+        # The saved ranking discovery path keeps working without these rows.
+        assert identity(ranked_discovery(), rows)["identity_basis"] == "kis_master_consistent"
+
+    check()
+    fail_download(path)
+    assert (path.read_bytes(), status.read_bytes() if status.exists() else None) == before
+    check()
+    # Only a normal download makes the evidence usable again.
+    write_saved(path)
+    rows, evidence = read_candidate_us_master(path)
+    assert evidence["collection_status"] == "fresh"
+    assert identity(registry(), rows)["identity_basis"] == "kis_master_consistent"
+
+
+def test_verified_previous_file_is_retained_and_a_lost_file_keeps_its_hash(tmp_path):
+    path = tmp_path / "us_candidate_kis_master.csv"
+    status = write_saved(path)
+    saved = path.read_bytes()
+    for _ in range(2):
+        fail_download(path)
+        rows, evidence = read_candidate_us_master(path)
+        assert evidence["collection_status"] == "retained_previous" and path.read_bytes() == saved
+        assert identity(registry(), rows)["identity_basis"] == "kis_master_consistent"
+    recorded = status.read_bytes()
+    path.unlink()
+    fail_download(path)
+    assert status.read_bytes() == recorded
+    path.write_bytes(saved)
+    assert read_candidate_us_master(path)[1]["collection_status"] == "retained_previous"
+
+
+@pytest.mark.parametrize("column", [
+    "english_name", "master_security_type", "master_dr_flag", "listing_exchange", "source_url", "observed_at"])
+def test_row_missing_required_evidence_is_held(tmp_path, column):
+    path = tmp_path / "us_candidate_kis_master.csv"
+    status = write_saved(path)
+    rows = pd.read_csv(path, dtype=str, keep_default_na=False)
+    # A status that describes the bytes does not make an incomplete row usable.
+    for frame in (rows.assign(**{column: ""}), rows.drop(columns=column)):
+        frame.to_csv(path, index=False)
+        content = path.read_bytes()
+        edit_status(status, sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))
+        saved, _ = read_candidate_us_master(path)
+        assert saved.collection_status.tolist() == ["unverified"]
+        row = identity(registry(), saved)
+        assert row["identity_basis"] == "missing_kis_master" and not row["review_reasons"]
+        assert identity(ranked_discovery(), saved)["identity_basis"] == "kis_master_consistent"
+
+
+def test_edited_row_neither_releases_a_held_name_nor_passes_the_ranking_discovery(tmp_path):
+    path = tmp_path / "us_candidate_kis_master.csv"
+    write_saved(path, master(name="OTHER HOLDINGS INC"))
+    path.write_bytes(path.read_bytes().replace(b"OTHER HOLDINGS INC", b"CISCO SYSTEMS INC"))
+    assert identity(registry(), read_candidate_us_master(path)[0])["identity_basis"] == "missing_kis_master"
+    write_saved(path)
+    path.write_bytes(path.read_bytes().replace(b"CISCO SYSTEMS INC", b"OTHER HOLDINGS INC"))
+    row = identity(ranked_discovery(), read_candidate_us_master(path)[0])
+    assert row["review_reasons"] == ["registry_master_issuer_conflict"]
+
+
+def test_unverified_conflict_is_not_passed_by_the_ranking_discovery(tmp_path):
+    path = tmp_path / "us_candidate_kis_master.csv"
+    for extra, reason in (
+        (master(name="OTHER HOLDINGS INC"), "registry_master_issuer_conflict"),
+        (master(exchange="NYS"), "exchange_conflict"),
+        (master(kind="3"), "security_type_unknown_or_non_stock"),
+        (pd.concat([master(), master(exchange="NYS")]), "duplicate_ticker_or_master"),
+    ):
+        status = write_saved(path, extra)
+        status.unlink()
+        rows, _ = read_candidate_us_master(path)
+        row = identity(ranked_discovery(), rows)
+        assert row["identity_basis"] == "review_needed" and reason in row["review_reasons"], reason
+
+
+def test_audit_cli_and_research_hold_the_same_unverified_rows(tmp_path, monkeypatch):
+    parts = list(inputs())
+    saved = parts[1]
+    name = parts[0].set_index("symbol").loc["TESTA", "name"]
+    extra = saved[saved.symbol.eq("TESTA")].assign(english_name=name).drop(columns="market_cap_usd")
+    parts[1] = saved[saved.symbol.ne("TESTA")]
+    data = tmp_path / "data"
+    data.mkdir()
+    for filename, frame in zip(INPUT_FILES, parts):
+        frame.to_csv(data / filename, index=False)
+    pd.DataFrame(columns=["symbol"]).to_csv(data / INPUT_FILES[-1], index=False)
+    path = data / "us_candidate_kis_master.csv"
+    write_candidate_us_master(path, extra, parts[0], parts[1], attempted_at="2026-10-23T00:00:00+00:00")
+    monkeypatch.setattr(us_research_snapshot, "cache_path", lambda *a, **k: tmp_path / "cache.zip")
+    monkeypatch.setattr(us_kis_evidence_readiness, "build_audit", lambda *a, **k: {
+        "candidate_dimensions": [], "input_files": {}, "actual_bridge": {}})
+
+    def judged():
+        research, _ = us_research_snapshot.load_or_build(
+            data, us_research_snapshot.input_versions(data), None, None, "2026-10-24", "2026-10-23", NOW)
+        audit = us_kis_evidence_readiness.build_report(data, "2026-10-24")
+        row = next(r for r in audit["candidates"] if r["symbol"] == "TESTA")
+        found = research.set_index("symbol").loc["TESTA"]
+        assert found.identity_basis == row["identity_basis"]
+        assert found.identity_candidate_master_unverified == row["candidate_master_unverified"]
+        return found, audit["candidate_master"]["collection_status"]
+
+    found, state = judged()
+    assert state == "fresh" and found.identity_basis == "kis_master_consistent"
+    assert not found.identity_candidate_master_unverified
+    path.write_bytes(path.read_bytes() + b"\n")
+    found, state = judged()
+    assert state == "unverified" and not found.research_eligible and not found.stage2_candidate
+    assert "kis_identity_review_required" in found.review_note
+    assert "kis_candidate_master_unverified" in found.review_note
