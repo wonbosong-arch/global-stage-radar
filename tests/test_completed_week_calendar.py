@@ -3,7 +3,6 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-import pytest
 
 from china_stock_research import china_research_stocks
 from china_market_explorer import _history, mainland_session
@@ -35,13 +34,19 @@ def last_week(frame, as_of, calendar):
     return str(weekly_bars(frame, as_of_date=as_of, calendar_name=calendar, min_bars=1).date.iloc[-1].date())
 
 
-@pytest.mark.parametrize("week,sessions,as_of_days", [
+HOLIDAY_WEEKS = (
     ("2026-12-25", CHRISTMAS, ("2026-12-26", "2026-12-27", "2026-12-28", "2026-12-29", "2027-01-01")),
     ("2027-01-01", NEW_YEAR, ("2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05", "2027-01-08")),
-])
-@pytest.mark.parametrize("calendar", list(CHRISTMAS))
-def test_holiday_week_keeps_one_id_and_the_actual_last_close(week, sessions, as_of_days, calendar):
-    last = sessions[calendar]
+)
+
+
+def test_holiday_week_keeps_one_id_and_the_actual_last_close():
+    for week, sessions, as_of_days in HOLIDAY_WEEKS:
+        for calendar, last in sessions.items():
+            check_holiday_week(week, last, as_of_days, calendar)
+
+
+def check_holiday_week(week, last, as_of_days, calendar):
     assert str(week_sessions(calendar, week)[-1].date()) == last
     frame = bars(calendar, last)
     for as_of in as_of_days:  # the weekend, and following days before any new close is saved
@@ -51,11 +56,11 @@ def test_holiday_week_keeps_one_id_and_the_actual_last_close(week, sessions, as_
     assert str(frame.date.max().date()) == last
 
 
-@pytest.mark.parametrize("calendar,last", list(NEW_YEAR.items()))
-def test_holiday_week_missing_its_last_session_stays_incomplete(calendar, last):
-    frame = bars(calendar, last, drop=[last])
-    for as_of in ("2027-01-02", "2027-01-05"):
-        assert last_week(frame, as_of, calendar) == "2026-12-25"
+def test_holiday_week_missing_its_last_session_stays_incomplete():
+    for calendar, last in NEW_YEAR.items():
+        frame = bars(calendar, last, drop=[last])
+        for as_of in ("2027-01-02", "2027-01-05"):
+            assert last_week(frame, as_of, calendar) == "2026-12-25", (calendar, as_of)
 
 
 def test_normal_week_stays_incomplete_until_its_friday_close():
@@ -91,19 +96,26 @@ def test_every_market_changes_week_at_the_same_moment():
     assert weekly_as_of(datetime(2026, 12, 19, 0, 12)) == date(2026, 12, 18)  # naive means KST
 
 
-@pytest.mark.parametrize("moment,week", [
+CHINA_MOMENTS = (
     (datetime(2026, 12, 26, 0, 12, tzinfo=KST), "2026-12-18"),
     (datetime(2026, 12, 26, 9, 30, tzinfo=KST), "2026-12-25"),
     (datetime(2027, 1, 2, 0, 12, tzinfo=KST), "2026-12-25"),
     (datetime(2027, 1, 2, 9, 30, tzinfo=KST), "2027-01-01"),
     (datetime(2027, 1, 4, 9, 30, tzinfo=KST), "2027-01-01"),
-])
-def test_china_and_hong_kong_stocks_share_the_benchmark_week(monkeypatch, moment, week):
+)
+
+
+def test_china_and_hong_kong_stocks_share_the_benchmark_week(monkeypatch):
+    monkeypatch.setattr("china_stock_research.tradable", lambda roster: roster["members"])
+    for moment, week in CHINA_MOMENTS:
+        check_china_week(moment, week)
+
+
+def check_china_week(moment, week):
     members = [
         {"exchange": exchange, "symbol": symbol, "name": symbol, "sector_etfs": [], "industry": "x",
          "kis_master": True, "index": index}
         for exchange, symbol, index in (("SHS", "600000", "CSI 800"), ("HKS", "00700", "HSCI"))]
-    monkeypatch.setattr("china_stock_research.tradable", lambda roster: roster["members"])
     ends = {"SHS": mainland_session(moment), "HKS": completed_session(moment)}
     prices = pd.concat([
         bars("XSHG", ends["SHS"], symbol="600000").assign(exchange="SHS"),
