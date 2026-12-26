@@ -20,6 +20,7 @@ def saved_chart_expectations(data):
         read('stock_universe_candidates.csv'), read('unranked_us_stock_master.csv'),
         read('monitoring_universe.csv'), pending, active, read('provisional_candidate_stage_report.csv'),
         supplement=read('yahoo_market_cap_supplement.csv'),
+        candidate_master=read('us_candidate_kis_master.csv'),
         as_of=as_of, now=(as_of + pd.Timedelta(hours=6)).tz_localize('UTC'),
     )
     # Ended listings keep their history but leave every current list.
