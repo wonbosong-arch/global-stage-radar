@@ -22,6 +22,16 @@ partial unranked master에 없는 종목은 상장폐지로 판단하지 않는�
 파일 SHA256과 크기, 평가일, 후보별 사용 source와 판정을 JSON에 남긴다.
 마스터 관측일이 없는 경우 날짜를 만들어 기록하지 않는다.
 
+미국 연구 화면은 여기에 `us_candidate_kis_master.csv`를 더한다(2026-12-26, #482).
+unranked 마스터는 시총 랭킹에 나온 종목을 제외하므로, 랭킹에 나오기 전에
+등록된 후보는 두 증거 어디에도 없었다. 후보 수집이 KIS 마스터에서 이런 미국
+후보의 모든 거래소·유형 행을 저장한다. 등록 발행사명과 KIS 영문명이 같지
+않으면 사용하지 않는다(티커 재사용 대비; SEC 검토 목록의 KIS 약칭 4개만
+`REVIEWED_KIS_NAMES`로 인정). ADR 후보는 별도 검토를 유지한다. 거래소 불일치·
+펀드/비보통주 징후·중복은 기존대로 보류한다. 마스터에서 사라진 종목은 다음
+수집에서 파일에서도 빠지며, 다운로드가 실패하면 직전 파일을 유지한다.
+Site 데이터의 `hold_reason`은 미국 연구 종목의 보류 사유 코드다.
+
 정상 KIS 근거는 `kis_master_consistent`라는 **오프라인 근거 상태**다.
 `identity_status=verified`로 기록하지 않는다. 유효 가격은
 `stored_valid_prices`이며 `provider_status=supported`와 별개다.

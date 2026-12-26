@@ -15,6 +15,45 @@ import pandas as pd
 
 from audit_us_stage_readiness import build_audit
 from kis_universe import normalize_market_cap_candidates
+from us_listing_status import same_issuer
+
+# KIS abbreviates these issuer names. Each pair is bound to the SEC-reviewed listing of the same
+# venue and ticker in us_research_chart_identity; any other KIS name stays held.
+REVIEWED_KIS_NAMES = {
+    ("NYS", "IBM"): "INTERNATIONAL BUS MACH CORP",
+    ("NYS", "MCD"): "MCDONALD S CORPORATION",
+    ("NAS", "PLTR"): "PALANTIR TECH INC",
+    ("NYS", "TJX"): "TJX COS INC",
+}
+
+
+def with_candidate_master(registry, master, candidate_master):
+    """Add the saved KIS master rows of candidates that the unranked inventory leaves out.
+
+    The unranked inventory drops every symbol in the market-cap ranking, so a candidate registered
+    before it ranked has no KIS identity evidence in either file. A symbol the inventory already
+    holds keeps only those rows. A KIS name that does not match the registered issuer may be a
+    reused ticker, so its rows are not used and the candidate stays held. Depositary receipts keep
+    their separate review. Venue, type and fund checks then run unchanged in assess_candidates.
+    """
+    if candidate_master is None or candidate_master.empty:
+        return master
+    clean = lambda values: values.fillna("").astype(str).str.strip().str.upper()
+    kinds = registry.get("instrument_type", pd.Series("", index=registry.index)).fillna("").astype(str)
+    registry = registry[~kinds.str.lower().str.contains("adr")]
+    issuers = dict(zip(clean(registry.symbol), registry.name))
+    rows = candidate_master.copy()
+    rows["symbol"] = clean(rows.symbol)
+    rows = rows[rows.symbol.isin(issuers) & ~rows.symbol.isin(clean(master.symbol))]
+    named = [
+        same_issuer(issuers[row.symbol], row.english_name)
+        or REVIEWED_KIS_NAMES.get((row.listing_exchange, row.symbol)) == row.english_name
+        for row in rows.itertuples()
+    ]
+    # One mismatched row holds the whole symbol: a second venue must not be resolved by name.
+    mismatched = set(rows.symbol[[not value for value in named]])
+    rows = rows[~rows.symbol.isin(mismatched)]
+    return pd.concat([master, rows], ignore_index=True).fillna("") if not rows.empty else master
 
 
 def assess_candidates(registry, master, dimensions):

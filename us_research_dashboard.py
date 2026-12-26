@@ -16,7 +16,7 @@ from nasdaq_local_csv_review import read_table
 from nasdaq_single_source import mapping_packets
 from us_etf_subindustry_review import find_etf_alternative, verified_specialist_etf
 from stage_engine import relative_return_difference, volume_confirmation
-from us_kis_evidence_readiness import assess_candidates
+from us_kis_evidence_readiness import assess_candidates, with_candidate_master
 from us_listing_events import (
     apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end, trim_reused_history,
 )
@@ -111,7 +111,7 @@ def size_screen(row, master_rows, supplement_rows=None):
 
 def build_research(registry, master, universe, candidate_prices, active_prices,
                    existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None,
-                   include_study=False, completed_week=False):
+                   include_study=False, completed_week=False, candidate_master=None):
     """Return report + chart prices. Every row stays pending and read-only."""
     now = now or datetime.now(timezone.utc)
     as_of = pd.Timestamp(as_of or now.date()).normalize()
@@ -123,6 +123,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         supplement = supplement.loc[~observed.gt(now)]
     registry = apply_listing_transfers(registry, as_of.date())
     us, existing_report, held = research_identities(registry, existing_report)
+    master = with_candidate_master(us, master, candidate_master)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     packets = {}
     if raw is not None:

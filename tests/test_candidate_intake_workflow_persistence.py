@@ -28,7 +28,7 @@ def test_intake_throttle_survives_workflow_publish_and_clean_checkout(tmp_path):
     (first / 'data').mkdir()
     state = first / 'data/large_cap_review_intake_status.json'
     state.write_text(json.dumps({'last_intake_date_kst': '2026-10-27'}))
-    for filename in ('stock_universe_candidates.csv', 'unranked_us_stock_master.csv',
+    for filename in ('stock_universe_candidates.csv', 'unranked_us_stock_master.csv', 'us_candidate_kis_master.csv',
                      'monitoring_universe.csv', 'yahoo_large_cap_candidate_review.csv'):
         (first / 'data' / filename).write_text('symbol\nEXISTING\n')
     (first / 'data/candidate_collection_status.json').write_text('{}')

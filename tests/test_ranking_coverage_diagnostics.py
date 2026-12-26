@@ -22,6 +22,7 @@ class RankingCoverageDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(collector, "ROOT", Path(tmp)), \
                 patch.object(collector, "UNRANKED_US_MASTER_PATH", Path(tmp) / "master.csv"), \
+                patch.object(collector, "CANDIDATE_US_MASTER_PATH", Path(tmp) / "candidate_master.csv"), \
                 patch.object(collector, "fetch_us_security_master", return_value=master), \
                 patch.object(collector, "fetch_us_market_cap_candidates", side_effect=lambda *a, **k: raw.copy()), \
                 patch.object(collector, "fetch_korea_market_cap_candidates", return_value=pd.DataFrame()), \

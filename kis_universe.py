@@ -377,6 +377,22 @@ def build_unranked_us_stock_master(security_master, ranking_candidates):
     ).sort_values(["listing_exchange", "symbol"]).reset_index(drop=True)
 
 
+def build_candidate_us_master(security_master, registry, unranked_master):
+    """Full KIS master rows (every venue and type) for US candidates the unranked inventory lacks."""
+    columns = [
+        "listing_exchange", "symbol", "english_name", "korean_name",
+        "master_security_type", "master_dr_flag", "master_dr_country_code",
+    ]
+    master = security_master.reindex(columns=columns).astype(object).fillna("").astype(str)
+    master["symbol"] = master.symbol.str.strip().str.upper()
+    us = registry[registry.exchange.astype(str).str.strip().str.upper().isin(["NAS", "NYS", "AMS"])]
+    wanted = set(us.symbol.astype(str).str.strip().str.upper()) - {""}
+    if not unranked_master.empty:
+        wanted -= set(unranked_master.symbol.astype(str).str.strip().str.upper())
+    return master[master.symbol.isin(wanted)].drop_duplicates().sort_values(
+        ["symbol", "listing_exchange"]).reset_index(drop=True)
+
+
 def fetch_us_security_master(exchanges=("NAS", "NYS", "AMS"), timeout: float = 20.0) -> pd.DataFrame:
     """Download KIS public US symbol masters; security_type 2=stock, 3=ETP, 4=warrant."""
     frames = []
