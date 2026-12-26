@@ -277,3 +277,13 @@ def test_missing_sector_benchmark_and_short_history_are_told_apart():
     rows.append(stock("NEW", "NAS", "United States", None, bench="SPY", daily="2026-12-24"))
     new = completed_week_coverage(rows, date(2026, 12, 25))["United States"]
     assert (new["state"], new["short_history"], new["stale"]) == ("complete", 1, 0)
+
+
+def test_frozen_operating_copy_does_not_hide_the_current_sector_benchmark():
+    week = "2026-12-25T00:00:00"
+    frozen = stock("512760", "SHS", "China", "2026-10-23T00:00:00", kind="sector_etf") | {"scope": "operating"}
+    rows = [stock("600000", "SHS", "중국 본토", week, bench="510300", sector="512760"),
+            stock("510300", "SHS", "중국 본토", week, kind="market_etf"), frozen,
+            stock("512760", "SHS", "중국 본토", week, kind="research_sector_etf")]
+    assert completed_week_coverage(rows, date(2026, 12, 25))["중국 본토"]["state"] == "complete"
+    assert completed_week_coverage(rows[:3], date(2026, 12, 25))["중국 본토"]["sector_benchmarks_behind"] == ["512760"]
