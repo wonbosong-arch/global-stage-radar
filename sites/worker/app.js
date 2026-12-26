@@ -1198,7 +1198,7 @@ function overview() {
   leaders.append(leadershipCard("주도력 강화 업종", dash.leadership.strengthening, info + "현재 Stage 2이면서 백분위가 오른 업종입니다."),
     leadershipCard("주도력 약화 업종", dash.leadership.weakening, info + "직전 주 Stage 2였고 백분위가 내린 업종입니다."));
   const flows = div("dash-pair");
-  flows.append(flowCard("Stage 2 신규 진입", "entries", dash), flowCard("Stage 2 이탈", "exits", dash));
+  flows.append(flowCard("Stage 2 진입", "entries", dash), flowCard("Stage 2 이탈", "exits", dash));
   node.append(kpis, globalSectorCard(dash.global_sectors), marketCard(dash.market_table), tools, leaders, flows);
   return node;
 }
