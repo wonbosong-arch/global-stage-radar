@@ -159,6 +159,12 @@ class BearReboundTest(unittest.TestCase):
                          [73, 39, 12, -14.9, 4, 172.0])
         self.assertEqual(strategy_history.summarize(strategy_history.fixed_trades("us"))["count"], 24)
 
+    def test_us_record_keeps_fixed_trades_until_the_stored_bars_are_unadjusted(self):
+        own = [{"buy": "2008-10-07", "sell": "2008-10-09", "kind": "이격도", "weight_pct": 40, "return_pct": -7.0}]
+        history = strategy_history.rebound_history("us", own, "2008-08-21", "2026-12-24")
+        self.assertEqual(history["fixed_before"], "2013-01-01")
+        self.assertEqual(history["trades"], [trade for trade in strategy_history.fixed_trades("us") if trade["buy"] < "2013-01-01"])
+
     def test_own_trades_replace_the_fixed_ones_only_where_the_replay_reaches(self):
         own = [{"buy": "2011-01-03", "sell": "2011-02-01", "kind": "이격도", "weight_pct": 25, "return_pct": 1.0}]
         history = strategy_history.rebound_history("kr", own, "2010-06-01", "2026-12-24")

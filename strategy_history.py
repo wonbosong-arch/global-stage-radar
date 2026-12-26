@@ -1,15 +1,17 @@
 """Fixed past results for the 「하락장」 screen (docs/strategy-bear-market.md).
 
 Rule replays on past prices, not real trades. The owner's research session supplied
-them with data through 2026-12-10. GSR's own stored bars replace the rebound trades
-bought from 2008; the earlier ones cannot be recomputed here.
+them with data through 2026-12-10. GSR's own stored bars replace the later rebound
+trades (from 2008 in Korea, 2013 in the US); the earlier ones cannot be recomputed from them.
 """
 from __future__ import annotations
 
 from datetime import date
 
 THROUGH = "2026-12-10"
-GSR_FROM = "2008-01-01"
+# First buy date from which GSR's stored bars replace the fixed trades. KIS SPY bars before
+# late 2012 are dividend-adjusted even when asked unadjusted, so they cannot replay the rule.
+GSR_FROM = {"kr": "2008-01-01", "us": "2013-01-01"}
 # buy~sell (YYMMDD), signal+weight (이=이격도, 2=20일선 돌파, 신=신저가 멈춤), return %
 KOREA_REBOUND = """
 960802~960805 225 -2.0/960930~961007 225 -2.7/961221~961224 225 -2.6/970111~970129 225 +0.2
@@ -111,7 +113,7 @@ def crash_history(replayed):
 
 def rebound_history(market, computed, first_day, as_of):
     """Fixed trades before GSR's own replay can start, then the replayed ones."""
-    cutoff = max(GSR_FROM, first_day)
+    cutoff = max(GSR_FROM[market], first_day)
     trades = [trade for trade in fixed_trades(market) if trade["buy"] < cutoff]
     trades += [trade for trade in computed if trade["buy"] >= cutoff]
     return {"from": RECORDS[market][1], "through": as_of, "fixed_before": cutoff,
