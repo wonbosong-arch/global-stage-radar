@@ -5,6 +5,7 @@ import math
 import os
 import time
 from datetime import datetime, timezone
+from hashlib import file_digest
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -244,6 +245,10 @@ def main() -> int:
     }
     requested_symbols = set(collection_state) - listing_exclusions.keys()
     completed = completed_symbols(previous_status, scheduled_slot) & set(previous["symbol"])
+    # Set by a Korean-only run that found an unverified file: progress saved before it proves nothing.
+    revalidation = previous_status.get("full_revalidation_required")
+    if revalidation and revalidation.get("refetch_slot") != scheduled_slot:
+        completed = set()
     candidates = candidates[~candidates["symbol"].isin(completed)]
     slot = datetime.fromisoformat(scheduled_slot) if scheduled_slot else None
     expected_by_exchange = {
@@ -303,6 +308,14 @@ def main() -> int:
             retryable_errors = [item for item in errors if item["category"] != "unsupported_symbol"]
             if finished and not deferred_symbols and not retryable_errors and completed:
                 completed_slot = scheduled_slot
+                verified = scheduled_slot >= last_completed_slot
+            else:
+                verified = False
+        else:
+            verified = False
+        if revalidation and not verified:
+            status["full_revalidation_required"] = (
+                {**revalidation, "refetch_slot": scheduled_slot} if scheduled_slot else revalidation)
         if completed_slot:
             status["last_completed_scheduled_slot"] = completed_slot
         if deferred_symbols:
@@ -440,6 +453,14 @@ def refresh_domestic(key: str, secret: str) -> int:
     previous = validate_prices(pd.read_csv(PRICES, dtype={"symbol": str}))
     # A digest mismatch must not erase the full collection's rotation and slot history.
     status = read_status(STATUS)
+    # This run rewrites the digest, so first record that the other venues' rows are unverified.
+    with PRICES.open("rb") as handle:
+        saved_digest = file_digest(handle, "sha256").hexdigest()
+    if status.get("snapshot_sha256") != saved_digest:
+        status["full_revalidation_required"] = {
+            "detected_at_utc": started_at.isoformat(), "reason": "snapshot_digest_unverified",
+            "recorded_snapshot_sha256": status.get("snapshot_sha256"),
+        }
     scheduled_slot = os.environ.get("CANDIDATE_SCHEDULED_SLOT", "")
     expected = scheduled_session_date("KRX", datetime.fromisoformat(scheduled_slot)) if scheduled_slot else ""
     record = status.get("domestic_close", {})

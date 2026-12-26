@@ -88,6 +88,8 @@ def candidate_snapshot_covers_slot(
 ) -> bool:
     status = read_status(status_path)
     try:
+        if status.get("full_revalidation_required"):
+            return False
         if parse_scheduled_slot(status["last_completed_scheduled_slot"]) < slot:
             return False
         with prices_path.open("rb") as prices:
@@ -103,6 +105,9 @@ def candidate_retry_pending(
 ) -> bool:
     status = read_status(status_path)
     if status.get("collection_phase") != "finished" or not completed_symbols(status, slot.isoformat()):
+        return False
+    revalidation = status.get("full_revalidation_required")
+    if revalidation and revalidation.get("refetch_slot") != slot.isoformat():
         return False
     try:
         with prices_path.open("rb") as prices:

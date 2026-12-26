@@ -226,6 +226,71 @@ class DomesticResearchTests(unittest.TestCase):
             self.run_benchmarks()
         self.assertEqual(self.bench_prices.read_bytes(), b"")
 
+    def run_full(self, slot, us_latest):
+        def fetch(row, *_, **__):
+            self.requests.append(row.symbol)
+            latest = us_latest if row.symbol == "AAA" else "2026-04-03"
+            return pd.DataFrame([{"date": latest, "symbol": row.symbol, **self.bar}]), row.exchange
+
+        self.requests.clear()
+        with patch.dict(os.environ, {"CANDIDATE_MARKET": "", "CANDIDATE_SCHEDULED_SLOT": slot}), \
+                patch.object(refresh, "KISUSProvider", lambda _: type("US", (), {"client": None})()), \
+                patch.object(refresh, "KISOverseasPrices", lambda **_: None), \
+                patch.object(refresh, "fetch_candidate_with_auth_retry", fetch), \
+                patch.object(refresh, "settle_latest_bar", lambda client, bars, *_: (bars, "not_applicable")), \
+                patch.object(refresh.time, "sleep"):
+            refresh.main()
+
+    def save_verified_full(self, slot):
+        saved = pd.read_csv(self.prices, dtype={"symbol": str})
+        us_close = {"date": "2026-04-02", "symbol": "AAA", **self.bar}
+        self.full.update(last_completed_scheduled_slot=slot, scheduled_slot=slot,
+                         scheduled_completed_symbols=["005930", "AAA"], collection_phase="finished",
+                         snapshot_sha256=sha256(self.prices.read_bytes()).hexdigest())
+        self.status.write_text(json.dumps(self.full), encoding="utf-8")
+        self.assertIn(us_close["date"], set(saved.loc[saved.symbol.eq("AAA"), "date"]))
+
+    def covered(self, slot):
+        return check.candidate_snapshot_covers_slot(datetime.fromisoformat(slot), self.status, self.prices)
+
+    def test_a_domestic_run_keeps_a_verified_us_completion(self):
+        slot = "2026-04-02T20:30:00+00:00"
+        self.save_verified_full(slot)
+        refresh.main()
+        self.assertTrue(self.covered(slot))
+        self.assertNotIn("full_revalidation_required", self.saved_status())
+
+    def test_a_domestic_run_never_recertifies_a_damaged_us_snapshot(self):
+        slot = "2026-04-02T20:30:00+00:00"
+        self.save_verified_full(slot)
+        saved = pd.read_csv(self.prices, dtype={"symbol": str})
+        saved[~saved.symbol.eq("AAA")].to_csv(self.prices, index=False)
+        self.assertFalse(self.covered(slot))
+        refresh.main()
+        self.assertFalse(self.covered(slot))
+        status = self.saved_status()
+        self.assertIn("full_revalidation_required", status)
+        for key, value in self.full.items():
+            if key != "snapshot_sha256":
+                self.assertEqual(status[key], value)
+        refresh.main()  # a repeated domestic run keeps the marker
+        self.assertFalse(self.covered(slot))
+        self.assertFalse(check.candidate_retry_pending(datetime.fromisoformat(slot), self.status, self.prices))
+
+        # A manual run and a failed verification keep the marker.
+        self.run_full("", "2026-04-01")
+        self.assertFalse(self.covered(slot))
+        self.run_full(slot, "2026-04-01")
+        self.assertEqual(sorted(self.requests), ["005930", "AAA"])
+        self.assertFalse(self.covered(slot))
+        # Its retry requests only what the revalidation still misses.
+        self.run_full(slot, "2026-04-02")
+        self.assertEqual(self.requests, ["AAA"])
+        self.assertTrue(self.covered(slot))
+        self.assertNotIn("full_revalidation_required", self.saved_status())
+        saved = pd.read_csv(self.prices, dtype={"symbol": str})
+        self.assertIn(("AAA", "2026-04-02"), set(zip(saved.symbol, saved.date)))
+
     def test_a_following_full_collection_keeps_both_domestic_records(self):
         refresh.main()
         self.run_benchmarks()
