@@ -10,7 +10,7 @@ def closes(values, start="2000-01-03"):
 
 
 # A flat year, then falls through the steps of the peak of 100.
-CRASH = [100] * 300 + [60, 55, 50, 40]
+CRASH = [100] * 300 + [60, 50, 40, 20]
 
 
 class CrashBuyTest(unittest.TestCase):
@@ -18,17 +18,24 @@ class CrashBuyTest(unittest.TestCase):
         history, _ = cycles(closes(CRASH))
         self.assertEqual(history[0]["reference"], 100)
         self.assertEqual({step: price for step, (_, price) in history[0]["buys"].items()},
-                         {.40: 60, .45: 55, .50: 50, .55: 40, .60: 40})
+                         {.40: 60, .50: 50, .60: 40, .70: 20, .80: 20})
 
     def test_view_waits_then_runs_with_step_levels(self):
         waiting = view(closes([100] * 300 + [61]))
         self.assertEqual((waiting["state"], waiting["locked"]), ("대기 중", False))
-        self.assertEqual([step["price"] for step in waiting["steps"]], [60, 55, 50, 45, 40])
+        self.assertEqual([step["price"] for step in waiting["steps"]], [60, 50, 40, 30, 20])
         running = view(closes(CRASH[:-1]))
         self.assertEqual(running["state"], "진행 중")
-        self.assertEqual([step["close"] for step in running["steps"]], [60, 55, 50, None, None])
+        self.assertEqual([step["close"] for step in running["steps"]], [60, 50, 40, None, None])
         self.assertEqual(running["first_buy"], running["steps"][0]["date"])
         self.assertEqual([step["weight_pct"] for step in running["steps"]], [20, 10, 10, 10, 10])
+
+    def test_finished_later_cycle_is_measured_on_the_bought_index(self):
+        kospi = closes([100] * 300 + [60] * 600, "2015-01-01")
+        bought = kospi.copy()
+        bought.iloc[300:] = [10.0] + [15.0] * 599
+        self.assertEqual(view(kospi)["history"]["cycles"][-1]["added_pct"], 0.0)
+        self.assertEqual(view(kospi, target=bought)["history"]["cycles"][-1]["added_pct"], 10.0)
 
     def test_sells_after_two_years_and_stays_closed_until_a_new_high(self):
         flat = [60] * 600

@@ -1,4 +1,4 @@
-"""「폭락 매수」 strategy rules (docs/strategy-crash-buy.md). KOSPI closes only.
+"""「폭락 매수」 strategy rules (docs/strategy-crash-buy.md). Steps are judged on KOSPI closes.
 
 The state is computed from stored index closes. It knows no account, so it never
 sizes the later switch into leading stocks and places no orders.
@@ -10,7 +10,7 @@ import pandas as pd
 import strategy_history
 
 # Fall from the fixed reference peak -> share of the account bought there.
-STEPS = {.40: .20, .45: .10, .50: .10, .55: .10, .60: .10}
+STEPS = {.40: .20, .50: .10, .60: .10, .70: .10, .80: .10}
 HOLD_YEARS = 2
 
 
@@ -52,20 +52,24 @@ def _day(value):
     return value.strftime("%Y-%m-%d")
 
 
-def _record(cycle, close):
-    """A replayed cycle in the shape of strategy_history.CRASH_CYCLES."""
+def _record(cycle, close, target=None):
+    """A replayed cycle in the shape of strategy_history.CRASH_CYCLES.
+
+    Steps are KOSPI levels; the gain is that of the bought index (`target`, KOSPI200).
+    """
     steps = [(int(round(step * 100)), _day(day), _num(price)) for step, (day, price) in sorted(cycle["buys"].items())]
     sold = cycle["sold"]
     added = None
     if sold is not None:
-        added = round(sum(STEPS[step] * (float(close[sold]) / price - 1)
-                          for step, (_, price) in cycle["buys"].items()) * 100, 1)
+        held = close if target is None else target.reindex(close.index).ffill()
+        added = round(sum(STEPS[step] * (float(held[sold]) / float(held[day]) - 1)
+                          for step, (day, _) in cycle["buys"].items()) * 100, 1)
     return {"year": cycle["first_buy"].year, "reference": _num(cycle["reference"]), "end": _day(cycle["due"]),
             "invested_pct": int(round(sum(STEPS[step] for step in cycle["buys"]) * 100)),
             "added_pct": added, "steps": steps}
 
 
-def view(close, expected_session=None):
+def view(close, expected_session=None, target=None):
     """Compact JSON for the Sites menu, or None when the stored history is too short."""
     close = close.dropna().sort_index()
     if expected_session:
@@ -113,5 +117,5 @@ def view(close, expected_session=None):
         "selling_today": bool(active and active["sold"] == last),
         "ma100": _num(ma100),
         "above_ma100": bool(price > ma100),
-        "history": strategy_history.crash_history([_record(cycle, close) for cycle in history]),
+        "history": strategy_history.crash_history([_record(cycle, close, target) for cycle in history]),
     }
