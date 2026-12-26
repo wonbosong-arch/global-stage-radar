@@ -13,7 +13,8 @@ import pandas as pd
 
 from automation import check_scheduled_daily_prices as check
 import refresh_candidate_prices as refresh
-from sites.snapshot import require_completed_week
+import refresh_sector_benchmark_prices as benchmarks
+from sites.snapshot import discovery_counts, require_completed_week
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -89,6 +90,106 @@ class DomesticResearchTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         self.latest = "2026-04-03"
+        # Sector benchmarks: the same slot record, in their own files.
+        self.bench_prices, self.bench_status = root / "bench.csv", root / "bench_status.json"
+        pd.DataFrame({"symbol": ["091160", "091170"]}).to_csv(root / "registry.csv", index=False)
+        self.bench_latest = {"091160": "2026-04-03", "091170": "2026-04-03"}
+        self.bench_requests = []
+        test = self
+
+        class Provider:
+            def __init__(self, _):
+                pass
+
+            def fetch_daily(self, symbol, **_):
+                test.bench_requests.append(symbol)
+                latest = test.bench_latest[symbol]
+                if isinstance(latest, Exception):
+                    raise latest
+                return pd.DataFrame([{"date": latest, "symbol": symbol, **test.bar}])
+
+        for target, value in (("REGISTRY", root / "registry.csv"), ("PRICES", self.bench_prices),
+                              ("STATUS", self.bench_status), ("KISDomesticPrices", lambda **_: None),
+                              ("KISKoreaProvider", Provider)):
+            patcher = patch.object(benchmarks, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_benchmarks(self, slot=SLOT):
+        self.output.unlink(missing_ok=True)
+        with patch.dict(os.environ, {"BENCHMARK_DOMESTIC_SLOT": slot}), patch.object(benchmarks.time, "sleep"):
+            benchmarks.main()
+        return self.output.read_text(encoding="utf-8") if self.output.exists() else ""
+
+    def skip_reason(self):
+        return check.domestic_research_skip(datetime.fromisoformat(self.SLOT), self.status, self.prices,
+                                            self.bench_status, self.bench_prices)
+
+    def test_stocks_alone_or_a_failed_or_old_benchmark_do_not_complete_the_slot(self):
+        for failure in (RuntimeError("network error"), "2026-04-02"):
+            with self.subTest(failure=failure):
+                self.bench_status.unlink(missing_ok=True)
+                self.bench_prices.unlink(missing_ok=True)
+                self.bench_latest["091170"] = failure
+                refresh.main()
+                self.assertEqual(self.skip_reason(), "")
+                self.assertIn("incomplete=true", self.run_benchmarks())
+                record = json.loads(self.bench_status.read_text(encoding="utf-8"))["domestic_close"]
+                self.assertEqual((record["completed_symbols"], record["complete"]), (["091160"], False))
+                self.assertEqual([item["symbol"] for item in record["errors"]], ["091170"])
+                self.assertEqual(self.skip_reason(), "")
+                # The retry requests only the failed benchmark and no finished stock.
+                self.bench_latest["091170"] = "2026-04-03"
+                self.bench_requests.clear()
+                self.requests.clear()
+                self.assertNotIn("incomplete", self.run_benchmarks())
+                refresh.main()
+                self.assertEqual((self.bench_requests, self.requests), (["091170"], []))
+                self.assertIn("already saved", self.skip_reason())
+
+    def test_an_unsupported_benchmark_is_the_only_accepted_gap(self):
+        self.bench_latest["091170"] = ValueError("unsupported symbol")
+        refresh.main()
+        self.assertNotIn("incomplete", self.run_benchmarks())
+        self.assertIn("already saved", self.skip_reason())
+
+    def test_a_changed_or_broken_file_is_collected_again(self):
+        refresh.main()
+        self.run_benchmarks()
+        self.assertIn("already saved", self.skip_reason())
+        saved = pd.read_csv(self.prices, dtype={"symbol": str})
+        saved[~(saved.symbol.eq("005930") & saved.date.eq("2026-04-03"))].to_csv(self.prices, index=False)
+        self.assertEqual(self.skip_reason(), "")
+        self.requests.clear()
+        refresh.main()
+        self.assertEqual(self.requests, ["005930"])
+        for key, value in self.full.items():
+            self.assertEqual(self.saved_status()[key], value)
+        self.assertIn("already saved", self.skip_reason())
+
+        with self.bench_prices.open("a", encoding="utf-8") as handle:
+            handle.write("damaged\n")
+        self.assertEqual(self.skip_reason(), "")
+        self.bench_prices.write_bytes(b"")
+        with self.assertRaises(pd.errors.EmptyDataError):
+            self.run_benchmarks()
+        self.assertEqual(self.bench_prices.read_bytes(), b"")
+
+    def test_a_following_full_collection_keeps_both_domestic_records(self):
+        refresh.main()
+        self.run_benchmarks()
+        record = self.saved_status()["domestic_close"]
+        bench_record = json.loads(self.bench_status.read_text(encoding="utf-8"))["domestic_close"]
+        self.run_benchmarks(slot="")
+        with patch.dict(os.environ, {"CANDIDATE_MARKET": "", "CANDIDATE_SCHEDULED_SLOT": ""}), \
+                patch.object(refresh, "KISUSProvider", lambda _: type("US", (), {"client": None})()), \
+                patch.object(refresh, "KISOverseasPrices", lambda **_: None), \
+                patch.object(refresh, "settle_latest_bar", lambda client, bars, *_: (bars, "not_applicable")), \
+                patch.object(refresh.time, "sleep"):
+            refresh.main()
+        self.assertEqual(self.saved_status()["domestic_close"], record)
+        self.assertEqual(json.loads(self.bench_status.read_text(encoding="utf-8"))["domestic_close"], bench_record)
+        self.assertIn("already saved", self.skip_reason())
 
     def fetch(self, row, *_, **__):
         self.requests.append(row.symbol)
@@ -110,15 +211,15 @@ class DomesticResearchTests(unittest.TestCase):
             ("005930", "2026-04-02"), ("005930", "2026-04-03"), ("AAA", "2026-04-02")])
         refresh.main()  # retry of a finished slot
         self.assertEqual(self.requests, ["005930"])
-        self.assertIn("already saved", check.domestic_research_skip(
-            datetime.fromisoformat(self.SLOT), self.status, self.prices))
+        self.run_benchmarks()
+        self.assertIn("already saved", self.skip_reason())
 
     def test_a_missing_close_is_retried_with_the_same_slot(self):
         self.latest = "2026-04-02"
         refresh.main()
         self.assertIn("incomplete=true", self.output.read_text(encoding="utf-8"))
-        self.assertEqual(check.domestic_research_skip(
-            datetime.fromisoformat(self.SLOT), self.status, self.prices), "")
+        self.run_benchmarks()
+        self.assertEqual(self.skip_reason(), "")
         self.latest = "2026-04-03"
         refresh.main()
         self.assertEqual(self.requests, ["005930", "005930"])
@@ -130,7 +231,8 @@ class DomesticResearchTests(unittest.TestCase):
                              ("2026-12-31T07:30:00+00:00", True),  # Korea closed, US open
                              ("2026-12-25T07:30:00+00:00", True)):
             with self.subTest(slot=slot):
-                reason = check.domestic_research_skip(datetime.fromisoformat(slot), self.status, self.prices)
+                reason = check.domestic_research_skip(datetime.fromisoformat(slot), self.status, self.prices,
+                                                      self.bench_status, self.bench_prices)
                 self.assertEqual("closed" in reason, closed)
 
     def test_korea_workflow_runs_the_domestic_research_in_the_shared_queue(self):
@@ -141,6 +243,12 @@ class DomesticResearchTests(unittest.TestCase):
         candidate = (WORKFLOWS / "candidate_prices_manual.yml").read_text(encoding="utf-8")
         self.assertIn("'--domestic-research' || '--candidate'", candidate)
         self.assertIn("CANDIDATE_MARKET: ${{ inputs.domestic && 'KRX' || '' }}", candidate)
+        self.assertIn("BENCHMARK_DOMESTIC_SLOT: ${{ inputs.domestic &&", candidate)
+        self.assertIn("steps.refresh_benchmarks.outputs.incomplete == 'true'", candidate)
+        steps = candidate.split("      - name: ")
+        for script in ("refresh_sector_benchmark_prices.py", "refresh_candidate_prices.py"):
+            step = next(step for step in steps if f"run: python {script}" in step)
+            self.assertIn("steps.scheduled_collection.outputs.skip != 'true'", step)  # no KIS on a holiday
 
 
 class CompletedWeekCandidateTests(unittest.TestCase):
@@ -161,6 +269,23 @@ class CompletedWeekCandidateTests(unittest.TestCase):
         self.assertEqual(self.check_rows(rows), [
             (True, True), (False, False), (False, False), (False, False), (True, True)])
         self.assertEqual((behind["stage_label"], behind["last_date"]), ("Stage 2A", "2026-12-11T00:00:00"))
+
+    def test_a_bar_after_the_target_week_or_an_empty_flag_is_not_a_candidate(self):
+        ahead = self.row("2026-12-25T00:00:00")  # running week
+        unset = self.row("2026-12-11T00:00:00", stage2_candidate=None)
+        self.assertEqual(self.check_rows([ahead, unset]), [(False, False), (False, False)])
+        self.assertIs(unset["stage2_candidate"], False)
+
+    def test_published_counts_match_the_screener_after_the_week_gate(self):
+        common = dict(scope="operating", benchmark_data_stale=False, price_available=True,
+                      breakout_watch_status="insufficient", study_status="insufficient", asset_type_norm="stock",
+                      market="United States", breakout_watch_new_entry=False, study_new_entry=False, id="x")
+        rows = [self.row("2026-12-18T00:00:00", **common), self.row("2026-12-11T00:00:00", **common),
+                self.row("2026-12-25T00:00:00", **{**common, "stage2_candidate": None})]
+        self.check_rows(rows)
+        # The screener reads `stage2_candidate ?? <Stage 2 label>`; the API count reads the flag.
+        screener = sum(row["stage2_candidate"] if row["stage2_candidate"] is not None else True for row in rows)
+        self.assertEqual((discovery_counts(rows)["stage2_confirmed_total"], screener), (1, 1))
 
     def test_a_full_week_exchange_holiday_keeps_the_previous_week(self):
         # Mainland China is closed for the whole week ending 2027-02-12 (Spring Festival).

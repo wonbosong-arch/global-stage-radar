@@ -534,9 +534,10 @@ def expected_stock_rosters(report, operating_symbols, topix, china_stocks):
 
 
 def require_completed_week(rows, weeks):
-    """Keep confirmed breakouts to series whose saved weekly bar is the target week.
+    """Keep confirmed breakouts to series whose saved weekly bar is exactly the target week.
 
     A recent daily bar is not enough: a missing final close leaves the Stage on an earlier week.
+    A bar labelled after the target week is not a completed week either.
     The Stage label and chart stay; only the candidate flags are cleared. An exchange closed for the
     whole week keeps its previous one.
     """
@@ -553,8 +554,10 @@ def require_completed_week(rows, weeks):
                 except ValueError:  # outside the calendar's listed years
                     pass
             targets[calendar] = target.isoformat()
-        if (row["last_date"] or "")[:10] < targets[calendar]:
-            for field in ("stage2_candidate", "stage2_new_entry", "stage2_rs_new_qualification"):
+        if (row["last_date"] or "")[:10] != targets[calendar]:
+            # An explicit False: the UI falls back to the Stage label when the flag is empty.
+            row["stage2_candidate"] = False
+            for field in ("stage2_new_entry", "stage2_rs_new_qualification"):
                 if row.get(field):
                     row[field] = False
 

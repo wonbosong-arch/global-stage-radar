@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 CANDIDATE_STATUS_PATH = Path("data/candidate_daily_prices_status.json")
 CANDIDATE_PRICES_PATH = Path("data/candidate_daily_prices.csv")
+BENCHMARK_STATUS_PATH = Path("data/sector_benchmark_candidate_prices_status.json")
+BENCHMARK_PRICES_PATH = Path("data/sector_benchmark_candidate_prices.csv")
 SLOTS = {
     # Legacy 07:00 KST slot: saved history, and the Sunday run that now only does weekly discovery.
     "operating": (22, 0, (6, 0, 1, 2, 3, 4)),
@@ -109,20 +111,46 @@ def candidate_retry_pending(
         return False
 
 
+def saved_closes(prices_path: Path, status: dict, day: str):
+    """Symbols with a valid close on `day`; None unless the file is the valid one `status` recorded."""
+    from candidate_refresh_state import validate_prices
+    import pandas as pd
+
+    try:
+        with prices_path.open("rb") as handle:
+            if file_digest(handle, "sha256").hexdigest() != status["snapshot_sha256"]:
+                return None
+        prices = validate_prices(pd.read_csv(prices_path, dtype={"symbol": str}))
+    except (OSError, KeyError, ValueError, RuntimeError):
+        return None
+    return set(prices.loc[prices["date"].eq(day), "symbol"])
+
+
 def domestic_research_skip(slot: datetime, status_path: Path = CANDIDATE_STATUS_PATH,
-                           prices_path: Path = CANDIDATE_PRICES_PATH) -> str:
-    """Why the Korean-only research collection needs no request for `slot`, or an empty string."""
+                           prices_path: Path = CANDIDATE_PRICES_PATH,
+                           benchmark_status_path: Path = BENCHMARK_STATUS_PATH,
+                           benchmark_prices_path: Path = BENCHMARK_PRICES_PATH) -> str:
+    """Why the Korean-only research collection needs no request for `slot`, or an empty string.
+
+    Stocks and sector benchmarks must each be recorded complete, and their saved files must still
+    hold those closes.
+    """
     from market_data import scheduled_session_date
 
     if scheduled_session_date("KRX", slot) != slot.astimezone(ZoneInfo("Asia/Seoul")).date().isoformat():
         return "Skipped collection: the Korea Exchange is closed on this day."
-    record = read_status(status_path).get("domestic_close", {})
-    try:
-        if record["complete"] and parse_scheduled_slot(record["scheduled_slot"], "korea") >= slot and prices_path.is_file():
-            return "Skipped collection: the Korean research closes of this slot are already saved."
-    except (ValueError, TypeError, KeyError, AttributeError):
-        pass
-    return ""
+    for status_file, prices_file in ((status_path, prices_path), (benchmark_status_path, benchmark_prices_path)):
+        status = read_status(status_file)
+        try:
+            record = status["domestic_close"]
+            saved_slot = parse_scheduled_slot(record["scheduled_slot"], "korea")
+            closes = saved_closes(prices_file, status, scheduled_session_date("KRX", saved_slot))
+            if not (record["complete"] and saved_slot >= slot and closes is not None
+                    and set(record["completed_symbols"]) <= closes):
+                return ""
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return ""
+    return "Skipped collection: the Korean research closes of this slot are already saved."
 
 
 def write_step_outputs(**values: str) -> None:

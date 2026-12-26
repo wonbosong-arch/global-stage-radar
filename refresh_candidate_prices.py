@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import pandas as pd
-from automation.check_scheduled_daily_prices import completed_symbols, write_step_outputs
+from automation.check_scheduled_daily_prices import (
+    completed_symbols, read_status, saved_closes, write_step_outputs,
+)
 from data_providers import KISUSProvider, KISKoreaProvider
 from kis_auth import KISError, RESERVATION_SECONDS, TokenStoreError
 from kis_provider import KISOverseasPrices
@@ -436,12 +438,15 @@ def refresh_domestic(key: str, secret: str) -> int:
     candidates = pending_candidates(started_at.astimezone(ZoneInfo("America/New_York")).date())
     candidates = candidates[candidates["exchange"].str.strip().str.upper().eq("KRX")]
     previous = validate_prices(pd.read_csv(PRICES, dtype={"symbol": str}))
-    status = read_collection_status(STATUS, PRICES)
+    # A digest mismatch must not erase the full collection's rotation and slot history.
+    status = read_status(STATUS)
     scheduled_slot = os.environ.get("CANDIDATE_SCHEDULED_SLOT", "")
-    record = status.get("domestic_close", {})
-    completed = set(record.get("completed_symbols", [])) if (
-        scheduled_slot and record.get("scheduled_slot") == scheduled_slot) else set()
     expected = scheduled_session_date("KRX", datetime.fromisoformat(scheduled_slot)) if scheduled_slot else ""
+    record = status.get("domestic_close", {})
+    completed = set()
+    if scheduled_slot and record.get("scheduled_slot") == scheduled_slot:
+        # Keep only closes that the verified saved file still holds; request the rest again.
+        completed = set(record.get("completed_symbols", [])) & (saved_closes(PRICES, status, expected) or set())
     provider = KISKoreaProvider(KISDomesticPrices(app_key=key, app_secret=secret))
     counts = previous.groupby("symbol")["date"].nunique().to_dict()
     rows = [row for row in candidates.itertuples(index=False) if row.symbol not in completed]
@@ -457,7 +462,7 @@ def refresh_domestic(key: str, secret: str) -> int:
                 errors.append({"symbol": row.symbol, "category": "no_data", "error": "no_completed_daily_bars"})
             else:
                 frames.append(bars)
-                if bars["date"].max() < expected:
+                if expected and not bars["date"].eq(expected).any():
                     errors.append({"symbol": row.symbol, "category": "stale_data", "error": "scheduled_close_unavailable"})
                 else:
                     completed.add(row.symbol)
