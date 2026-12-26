@@ -79,6 +79,8 @@ current partial week is excluded, so a mid-week republication changes nothing.
 The `전략` menu shows one 「하락장」 screen ([layout and past record](../docs/strategy-bear-market.md))
 that joins two rule strategies from the catalog's `strategies` list: 「하락장 반등」
 ([rules and data](../docs/strategy-bear-rebound.md)) and 「폭락 매수」 ([rules](../docs/strategy-crash-buy.md)).
+`Strategy index bars (on demand)` collects only those index files by hand when waiting for the next
+scheduled collection would leave the screen empty.
 
 ## Pension ETF menu
 
