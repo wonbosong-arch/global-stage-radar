@@ -1,0 +1,191 @@
+listing_exchange,symbol,english_name,korean_name,master_security_type,master_dr_flag,master_dr_country_code,source_url,observed_at
+NAS,AAPL,APPLE INC,애플,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ABBV,ABBVIE INC,애브비,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ABNB,AIRBNB INC,에어비앤비,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ABT,ABBOTT LABORATORIES,애보트 래브러토리스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ACN,ACCENTURE PLC,액센추어,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ADBE,ADOBE INC,어도비,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ADI,ANALOG DEVICES INC,아날로그 디바이시스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ADP,AUTOMATIC DATA PROCESSING INC,오토매틱 데이터 프로세싱,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AEP,AMERICAN ELECTRIC POWER CO INC,아메리칸 일렉트릭 파워,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AMAT,APPLIED MATERIALS INC,어플라이드 머티어리얼즈,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AMD,ADVANCED MICRO DEVICES INC,AMD,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AMGN,AMGEN INC,암젠,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AMZN,AMAZON COM INC,아마존닷컴,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ANET,ARISTA NETWORKS INC,아리스타 네트웍스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ANT,ANTHROPIC PBC,앤트로픽,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,APH,AMPHENOL CORP,암페놀,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,APP,APPLOVIN CORP,앱러빈,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ARGX,ARGENX SE SPON ADR EACH REP 1 ORD SHS,아제닉스(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ARM,ARM HOLDINGS PLC SPON ADS EACH REP 1 ORD SHS,에이알엠 홀딩스(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ASML,ASML HOLDING NV EUR0.09 NY REGISTRY SHS 2012,ASML 홀딩(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,AVGO,BROADCOM INC,브로드컴,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,AXP,AMERICAN EXPRESS CO,아메리칸 엑스프레스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,AZN,ASTRAZENECA PLC,아스트라제네카,2,Y,GB,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BA,BOEING CO,보잉,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BABA,ALIBABA GROUP HOLDING LTD SPON ADS EACH REP 8 ORD SHS,알리바바 그룹 홀딩(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BAC,BANK OF AMERICA CORPORATION,뱅크오브아메리카,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BBVA,BANCO BILBAO VIZCAYA ARGENTAR ADS EACH REPR 1 ORD EUR0.49,BBVA(ADR),2,Y,ES,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BHP,BHP GROUP LTD SPON ADS EACH REP 2 ORD SHS,BHP 그룹 UK(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,BKNG,BOOKING HOLDINGS INC,부킹 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BLK,BLACKROCK INC,블랙록,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BMY,BRISTOL-MYERS SQUIBB CO,브리스톨 마이어스 스큅,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BP,BP SPON ADR EACH REP 6 ORD SHS,BP(ADR),2,Y,GB,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BRK/A,BERKSHIRE HATHAWAY INC,버크셔 해서웨이 A,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BRK/B,BERKSHIRE HATHAWAY INC,버크셔 해서웨이 B,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BTI,BRITISH AMERICAN TOBACCO SPON ADS EACH REP 1 ORD LVL II,브리티쉬 아메리칸 토바코(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,BUD,ANHEUSER-BUSCH INBEV SA/NV ADR EAH REP 1 ORD NPV,안호이저부시 인베브(ADR),2,Y,BE,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,C,CITIGROUP INC,씨티그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,CAT,CATERPILLAR INC,캐터필러,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,CB,CHUBB LTD SWITZERLAND,처브,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+AMS,CBOE,CBOE GLOBAL MARKETS INC,CBOE 글로벌 마켓,2,N,,https://new.real.download.dws.co.kr/common/master/amsmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CCEP,COCA-COLA EUROPACIFIC PARTNERS,코카콜라 유로퍼시픽 파트너스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CDNS,CADENCE DESIGN SYSTEMS INC,케이던스 디자인 시스템즈,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CEG,CONSTELLATION ENERGY CORPORATION,컨스털레이션 에너지,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CMCSA,COMCAST CORP,컴캐스트,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CME,CME GROUP INC,CME 그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,COP,CONOCOPHILLIPS,코노코필립스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,COST,COSTCO WHOLESALE CORP,코스트코 홀세일,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,CRM,SALESFORCE INC,세일스포스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CRWD,CROWDSTRIKE HOLDINGS INC,크라우드스트라이크 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CSCO,CISCO SYSTEMS INC,시스코 시스템즈,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CSX,CSX CORP,CSX,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,CTAS,CINTAS CORP,신타스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,CVX,CHEVRON CORPORATION,셰브론,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,DASH,DOORDASH INC,도어대시,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,DDOG,DATADOG INC,데이터도그,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,DE,DEERE & CO,디어,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,DELL,DELL TECHNOLOGIES INC,델 테크놀로지스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,DHR,DANAHER CORP,다나허,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,DIS,WALT DISNEY COMPANY (THE),월트 디즈니,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ENB,ENBRIDGE INC,엔브리지,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,EQIX,EQUINIX INC,에퀴닉스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+AMS,ET,ENERGY TRANSFER LP,에너지 트랜스퍼,2,N,,https://new.real.download.dws.co.kr/common/master/amsmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ETN,EATON CORPORATION PLC,이턴 코퍼레이션,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,FANG,DIAMONDBACK ENERGY INC,다이아몬드백 에너지,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,FAST,FASTENAL,패스널,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,FTNT,FORTINET INC,포티넷,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,GE,GE AEROSPACE,GE에어로스페이스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,GEV,GE VERNOVA INC,GE 버노바,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,GILD,GILEAD SCIENCES INC,길리어드 사이언스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,GM,GENERAL MOTORS CO,제너럴 모터스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,GOOG,ALPHABET INC,알파벳 C,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,GOOGL,ALPHABET INC,알파벳 A,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,GS,GOLDMAN SACHS GROUP INC,골드만삭스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,HD,HOME DEPOT INC,홈 디포,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,HDB,HDFC BANK LTD SPON ADS EACH REP 3 ORD SHS,HDFC 뱅크(ADR),2,Y,IN,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,HLT,HILTON WORLDWIDE HOLDINGS INC,힐튼 월드와이드 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,HON,HONEYWELL INTERNATIONAL INC,허니웰 인터내셔널,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,HONA,HONEYWELL AEROSPACE INC,허니웰 에어로스페이스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,HOOD,ROBINHOOD MARKETS INC,로빈후드,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,HSBC,HSBC HOLDINGS PLC ADR EACH REPR 5 ORD,HSBC 홀딩스(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,IBM,INTERNATIONAL BUS MACH CORP,IBM,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,IBN,ICICI BANK LTD SPON ADR EACH REPR 2 ORD SHS,ICICI 뱅크(ADR),2,Y,IN,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,IDXX,IDEXX LABORATORIES INC,아이덱스 래버러토리스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+AMS,IMO,IMPERIAL OIL,임페리얼 오일,2,N,,https://new.real.download.dws.co.kr/common/master/amsmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,INTC,INTEL CORP,인텔,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,INTU,INTUIT INC,인튜이트,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ISRG,INTUITIVE SURGICAL INC,인튜이티브 서지컬,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,JNJ,JOHNSON & JOHNSON,존슨 앤드 존슨,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,JPM,JPMORGAN CHASE & CO.,제이피모간 체이스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,KDP,KEURIG DR PEPPER INC,큐리그 닥터 페퍼,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,KLAC,KLA CORPORATION,KLA,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,KMB,KIMBERLY CLARK CORP,킴벌리클라크,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,KO,COCA-COLA CO,코카콜라,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,LIN,LINDE PLC,린데,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,LITE,LUMENTUM HLDGS INC,루멘텀 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,LLY,ELI LILLY AND COMPANY,일라이 릴리,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,LMT,LOCKHEED MARTIN CORP,록히드 마틴,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,LOW,LOWE S COMPANIES INC,로스 컴퍼니스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,LRCX,LAM RESEARCH CORP,램 리서치,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MA,MASTERCARD INCORPORATED,마스타카드,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MAR,MARRIOTT INTERNATIONAL INC,메리어트 인터내셔널,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MCD,MCDONALD S CORPORATION,맥도날드,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MCK,MCKESSON CORPORATION,매케손,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MDLZ,MONDELEZ INTL INC,몬덜리즈 인터내셔널,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MDT,MEDTRONIC PLC,메드트로닉,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MELI,MERCADOLIBRE INC,메르카도리브레,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,META,META PLATFORMS INC,메타 플랫폼스(페이스북),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MFG,MIZUHO FINANCIAL GROUP SPON ADS EACH REPR 0.20 ORD SHS,미즈호 파이낸셜 그룹(ADR),2,Y,JP,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MNST,MONSTER BEVERAGE CORP,몬스터 베버리지,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MO,ALTRIA GROUP INC,알트리아 그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MPWR,MONOLITHIC POWER SYSTEM INC,모놀리식 파워 시스템,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MRK,MERCK & CO INC,머크,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MRNA,MODERNA INC,모더나,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MRVL,MARVELL TECHNOLOGY INC,마벨 테크놀로지 그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MS,MORGAN STANLEY,모간스탠리,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MSFT,MICROSOFT CORP,마이크로소프트,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,MU,MICRON TECHNOLOGY INC,마이크론 테크놀로지,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,MUFG,MITSUBISHI UFJ FINANCIAL GROUP INC SPON ADS EACH REP 1 ORD S,미쓰비시 UFJ 파이낸셜 그룹(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,NDAQ,NASDAQ INC,나스닥,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,NEE,NEXTERA ENERGY INC,넥스트에라 에너지,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,NEM,NEWMONT CORPORATION,뉴몬트,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,NET,CLOUDFLARE INC,클라우드플레어,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,NFLX,NETFLIX INC,넷플릭스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,NTES,NETEASE INC SPON ADR EACH REP 5 ORD SHS,넷이즈(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,NVDA,NVIDIA CORP,엔비디아,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,NVO,NOVO NORDISK A/S ADR-EACH CNV INTO 1 CLASS B DKK1,노보 노디스크(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,NVS,NOVARTIS AG ADR-EACH REPR 1 CHF0.5(REGD),노바티스(ADR),2,Y,CH,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,NXPI,NXP SEMICONDUCTORS N V,NXP 세미컨덕터스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,ORCL,ORACLE CORP,오라클,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ORLY,OREILLY AUTOMOTIVE INC NEW,오릴리 오토모티브,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,PANW,PALO ALTO NETWORKS INC,팔로 알토 네트웍스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,PCAR,PACCAR INC,파카,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,PDD,PDD HOLDINGS INC SPON ADS EACH REP 4 ORD SHS,핀둬둬(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,PEP,PEPSICO INC,펩시코,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PFE,PFIZER INC,화이자,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PG,PROCTER & GAMBLE CO,프록터 앤드 갬블,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PGR,PROGRESSIVE CORP(OHIO),프로그레시브,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PH,PARKER-HANNIFIN CORP,파카 하니핀,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PLD,PROLOGIS INC,프로로지스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,PLTR,PALANTIR TECH INC,팔란티어 테크,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,PM,PHILIP MORRIS INTERNATIONAL INC,필립 모리스 인터내셔널,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,QCOM,QUALCOMM INC,퀄컴,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,REGN,REGENERON PHARMACEUTICALS INC,리제네론 파머슈티컬스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,ROST,ROSS STORES INC,로스 스토어스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,RTX,RTX CORPORATION,RTX,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,RY,ROYAL BANK OF CANADA,로열 뱅크 오브 캐나다,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SAN,BANCO SANTANDER SA ADR EACH 1 REPR 1 ORD EUR0.50,방코 산탄데르(ADR),2,Y,ES,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SAP,SAP SE SPON ADR EACH REP 1 ORD NPV,SAP(ADR),2,Y,DE,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SBUX,STARBUCKS CORP,스타벅스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SCCO,SOUTHERN COPPER CORPORATION,서던 코퍼,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SCHW,CHARLES SCHWAB CORPORATION,찰스 슈왑,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SHEL,SHELL PLC SPON ADS EA REP 2 ORD SHS,쉘(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SHOP,SHOPIFY INC,쇼피파이,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SKHY,SK HYNIX INC SPON ADS EACH REP 0.1 SHS,SK하이닉스(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SMFG,SUMITOMO MITSUI FINANCIAL GROUP INC SPON ADS EACH REPR 1.2 O,스미토모 미쓰이 파이낸셜 그룹(ADS),2,Y,JP,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SNDK,SANDISK CORP,샌디스크,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SNOW,SNOWFLAKE INC,스노우플레이크,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SNPS,SYNOPSYS INC,시놉시스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SNY,SANOFI SPON ADR ECH REP 0.5 ORD SHS,사노피(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SO,SOUTHERN CO.,서던,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SONY,SONY GROUP CORPORATION SPON ADS EACH REPR 1 ORD SHS,소니 그룹(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,SPCX,SPACE EXPLORATION TECHNOLOGIES CORP,스페이스X,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SPGI,S&P GLOBAL INC,S&P 글로벌,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SPOT,SPOTIFY TECHNOLOGY S.A.,스포티파이 테크놀로지,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,STX,SEAGATE TECHNOLOGY HOLDINGS PLC,시게이트 테크놀로지 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,SYK,STRYKER CORP,스트라이커,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,T,AT&T INC,AT&T,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TD,TORONTO-DOMINION BANK,토론토 도미니언 뱅크,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TJX,TJX COS INC,TJX,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TM,TOYOTA MOTOR CORP ADR-EACH REP 10 ORD NPV LVL,토요타 모터스(ADR),2,Y,JP,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TMO,THERMO FISHER SCIENTIFIC INC,써모 피셔 사이언티픽,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,TMUS,T-MOBILE US INC,T 모바일 US,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,TSLA,TESLA INC,테슬라,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TSM,TAIWAN SEMICONDUCTOR MANUFACTURING SPON ADS EACH REP 5 ORD T,TSMC(ADR),2,Y,TW,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,TTE,TOTALENERGIES SE,토탈에네르지(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,TXN,TEXAS INSTRUMENTS INC,텍사스 인스트루먼츠,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,UBER,UBER TECHNOLOGIES INC,우버 테크놀로지스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,UBS,UBS GROUP AG,UBS 그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,UL,UNILEVER PLC SPONSORED ADS EACH 1 ORD (REV SPT),유니레버(ADR),2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,UNH,UNITEDHEALTH GROUP INC,유나이티드헬스 그룹,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,UNP,UNION PACIFIC CORP,유니언 퍼시픽,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,V,VISA INC,비자,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,VRTX,VERTEX PHARMACEUTICAL,버텍스 파머슈티컬,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,VZ,VERIZON COMMUNICATIONS,버라이존 커뮤니케이션스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,WDC,WESTERN DIGITAL CORP,웨스턴 디지털,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,WELL,WELLTOWER INC.,웰타워,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,WFC,WELLS FARGO & COMPANY,웰스파고,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,WMT,WALMART INC,월마트,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NAS,XEL,XCEL ENERGY INC,엑셀 에너지,2,N,,https://new.real.download.dws.co.kr/common/master/nasmst.cod.zip,2026-12-26T06:07:05+00:00
+NYS,XOM,EXXONMOBIL HOLDINGS CORPORATION,엑슨 모빌 홀딩스,2,N,,https://new.real.download.dws.co.kr/common/master/nysmst.cod.zip,2026-12-26T06:07:05+00:00

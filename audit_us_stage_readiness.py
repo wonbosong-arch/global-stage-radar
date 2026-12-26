@@ -48,7 +48,7 @@ def summarize(rows):
             "disjoint_first_missing_order": order, "disjoint_first_missing": dict(waterfall)}
 
 
-def build_audit(data: Path, as_of: str, *, include_rows: bool = False):
+def build_audit(data: Path, as_of: str, *, include_rows: bool = False, held_symbols=frozenset()):
     as_of_date = pd.Timestamp(as_of).normalize()
     names = ["stock_universe_candidates.csv", "stock_candidate_coverage_report.csv",
              "provisional_candidate_stage_report.csv", "candidate_review_queue.csv",
@@ -64,7 +64,8 @@ def build_audit(data: Path, as_of: str, *, include_rows: bool = False):
     for col in ["symbol", "exchange"]:
         registry[col] = registry[col].str.strip().str.upper()
     # US listing venues, including foreign issuers/ADRs; not issuer domicile.
-    us = registry[registry.exchange.isin(["NAS", "NYS", "AMS"])].copy()
+    # A caller that reports colliding symbols itself keeps them out of the symbol-keyed price audit.
+    us = registry[registry.exchange.isin(["NAS", "NYS", "AMS"]) & ~registry.symbol.isin(held_symbols)].copy()
     if us.symbol.eq("").any() or us.symbol.duplicated().any():
         raise ValueError("US registry requires unique non-empty symbols")
     active_prices, candidate_prices = read("daily_prices.csv"), read("candidate_daily_prices.csv")

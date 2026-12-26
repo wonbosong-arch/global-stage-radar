@@ -16,7 +16,7 @@ from nasdaq_local_csv_review import read_table
 from nasdaq_single_source import mapping_packets
 from us_etf_subindustry_review import find_etf_alternative, verified_specialist_etf
 from stage_engine import relative_return_difference, volume_confirmation
-from us_kis_evidence_readiness import assess_candidates
+from us_kis_evidence_readiness import assess_candidates, unverified_candidate_symbols, with_candidate_master
 from us_listing_events import (
     apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end, trim_reused_history,
 )
@@ -109,9 +109,26 @@ def size_screen(row, master_rows, supplement_rows=None):
     return np.nan, "시총 미확보"
 
 
+def identity_provenance(identity, before):
+    """Which saved evidence decided the identity, and what it was without the candidate master."""
+    used = identity["master_rows"]
+    joined = lambda key: "; ".join(dict.fromkeys(str(r[key]) for r in used if r.get(key)))
+    return {
+        "identity_basis": identity["identity_basis"], "identity_source": identity["source"],
+        "identity_review_reasons": ", ".join(identity["review_reasons"]),
+        "identity_basis_before": before["identity_basis"],
+        "identity_review_reasons_before": ", ".join(before["review_reasons"]),
+        "identity_master_row": "; ".join(
+            f"{r.get('listing_exchange')}|{r.get('english_name')}|{r.get('master_security_type')}" for r in used),
+        **{f"identity_{key}": joined(key) for key in (
+            "source_url", "observed_at", "collection_status", "source_sha256", "source_bytes",
+            "reviewed_source")},
+    }
+
+
 def build_research(registry, master, universe, candidate_prices, active_prices,
                    existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None,
-                   include_study=False, completed_week=False):
+                   include_study=False, completed_week=False, candidate_master=None):
     """Return report + chart prices. Every row stays pending and read-only."""
     now = now or datetime.now(timezone.utc)
     as_of = pd.Timestamp(as_of or now.date()).normalize()
@@ -123,7 +140,10 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         supplement = supplement.loc[~observed.gt(now)]
     registry = apply_listing_transfers(registry, as_of.date())
     us, existing_report, held = research_identities(registry, existing_report)
+    before = {p["symbol"]: p for p in assess_candidates(us, master, {})}
+    master = with_candidate_master(us, master, candidate_master)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
+    unverified = unverified_candidate_symbols(candidate_master)
     packets = {}
     if raw is not None:
         verified_dates(raw, receipt, now)
@@ -205,6 +225,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
             row["previous_listing"] and identity["identity_basis"] == "missing_kis_master")
         if not identity_pass:
             reasons.append("kis_identity_review_required")
+            if symbol in unverified:
+                reasons.append("kis_candidate_master_unverified")
         # A blank sector ETF is "not linked" (market-only RS); an assigned one must be valid.
         # A proposed ETF rejected for conflicting or invalid metadata is a data problem, not "not linked".
         if not mapping["sector_benchmark"] and LINK_ERRORS.intersection(packet.get("mapping_reasons") or ()):
@@ -247,6 +269,8 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
                 rs.append(relative_return_difference(weekly, bw, 26).iloc[-1]
                           if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
+            **identity_provenance(identity, before[symbol]),
+            "identity_candidate_master_unverified": symbol in unverified,
             "previous_listing": row["previous_listing"],
             "listing_transfer_pending": symbol in unverified_transfers, "quote_carried": symbol in carried_quotes,
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],

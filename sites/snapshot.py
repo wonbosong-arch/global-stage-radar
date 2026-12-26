@@ -65,7 +65,7 @@ FIELDS = (
     "slope4_pct", "ma30_distance_pct", "last_daily_date", "last_date", "data_stale", "benchmark_data_stale",
     "benchmark_data_missing", "price_available", "history_rows", "first_daily_date", "rs_listing_date", "rs_listing_kind", "rs_listing_source", "rs_listing_grade", "return1w",
     "pension_limit", "pension_country", "pension_sector",
-    "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
+    "hold_reason", "stage_ready", "hk_wide_rs_26w_pct", "topix_size", "sector33_code", "theme_etfs", "kis_master_verified",
     "broker_tradable", "index_membership", "rs_basis",
     "previous_listing", "listing_transfer_pending", "quote_carried", "listing_status", "listing_end_date", "listing_end_reason", "listing_successor",
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
@@ -891,9 +891,12 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     research = mark_stale_closes(research, now)
     japan = mark_stale_closes(japan, now)
     research_rows = wire_rows(research)
+    hold_reasons = dict(zip(report.symbol, report.review_note))
     stage2_symbols = set(candidate.index)
     for row in research_rows:
         row["stage2_research_comparable"] = row["symbol"] in stage2_symbols
+        # Why a chart-only listing has no Stage judgement, for the screen data and the connector.
+        row["hold_reason"] = hold_reasons.get(row["symbol"]) or None
     rows = [*wire_rows(operating), *research_rows, *wire_rows(japan), *japan_stock_rows, *wire_rows(china), *china_stock_rows, *pension_rows]
     for row in rows:
         if not row["breakout_watch_status"]:

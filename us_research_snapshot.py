@@ -13,9 +13,13 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pyarrow
 
+from kis_universe import read_candidate_us_master
 from market_data import completed_bar_cutoff_date
 from trading_calendar import weekly_as_of
 from us_listing_events import STATUS_PATH
+
+CANDIDATE_MASTER = "us_candidate_kis_master.csv"
+CANDIDATE_MASTER_STATUS = "us_candidate_kis_master_status.json"
 
 
 INPUT_FILES = (
@@ -31,10 +35,10 @@ def input_versions(data_dir):
         info = (data_dir / name).stat()
         versions.append((name, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
     # Ended and transferred listings change the result without any price file changing.
-    listing_status = data_dir / STATUS_PATH.name
-    if listing_status.exists():
-        info = listing_status.stat()
-        versions.append((listing_status.name, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
+    for optional in (data_dir / STATUS_PATH.name, data_dir / CANDIDATE_MASTER, data_dir / CANDIDATE_MASTER_STATUS):
+        if optional.exists():
+            info = optional.stat()
+            versions.append((optional.name, info.st_mtime_ns, info.st_ctime_ns, info.st_size))
     return tuple(versions)
 
 
@@ -112,7 +116,8 @@ def load_or_build(data_dir, versions, raw, receipt, as_of, completed_session, no
             return pd.read_csv(data_dir / name, dtype=str, keep_default_na=False)
 
         *prices_and_metadata, supplement = map(read, INPUT_FILES)
-        frames = build_research(*prices_and_metadata, raw=raw, receipt=receipt,
+        candidate_master, _ = read_candidate_us_master(data_dir / CANDIDATE_MASTER)
+        frames = build_research(*prices_and_metadata, raw=raw, receipt=receipt, candidate_master=candidate_master,
                                 supplement=supplement, as_of=as_of, now=now, include_study=include_study,
                                 completed_week=completed_week)
         if key and versions == input_versions(data_dir):
