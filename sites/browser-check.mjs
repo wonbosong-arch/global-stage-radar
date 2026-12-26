@@ -561,6 +561,28 @@ async function assertPageEnd(page, width) {
   }
 }
 
+// Weekly briefing flow cards: the titles, with each market, sector and stock count taken unchanged from the snapshot.
+async function assertDashboardFlows(width) {
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
+  await page.route("**/api/catalog", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const summary = (entries, exits) => ({ candidates: 10, current: 10, stage2: 5, ratio: 50, compared: 10, delta: 0, trend: [50],
+      fixed: 10, entries, exits, entry_ids: [], exit_ids: [] });
+    body.dashboard = { week: "2026-01-19", week_end: "2026-01-23", weeks: ["2026-01-19"], week_ends: ["2026-01-23"],
+      markets: summary(1, 4), sectors: summary(2, 5), stocks: summary(3, 6), stock_markets: [],
+      market_table: { rows: [], compared: 0 }, leadership: { countries: [], strengthening: [], weakening: [], min_pool: 5 },
+      global_sectors: { rows: [], countries: [] } };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(origin + "/?view=overview");
+  const cards = page.locator(".dash-card:has(.dash-flow)");
+  await cards.first().waitFor();
+  assert.deepEqual(await cards.locator("h2").allTextContents(), ["Stage 2 진입", "Stage 2 이탈"]);
+  assert.deepEqual(await cards.locator(".dash-num").allTextContents(), ["1", "2", "3", "4", "5", "6"]);
+  await page.close();
+}
+
 // Phones: folded filters keep the choice visible, and tapping a row keeps the page still under a visible chart.
 async function assertPhoneLayout() {
   const page = await browser.newPage({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
@@ -2159,6 +2181,7 @@ try {
     if (fixture) {
       await assertTheme(page);
       await assertPageEnd(page, width);
+      await assertDashboardFlows(width);
       if (width === 390) await assertPhoneLayout();
     }
     console.log(JSON.stringify({ width, briefingMs, menus: 9, charts: "weekly/daily and comparison", favorites: "add/reload/remove" }));
