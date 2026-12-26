@@ -51,7 +51,7 @@ class CandidateWorkflowSafetyTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "candidate_prices_manual.yml").read_text(encoding="utf-8")
         self.assertLess(workflow.index("ref: data-validation-mvp"), workflow.index("id: scheduled_collection"))
         self.assertLess(workflow.index("id: scheduled_collection"), workflow.index("id: refresh_benchmarks"))
-        self.assertIn("check_scheduled_daily_prices.py ${{ inputs.domestic && '--domestic-research' || '--candidate' }}", workflow)
+        self.assertIn("python -m automation.check_scheduled_daily_prices ${{ inputs.domestic && '--domestic-research' || '--candidate' }}", workflow)
         self.assertIn("CANDIDATE_SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}", workflow)
         self.assertIn(
             "id: publish\n        if: always() && steps.scheduled_collection.outcome == 'success' "

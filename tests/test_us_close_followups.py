@@ -1,8 +1,11 @@
 """Independent review follow-ups of the US close schedule (#486)."""
 from datetime import date, datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,15 +23,23 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
-def preflight(slot, mode, *options):
+def workflow_command(name):
+    """The slot-check command of workflow `name`, without its GitHub expression arguments."""
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    command = re.search(r"run: (python .*check_scheduled_daily_prices.*?) \$\{\{", text).group(1)
+    return command.split()[1:]
+
+
+def preflight(slot, mode, *options, root=ROOT):
     """Run the slot check as the workflow does; `-S` leaves out every installed package."""
     with TemporaryDirectory() as directory:
         output = Path(directory) / "output"
         env = {**os.environ, "SCHEDULED_AT": slot, "GITHUB_OUTPUT": str(output),
                "GITHUB_STEP_SUMMARY": str(Path(directory) / "summary")}
+        env.pop("PYTHONPATH", None)
         result = subprocess.run(
-            [sys.executable, *options, "automation/check_scheduled_daily_prices.py", mode],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+            [sys.executable, *options, *workflow_command("candidate_prices_manual.yml"), mode],
+            cwd=root, env=env, capture_output=True, text=True, timeout=120)
         return result, output.read_text(encoding="utf-8") if output.exists() else ""
 
 
@@ -55,6 +66,46 @@ class PreflightDependencyTests(unittest.TestCase):
         self.assertNotEqual(holiday.returncode, 0)
         self.assertIn("Unexpected operating collection slot", holiday.stderr)
         self.assertEqual(outputs, "")
+
+
+class DomesticPreflightCommandTests(unittest.TestCase):
+    """The Korean-only check imports repo modules, so it runs as the workflow runs it (#490)."""
+    SLOT = "2026-04-03T07:30:00+00:00"
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        # A checkout of the code only, so the saved data of the run can be chosen here.
+        for path in [*ROOT.glob("*.py"), ROOT / "automation" / "check_scheduled_daily_prices.py"]:
+            target = self.root / path.relative_to(ROOT)
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy(path, target)
+        (self.root / "data").mkdir()
+
+    def run_check(self, slot):
+        result, outputs = preflight(slot, "--domestic-research", root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"scheduled_slot={datetime.fromisoformat(slot).isoformat()}", outputs)
+        return outputs
+
+    def test_normal_day_collects(self):
+        self.assertNotIn("skip=true", self.run_check(self.SLOT))
+
+    def test_korean_holiday_skips(self):
+        self.assertIn("skip=true", self.run_check("2026-05-05T07:30:00+00:00"))
+
+    def test_retry_of_a_completed_slot_skips(self):
+        bar = dict(date="2026-04-03", symbol="005930", open=1.0, high=2.0, low=1.0, close=1.5, volume=10)
+        for stem in ("candidate_daily_prices", "sector_benchmark_candidate_prices"):
+            prices = self.root / "data" / f"{stem}.csv"
+            pd.DataFrame([bar]).to_csv(prices, index=False)
+            (self.root / "data" / f"{stem}_status.json").write_text(json.dumps({
+                "snapshot_sha256": sha256(prices.read_bytes()).hexdigest(),
+                "domestic_close": {"scheduled_slot": self.SLOT, "complete": True,
+                                   "completed_symbols": ["005930"]},
+            }), encoding="utf-8")
+        self.assertIn("skip=true", self.run_check(self.SLOT))
 
 
 class DomesticResearchTests(unittest.TestCase):

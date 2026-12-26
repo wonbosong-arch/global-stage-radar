@@ -62,7 +62,7 @@ jobs:
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py ${{ inputs.domestic && '--domestic-research' || '--candidate' }}
+        run: python -m automation.check_scheduled_daily_prices ${{ inputs.domestic && '--domestic-research' || '--candidate' }}
       - name: Fetch provisional Korean sector ETF benchmark history
         if: steps.scheduled_collection.outputs.skip != 'true' && steps.scheduled_collection.outputs.retry != 'true'
         id: refresh_benchmarks

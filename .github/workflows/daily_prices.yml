@@ -57,7 +57,7 @@ jobs:
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py ${{ inputs.japan_close && '--japan-operating' || inputs.korea_close && '--korea-operating' || '--operating' }}
+        run: python -m automation.check_scheduled_daily_prices ${{ inputs.japan_close && '--japan-operating' || inputs.korea_close && '--korea-operating' || '--operating' }}
       - name: Fetch latest daily bars
         if: steps.scheduled_collection.outputs.skip != 'true'
         id: refresh_prices
