@@ -544,12 +544,10 @@ def completed_week_coverage(rows, week, expected=None):
     """
     calendars = {**CALENDARS, **EXTRA_CALENDARS}
     day = week.isoformat()
-    last_week = {}
-    for row in sorted(rows, key=lambda row: row["scope"] != "operating"):
-        last_week.setdefault((row["exchange"], row["symbol"]), (row["last_date"] or "")[:10])
+    # A listing can have a frozen operating copy next to its current research row; the current one counts.
     by_symbol = defaultdict(set)
-    for (_, symbol), value in last_week.items():
-        by_symbol[symbol].add(value)
+    for row in rows:
+        by_symbol[row["symbol"]].add((row["last_date"] or "")[:10])
     markets = {market: [] for market in expected or {}}
     for row in rows:
         if row["asset_type_norm"] == "stock" and row["market"]:
