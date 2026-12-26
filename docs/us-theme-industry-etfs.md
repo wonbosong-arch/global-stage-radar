@@ -13,7 +13,7 @@ are in [the review file](../data/us_theme_industry_etf_review.csv).
   Global sector strength keeps its fixed `COMMON_SECTORS` mapping.
 - **Sectors.** Each US row has its own sector name, so it never replaces an
   existing representative such as XLV or XLE. Stock sector benchmarks are unchanged.
-- **Collection.** The rows join the 07:00 US collection. A symbol with fewer than
+- **Collection.** The rows join the daily US collection. A symbol with fewer than
   250 saved bars gets the existing three-page initial history; others get one page.
 - **KIS check.** `us_theme_etf_kis_check.py` reads the public KIS master and, with
   credentials, one bounded history request per fund. It saves nothing and logs
@@ -56,7 +56,7 @@ Owner approval (2026-12-09, plan B first stage) links the stocks each fund holds
 - **US additions.** [The review file](../data/us_theme_etf_us_candidate_review.csv)
   records the US-listed holdings checked on 2026-12-09 (KIS master stock row and
   a fresh Yahoo quote-page cap of at least USD 1B). 39 were added as
-  `pending_review` candidates by `intake_theme_etf_us_candidates.py`, so the 07:00
+  `pending_review` candidates by `intake_theme_etf_us_candidates.py`, so the daily US
   collection stores their history; SID and VNET fell below USD 1B. ADRs are
   `adr_candidate` with the KIS listing ratio only, so the existing ADR rule holds
   their Stage until a primary-source ratio is recorded. Korean, Japanese and

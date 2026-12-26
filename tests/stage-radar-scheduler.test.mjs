@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import scheduler from "../automation/stage-radar-scheduler.mjs";
+import scheduler, { isUsCollectionTime } from "../automation/stage-radar-scheduler.mjs";
 
 async function invoke(timestamp, failedWorkflow) {
   const calls = {};
@@ -31,23 +31,45 @@ async function invoke(timestamp, failedWorkflow) {
   return { calls, failure };
 }
 
-test("Monday and Saturday 07:00 KST dispatch one operating workflow", async () => {
-  for (const timestamp of ["2026-11-22T22:00:36.000Z", "2026-11-27T22:00:00.000Z"]) {
-    const { calls, failure } = await invoke(timestamp);
-    assert.equal(failure, undefined);
-    assert.deepEqual(calls, { "daily_prices.yml": { scheduled_at: timestamp } });
-  }
-});
-
-test("Superseded schedules and Sunday 07:00 KST dispatch nothing", async () => {
+test("US closes dispatch 30 minutes later across DST, early closes and the week boundary", async () => {
   for (const timestamp of [
-    "2026-11-21T22:00:00.000Z", "2026-11-25T22:13:00.000Z", "2026-11-25T22:35:00.000Z",
-    "2026-11-22T21:00:00.000Z", "2026-11-22T22:01:00.000Z",
+    "2026-12-28T21:30:00.000Z", // winter Monday, 06:30 KST
+    "2026-07-15T20:30:36.000Z", // summer, 05:30 KST
+    "2026-11-27T18:30:00.000Z", // day after Thanksgiving, 13:00 close
+    "2026-12-24T18:30:00.000Z", // Christmas Eve, 13:00 close
+    "2026-11-20T21:30:00.000Z", // Friday close, Saturday KST
+    "2027-03-12T21:30:00.000Z", "2027-03-15T20:30:00.000Z", // around the DST change
   ]) {
     const { calls, failure } = await invoke(timestamp);
     assert.equal(failure, undefined);
-    assert.deepEqual(calls, {});
+    assert.deepEqual(calls, { "daily_prices.yml": { scheduled_at: timestamp } }, timestamp);
   }
+});
+
+test("The weekly discovery keeps its Monday 07:00 KST dispatch", async () => {
+  for (const timestamp of ["2026-12-27T22:00:00.000Z", "2027-01-17T22:00:00.000Z"]) {
+    assert.deepEqual((await invoke(timestamp)).calls, { "daily_prices.yml": { scheduled_at: timestamp } });
+  }
+});
+
+test("Holidays, weekends, other hours and the old weekday slot dispatch nothing", async () => {
+  for (const timestamp of [
+    "2026-11-26T21:30:00.000Z", // Thanksgiving
+    "2026-12-25T21:30:00.000Z", // Christmas
+    "2027-01-01T21:30:00.000Z", // New Year
+    "2026-11-27T21:30:00.000Z", // after an early close the regular time is not used
+    "2026-12-28T18:30:00.000Z", // no early close
+    "2026-12-28T20:30:00.000Z", // summer time slot in winter
+    "2026-07-15T21:30:00.000Z", // winter time slot in summer
+    "2026-12-26T21:30:00.000Z", "2026-12-28T22:00:00.000Z", "2026-12-26T22:00:00.000Z",
+    "2026-12-28T21:31:00.000Z",
+  ]) {
+    const { calls, failure } = await invoke(timestamp);
+    assert.equal(failure, undefined);
+    assert.deepEqual(calls, {}, timestamp);
+  }
+  assert.equal(isUsCollectionTime(new Date("2028-01-03T21:30:00Z")), true);
+  assert.equal(isUsCollectionTime(new Date("2027-12-31T21:30:00Z")), true);
 });
 
 test("Local and crypto closes use distinct schedules and weekdays", async () => {
@@ -79,7 +101,7 @@ test("Sunday 09:30 KST dispatches only the weekly market-cap collection", async 
 });
 
 test("A dispatch failure identifies its workflow and does not request other jobs", async () => {
-  const timestamp = "2026-11-27T22:00:00.000Z";
+  const timestamp = "2026-11-23T21:30:00.000Z";
   const { calls, failure } = await invoke(timestamp, "daily_prices.yml");
   assert.deepEqual(calls, { "daily_prices.yml": { scheduled_at: timestamp } });
   assert.match(failure.message, /daily_prices\.yml.*503/);

@@ -181,7 +181,7 @@ jobs:
   research:
     # A failure in the operating refresh must not discard the research collection.
     needs: refresh
-    if: ${{ !cancelled() && !inputs.japan_close && !inputs.korea_close && needs.refresh.outputs.scheduled_slot != '' }}
+    if: ${{ !cancelled() && !inputs.japan_close && !inputs.korea_close && needs.refresh.outputs.scheduled_slot != '' && needs.refresh.outputs.weekly != 'true' }}
     uses: ./.github/workflows/candidate_prices_manual.yml
     with:
       scheduled_at: ${{ needs.refresh.outputs.scheduled_slot }}

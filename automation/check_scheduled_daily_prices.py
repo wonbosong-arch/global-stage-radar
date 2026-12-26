@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import sys
+from zoneinfo import ZoneInfo
 
 
 CANDIDATE_STATUS_PATH = Path("data/candidate_daily_prices_status.json")
 CANDIDATE_PRICES_PATH = Path("data/candidate_daily_prices.csv")
 SLOTS = {
+    # Legacy 07:00 KST slot: saved history, and the Sunday run that now only does weekly discovery.
     "operating": (22, 0, (6, 0, 1, 2, 3, 4)),
     "korea": (7, 30, range(5)),
     "japan": (8, 30, range(5)),
@@ -23,14 +25,29 @@ AUXILIARY_SNAPSHOTS = {
 }
 
 
+def is_us_close_slot(slot: datetime) -> bool:
+    """True when `slot` is 30 minutes after the official close of an NYSE session."""
+    local = slot.astimezone(ZoneInfo("America/New_York"))
+    if local.weekday() >= 5 or (local.hour, local.minute) not in {(13, 30), (16, 30)}:
+        return False
+    import exchange_calendars
+
+    calendar = exchange_calendars.get_calendar("XNYS")
+    day = local.date().isoformat()
+    if not calendar.is_session(day):
+        return False
+    close = calendar.session_close(day).to_pydatetime()
+    return slot.replace(second=0, microsecond=0) == close + timedelta(minutes=30)
+
+
 def parse_scheduled_slot(scheduled_at: str, collection: str = "operating") -> datetime:
     slot = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
     hour, minute, weekdays = SLOTS[collection]
+    expected = slot.weekday() in weekdays and (slot.hour, slot.minute) == (hour, minute)
     if (
         slot.utcoffset() != timedelta(0)
-        or slot.weekday() not in weekdays
-        or (slot.hour, slot.minute) != (hour, minute)
         or slot > datetime.now(timezone.utc)
+        or not (expected or (collection == "operating" and is_us_close_slot(slot)))
     ):
         raise ValueError(f"Unexpected {collection} collection slot")
     return slot.replace(second=0, microsecond=0)
@@ -122,8 +139,11 @@ def main() -> None:
         skip = snapshot_covers_slot(slot, status, prices, collection)
 
     write_step_outputs(scheduled_slot=slot.isoformat())
-    if mode == "operating" and slot.weekday() == 6:
-        write_step_outputs(weekly="true")
+    if mode == "operating" and slot.weekday() == 6 and (slot.hour, slot.minute) == (22, 0):
+        # Sunday has no US close: run the weekly discovery and market caps without price requests.
+        write_step_outputs(weekly="true", skip="true")
+        print("Weekly discovery slot: no US session closed, so no prices are collected.")
+        return
     if skip:
         write_step_outputs(skip="true")
         message = "Skipped collection: a complete price snapshot already covers this slot."

@@ -66,7 +66,7 @@ count and does not claim checkpoint data as a fresh success.
 
 ## Schedule and remaining operational validation
 
-Daily KIS collection: `0 22 * * 0-5` UTC = Monday–Saturday 07:00 KST.
+Daily US collection: 30 minutes after the official close of each US session ([schedule](README.md#정기-데이터-수집-일정)).
 Candidate follow-up: `5 22 * * 0-5` = 07:05 KST. Korea has no daylight saving
 time; GitHub scheduling/serialization may delay actual starts. Crypto has a
 separate workflow. No cron or provider credentials were changed by this fix.

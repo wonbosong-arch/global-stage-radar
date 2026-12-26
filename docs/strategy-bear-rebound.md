@@ -49,7 +49,7 @@ times to SPY, with these differences. Korea and the US are separate rule states.
 and backfills on the first run. A failure there leaves the saved file and the ETF
 closes unchanged. The snapshot publishes the result as `strategies` in the catalog.
 `refresh_us_strategy_prices.py` stores SPY bars (KIS `MODP=0`, from 2007) in
-`data/us_strategy_prices.csv`, inside the 07:00 KST operating collection.
+`data/us_strategy_prices.csv`, inside the daily US operating collection.
 The state is replayed from the first stored bar, because the position state
 carries over. No trade starts in the first year of the file.
 

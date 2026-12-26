@@ -1206,15 +1206,15 @@ function overview() {
 // Regular collection schedules (KST) mirror automation/stage-radar-scheduler.mjs; hours = how old a saved status may be
 // before the next regular run is considered overdue (weekend gaps included).
 const collectionJobs = {
-  daily_prices: ["운영 가격", "월~토 07:00", 60],
-  candidate_daily_prices: ["연구 후보 가격", "월~토 07:00", 60],
-  sector_benchmark_candidate_prices: ["업종 벤치마크", "월~토 07:00", 60],
+  daily_prices: ["운영 가격", "US 마감 30분 후", 100],
+  candidate_daily_prices: ["연구 후보 가격", "US 마감 30분 후", 100],
+  sector_benchmark_candidate_prices: ["업종 벤치마크", "US 마감 30분 후", 100],
   crypto_daily_prices: ["BTC · ETH", "매일 09:15", 36],
   korea_operating_prices: ["한국 운영 가격", "평일 16:30", 84],
   japan_operating_prices: ["일본 운영 가격", "평일 17:30", 84],
   japan_candidate_prices: ["일본 연구 후보", "평일 17:30", 84],
   china_candidate_prices: ["본토 연구 파일 · 기존 저장", "평일 18:30", 84],
-  us_listing: ["미국 상장 상태 점검", "월~토 07:00", 60],
+  us_listing: ["미국 상장 상태 점검", "US 마감 30분 후", 100],
   candidate_collection: ["후보 발굴", "월요일 07:00", 200],
   market_caps: ["시가총액 (KIS)", "일요일 09:30", 200],
   large_cap_review_intake: ["대형주 검토", "월요일 07:00", 200],
