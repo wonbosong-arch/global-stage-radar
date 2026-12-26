@@ -6,8 +6,8 @@ The candidate discovery job periodically requests KIS market-cap rankings and ap
 
 ## Schedule
 
-- 07:00 KST Monday-Saturday: KIS ranking discovery (UTC cron: 22:00 Sunday-Friday).
-- 07:00 KST Monday-Saturday: active-universe daily closing-price snapshot (shares the same scheduled start; KIS-consuming workflows use a concurrency group to serialize requests).
+- Monday 07:00 KST: weekly KIS ranking discovery (UTC cron: Sunday 22:00; no prices).
+- 30 minutes after each US session close: active-universe daily closing-price snapshot ([schedule](README.md#정기-데이터-수집-일정); KIS-consuming workflows use a concurrency group to serialize requests).
 - 07:05 KST Monday-Saturday: pending-candidate price-history review.
 - 08:00 KST Monday-Saturday: candidate coverage and review report refresh; this is a report workflow, not a separate market-price fetch.
 - Sunday KST is intentionally skipped for these scheduled refreshes. Workflow dispatches can still be started manually.

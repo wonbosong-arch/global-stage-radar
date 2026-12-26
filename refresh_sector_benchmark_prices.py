@@ -5,6 +5,7 @@ or approves any candidate-to-benchmark mapping.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -14,8 +15,10 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from automation.check_scheduled_daily_prices import read_status, saved_closes, write_step_outputs
+from candidate_refresh_state import classify_failure, validate_prices
 from data_providers import KISKoreaProvider
-from market_data import completed_bar_cutoff_date
+from market_data import completed_bar_cutoff_date, scheduled_session_date
 from kis_domestic_provider import KISDomesticPrices
 
 ROOT = Path(__file__).resolve().parent
@@ -54,7 +57,22 @@ def main() -> int:
     frames, errors, observations = [], [], []
     now_kst = datetime.now(ZoneInfo("Asia/Seoul"))
     cutoff_date = completed_bar_cutoff_date("KRX", now_kst=now_kst)
-    for i, row in enumerate(registry.itertuples(index=False)):
+    saved_status = read_status(STATUS)
+    record = saved_status.get("domestic_close", {})
+    # Set only by the Korean-only run: it records the slot and retries just the unsaved closes.
+    slot = os.environ.get("BENCHMARK_DOMESTIC_SLOT", "")
+    completed, expected = set(), ""
+    if slot:
+        expected = scheduled_session_date("KRX", datetime.fromisoformat(slot))
+        if PRICES.exists():
+            # An unreadable file stops the run here instead of being replaced by a partial response.
+            pd.read_csv(PRICES, dtype={"symbol": str})
+        if record.get("scheduled_slot") == slot:
+            completed = set(record.get("completed_symbols", [])) & (
+                saved_closes(PRICES, saved_status, expected) or set())
+    symbols = [str(value).strip().upper() for value in registry["symbol"]]
+    rows = [row for row, symbol in zip(registry.itertuples(index=False), symbols) if symbol not in completed]
+    for i, row in enumerate(rows):
         symbol = str(row.symbol).strip().upper()
         try:
             bars = provider.fetch_daily(
@@ -71,6 +89,12 @@ def main() -> int:
                     errors.append({"symbol": symbol, "error": "no_completed_daily_bars_yet"})
                     continue
                 bars["symbol"] = symbol
+                if slot:
+                    bars = validate_prices(bars, symbol=symbol)
+                    if bars["date"].eq(expected).any():
+                        completed.add(symbol)
+                    else:
+                        errors.append({"symbol": symbol, "error": "scheduled_close_unavailable"})
                 frames.append(bars)
                 dates = pd.to_datetime(bars.get("date", pd.Series(dtype=str)), errors="coerce")
                 observations.append({
@@ -80,8 +104,9 @@ def main() -> int:
                     "observation_scope": "KIS_price_response_only_not_mapping_approval",
                 })
         except Exception as exc:
-            errors.append({"symbol": symbol, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
-        if i + 1 < len(registry):
+            errors.append({"symbol": symbol, "category": classify_failure(exc),
+                           "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+        if i + 1 < len(rows):
             time.sleep(0.75)
     fresh = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
         columns=["date", "symbol", "open", "high", "low", "close", "volume"]
@@ -116,6 +141,18 @@ def main() -> int:
         "provider_observations": observations,
         "data_note": "Separate KIS price-response snapshot for provisional sector benchmarks; does not prove identity, index fit, mapping approval, or active-universe eligibility.",
     }
+    status["snapshot_sha256"] = hashlib.sha256(PRICES.read_bytes()).hexdigest()
+    if slot:
+        unsupported = {e["symbol"] for e in errors if e.get("category") == "unsupported_symbol"}
+        status["domestic_close"] = {
+            "scheduled_slot": slot, "updated_at_utc": now.isoformat(), "requested_symbols": len(symbols),
+            "completed_symbols": sorted(completed), "errors": errors,
+            "complete": set(symbols) <= completed | unsupported,
+        }
+        if not status["domestic_close"]["complete"]:
+            write_step_outputs(incomplete="true")
+    elif record:
+        status["domestic_close"] = record
     status_tmp = STATUS.with_suffix(STATUS.suffix + ".tmp")
     status_tmp.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(status_tmp, STATUS)

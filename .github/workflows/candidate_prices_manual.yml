@@ -25,6 +25,10 @@ on:
       parent_holds_queue:
         type: boolean
         default: false
+      domestic:
+        description: Korean research stocks and sector benchmarks only, after the Korean close
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -51,25 +55,26 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      # Before the slot check: a US close slot is verified with the exchange calendar.
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Check whether the scheduled collection is already saved
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py --candidate
-      - name: Install dependencies
-        if: steps.scheduled_collection.outputs.skip != 'true'
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: python -m automation.check_scheduled_daily_prices ${{ inputs.domestic && '--domestic-research' || '--candidate' }}
       - name: Fetch provisional Korean sector ETF benchmark history
         if: steps.scheduled_collection.outputs.skip != 'true' && steps.scheduled_collection.outputs.retry != 'true'
         id: refresh_benchmarks
         env:
+          BENCHMARK_DOMESTIC_SLOT: ${{ inputs.domestic && steps.scheduled_collection.outputs.scheduled_slot || '' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_sector_benchmark_prices.py
       - name: Check US listings against the official exchange directory
         # Uses saved prices and one public file. A failure keeps the last result and never blocks collection.
-        if: steps.scheduled_collection.outputs.skip != 'true'
+        if: steps.scheduled_collection.outputs.skip != 'true' && !inputs.domestic
         continue-on-error: true
         timeout-minutes: 3
         run: python us_listing_status.py
@@ -79,6 +84,7 @@ jobs:
         env:
           # Leave 15 minutes for setup, benchmark requests and publishing.
           # Manual/discovery-triggered runs keep their existing short budgets.
+          CANDIDATE_MARKET: ${{ inputs.domestic && 'KRX' || '' }}
           CANDIDATE_SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           CANDIDATE_REFRESH_BUDGET_SECONDS: ${{ inputs.scheduled_at != '' && '8100' || inputs.refresh_budget_seconds || '900' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
@@ -86,7 +92,8 @@ jobs:
           KIS_TOKEN_STORE_CONFIG: ${{ github.ref == 'refs/heads/data-validation-mvp' && secrets.KIS_TOKEN_STORE_CONFIG || '' }}
         run: python refresh_candidate_prices.py
       - name: Record failure details when candidate refresh fails
-        if: always() && steps.scheduled_collection.outcome == 'success' && steps.scheduled_collection.outputs.skip != 'true'
+        # A failed Korean-only run keeps the full collection's status as it is.
+        if: always() && steps.scheduled_collection.outcome == 'success' && steps.scheduled_collection.outputs.skip != 'true' && !inputs.domestic
         env:
           REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
         run: |
@@ -139,7 +146,7 @@ jobs:
         run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
 
       - name: Report incomplete scheduled close after saving available prices
-        if: steps.refresh.outputs.incomplete == 'true'
+        if: steps.refresh.outputs.incomplete == 'true' || steps.refresh_benchmarks.outputs.incomplete == 'true'
         run: |
           echo "::error::The scheduled snapshot is incomplete. Retry the failed job with the same scheduled slot."
           exit 1

@@ -61,8 +61,9 @@ def completed_bar_cutoff_date(exchange: str, now_kst=None) -> str:
 
     KIS can expose the in-progress session as today's daily bar.
     Do not store that partial candle before the relevant local market has closed.
-    US-listed instruments use New York session dates and a conservative 16:05
-    local cutoff (including DST), rather than the date on the Korean clock.
+    US-listed instruments use New York session dates and a cutoff five minutes after the
+    official close (13:05 on early-close days, otherwise 16:05, including DST), rather than
+    the date on the Korean clock.
     """
     from datetime import datetime, time, timedelta
     from zoneinfo import ZoneInfo
@@ -82,7 +83,7 @@ def completed_bar_cutoff_date(exchange: str, now_kst=None) -> str:
     exchange = str(exchange).strip().upper()
     if exchange in {"NAS", "NYS", "AMS"}:
         now = now.astimezone(ZoneInfo("America/New_York"))
-        close_time = time(16, 5)
+        close_time = _us_cutoff_time(now.date())
     else:
         close_time = close_cutoffs_kst.get(exchange)
     cutoff = now.date()
@@ -95,6 +96,18 @@ def completed_bar_cutoff_date(exchange: str, now_kst=None) -> str:
         cutoff -= timedelta(days=1)
     return cutoff.isoformat()
 
+
+
+def _us_cutoff_time(day):
+    from datetime import time, timedelta
+
+    from us_regular_close import session_close
+
+    try:
+        close = session_close(day.isoformat())
+    except ValueError:  # outside the calendar's listed years
+        close = None
+    return (close + timedelta(minutes=5)).time() if close else time(16, 5)
 
 
 def scheduled_session_date(exchange: str, slot) -> str:

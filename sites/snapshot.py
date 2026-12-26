@@ -533,6 +533,35 @@ def expected_stock_rosters(report, operating_symbols, topix, china_stocks):
             MAINLAND: members.get(MAINLAND), HONG_KONG_STOCKS: members.get(HONG_KONG_STOCKS)}
 
 
+def require_completed_week(rows, weeks):
+    """Keep confirmed breakouts to series whose saved weekly bar is exactly the target week.
+
+    A recent daily bar is not enough: a missing final close leaves the Stage on an earlier week.
+    A bar labelled after the target week is not a completed week either.
+    The Stage label and chart stay; only the candidate flags are cleared. An exchange closed for the
+    whole week keeps its previous one.
+    """
+    calendars = {**CALENDARS, **EXTRA_CALENDARS}
+    targets = {}
+    for row in rows:
+        calendar = calendars.get(row["exchange"])
+        if calendar not in targets:
+            target = weeks["crypto" if calendar == "CRYPTO" else "equity"]
+            if calendar and calendar != "CRYPTO":
+                try:
+                    while not len(week_sessions(calendar, target)):
+                        target -= timedelta(weeks=1)
+                except ValueError:  # outside the calendar's listed years
+                    pass
+            targets[calendar] = target.isoformat()
+        if (row["last_date"] or "")[:10] != targets[calendar]:
+            # An explicit False: the UI falls back to the Stage label when the flag is empty.
+            row["stage2_candidate"] = False
+            for field in ("stage2_new_entry", "stage2_rs_new_qualification"):
+                if row.get(field):
+                    row[field] = False
+
+
 def completed_week_coverage(rows, week, expected=None):
     """Per stock market: how much of the expected roster reached the completed week, and why the rest did not.
 
@@ -869,6 +898,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
     for row in rows:
         if not row["breakout_watch_status"]:
             row["breakout_watch_status"] = "insufficient"
+    require_completed_week(rows, completed_week_ends(now))
     # Saved holdings of the US theme/industry ETFs add ETF links to stock rows already built here.
     constituents = read_constituents(data / "us_theme_etf_constituents.csv")
     etf_links = apply_etf_constituents(

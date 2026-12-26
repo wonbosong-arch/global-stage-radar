@@ -35,3 +35,14 @@ jobs:
     with:
       parent_holds_queue: true
     secrets: inherit
+
+  research:
+    # Korean research stocks and sector benchmarks follow Korean trading days, also when the US is closed.
+    needs: [operating-close, pension-etf]
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/candidate_prices_manual.yml
+    with:
+      scheduled_at: ${{ inputs.scheduled_at }}
+      domestic: true
+      parent_holds_queue: true
+    secrets: inherit

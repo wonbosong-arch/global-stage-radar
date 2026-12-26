@@ -38,7 +38,7 @@ jobs:
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py --crypto
+        run: python -m automation.check_scheduled_daily_prices --crypto
       - name: Install dependencies
         if: steps.scheduled_collection.outputs.skip != 'true'
         run: python -m pip install --upgrade pip && pip install -r requirements.txt

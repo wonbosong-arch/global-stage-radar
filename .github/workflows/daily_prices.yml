@@ -50,14 +50,14 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      # Before the slot check: a US close slot is verified with the exchange calendar.
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Check whether the scheduled collection is already saved
         id: scheduled_collection
         env:
           SCHEDULED_AT: ${{ inputs.scheduled_at }}
-        run: python automation/check_scheduled_daily_prices.py ${{ inputs.japan_close && '--japan-operating' || inputs.korea_close && '--korea-operating' || '--operating' }}
-      - name: Install dependencies
-        if: steps.scheduled_collection.outputs.skip != 'true'
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: python -m automation.check_scheduled_daily_prices ${{ inputs.japan_close && '--japan-operating' || inputs.korea_close && '--korea-operating' || '--operating' }}
       - name: Fetch latest daily bars
         if: steps.scheduled_collection.outputs.skip != 'true'
         id: refresh_prices
@@ -181,7 +181,7 @@ jobs:
   research:
     # A failure in the operating refresh must not discard the research collection.
     needs: refresh
-    if: ${{ !cancelled() && !inputs.japan_close && !inputs.korea_close && needs.refresh.outputs.scheduled_slot != '' }}
+    if: ${{ !cancelled() && !inputs.japan_close && !inputs.korea_close && needs.refresh.outputs.scheduled_slot != '' && needs.refresh.outputs.weekly != 'true' }}
     uses: ./.github/workflows/candidate_prices_manual.yml
     with:
       scheduled_at: ${{ needs.refresh.outputs.scheduled_slot }}
