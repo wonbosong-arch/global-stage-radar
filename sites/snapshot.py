@@ -20,7 +20,7 @@ from analysis_controls import analysis_metrics
 from candidate_refresh_state import validate_prices
 from china_market_explorer import HK_CHINA, HK_LARGE, MAINLAND, load_explorer, mainland_session, sectors_for
 from china_private_delivery import sync
-from china_stock_research import SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
+from china_stock_research import HONG_KONG as HONG_KONG_STOCKS, SCOPE as CHINA_STOCK_SCOPE, china_research_stocks, load_private_stocks
 from china_stock_universe import EXCLUSION_REASONS, tradable as china_tradable, trade_exclusion
 from etf_constituents import apply_links as apply_etf_constituents, coverage as etf_constituent_coverage, read_constituents, us_context
 from favorite_assets import asset_id
@@ -49,7 +49,7 @@ from unified_stock_explorer import (
     ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns, unified_stock_rows,
 )
 from us_research_dashboard import approved_classification, comparison_rows
-from us_listing_events import reviewed_listing_end
+from us_listing_events import ENDED_STATUSES, reviewed_listing_end
 from us_research_snapshot import input_versions, load_or_build
 from weekly_briefing import stage_summary, weekly_snapshot
 
@@ -71,6 +71,8 @@ FIELDS = (
     "strength_change", "previous_ret26", "stage_comparable", "week_comparable",
     "breakout_watch_status", "breakout_price", "breakout_gap_pct", "vol_ratio", "study_rs_observed",
 )
+# Stock markets by catalog name, so an uncollected market still has a calendar in the coverage.
+MARKET_VENUES = {"United States": "NAS", "Japan": "TSE", MAINLAND: "SHS", HONG_KONG_STOCKS: "HKS"}
 STUDY_FIELDS = ("study_status", "study_breakout_price", "study_breakout_gap_pct", "study_peak_date")
 BAR_FIELDS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
 
@@ -516,11 +518,29 @@ def completed_week_ends(now):
     }
 
 
-def completed_week_coverage(rows, week):
-    """Per stock market: how many saved histories and benchmarks reached the completed week.
+def expected_stock_rosters(report, operating_symbols, topix, china_stocks):
+    """Listings each stock market should show; None when that market's roster was not loaded.
 
-    A market is held when its benchmark or most of its stocks lack that week. Its empty candidate
-    lists then mean "not judged", never "no candidate". A full-week exchange holiday is not a gap.
+    Ended US listings and listings a domestic investor cannot buy are not expected.
+    """
+    current = report if "data_status" not in report else report[~report.data_status.isin(ENDED_STATUSES)]
+    symbols = set(current.symbol.astype(str).str.strip().str.upper()) if not current.empty else set()
+    roster = china_stocks[0] if china_stocks else None
+    members = Counter(MAINLAND if row["exchange"] != "HKS" else HONG_KONG_STOCKS
+                      for row in china_tradable(roster)) if roster else {}
+    japan = {row["symbol"] for row in topix["members"]} | set(JAPAN_STOCKS) if topix else ()
+    return {"United States": len(symbols - set(operating_symbols)) or None, "Japan": len(japan) or None,
+            MAINLAND: members.get(MAINLAND), HONG_KONG_STOCKS: members.get(HONG_KONG_STOCKS)}
+
+
+def completed_week_coverage(rows, week, expected=None):
+    """Per stock market: how much of the expected roster reached the completed week, and why the rest did not.
+
+    `expected` (market -> roster size or None) keeps a market that was not collected in the summary.
+    state: "held" when the roster, the market benchmark or most of the roster is missing, so its empty
+    candidate lists mean "not judged"; "partial" when some stocks or sector benchmarks are missing;
+    "closed" for a full-week exchange holiday, which has no bar to miss; otherwise "complete".
+    A short history is reported but is not missing data.
     """
     calendars = {**CALENDARS, **EXTRA_CALENDARS}
     day = week.isoformat()
@@ -530,21 +550,39 @@ def completed_week_coverage(rows, week):
     by_symbol = defaultdict(set)
     for (_, symbol), value in last_week.items():
         by_symbol[symbol].add(value)
-    markets = defaultdict(list)
+    markets = {market: [] for market in expected or {}}
     for row in rows:
-        if row["asset_type_norm"] == "stock" and row["market"] and row["price_available"]:
-            markets[row["market"]].append(row)
+        if row["asset_type_norm"] == "stock" and row["market"]:
+            markets.setdefault(row["market"], []).append(row)
     summary = {}
     for market, stocks in sorted(markets.items()):
-        calendar = calendars.get(stocks[0]["exchange"])
+        calendar = calendars.get(stocks[0]["exchange"] if stocks else MARKET_VENUES.get(market))
         sessions = week_sessions(calendar, week) if calendar else ()
-        benchmarks = sorted({row["market_benchmark"] for row in stocks if row["market_benchmark"]})
-        on_week = sum((row["last_date"] or "")[:10] == day for row in stocks)
-        behind = [symbol for symbol in benchmarks if day not in by_symbol[symbol]]
+        last_session = sessions[-1].date().isoformat() if len(sessions) else None
+        priced = [row for row in stocks if row["price_available"]]
+        reasons = Counter()
+        for row in priced:
+            if (row["last_date"] or "")[:10] == day:
+                reasons["on_week"] += 1
+            elif not row["last_date"] and last_session and (row["last_daily_date"] or "")[:10] >= last_session:
+                reasons["short_history"] += 1
+            else:
+                reasons["stale"] += 1
+        size = max((expected or {}).get(market) or 0, len(stocks))
+        sector_of = [row["sector_benchmark"] or row.get("suggested_sector_benchmark") for row in priced]
+        behind, sectors_behind = (
+            sorted({symbol for symbol in symbols if symbol and day not in by_symbol[symbol]})
+            for symbols in ([row["market_benchmark"] for row in priced], sector_of))
+        no_history = size - len(priced)
+        held = bool(behind) or not size or reasons["on_week"] * 2 < size
+        partial = bool(no_history or reasons["stale"] or sectors_behind)
         summary[market] = {
-            "week": day, "last_session": sessions[-1].date().isoformat() if len(sessions) else None,
-            "stocks": len(stocks), "on_week": on_week, "benchmarks_behind": behind,
-            "held": bool(len(sessions)) and (bool(behind) or on_week * 2 < len(stocks)),
+            "week": day, "last_session": last_session, "expected": size or None, "stocks": len(priced),
+            "on_week": reasons["on_week"], "no_history": no_history, "short_history": reasons["short_history"],
+            "stale": reasons["stale"], "benchmarks_behind": behind, "sector_benchmarks_behind": sectors_behind,
+            "sector_benchmark_stocks": sum(symbol in sectors_behind for symbol in sector_of),
+            "held": bool(len(sessions)) and held,
+            "state": "closed" if not len(sessions) else "held" if held else "partial" if partial else "complete",
         }
     return summary
 
@@ -665,12 +703,12 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         row.pop("study_rs_observed", None)
     catalog["coverage"].update(discovery_counts(rows))
-    week_coverage = completed_week_coverage(rows, weeks["equity"])
+    week_coverage = completed_week_coverage(rows, weeks["equity"], catalog.pop("expected_stocks"))
     catalog["coverage"]["completed_weeks"] = week_coverage
     for market, item in week_coverage.items():
         if item["held"]:
             print(f"::warning::{market}: completed week {item['week']} is missing "
-                  f"({item['on_week']}/{item['stocks']} stocks, benchmarks behind: {item['benchmarks_behind']}); "
+                  f"({item['on_week']}/{item['expected']} stocks, benchmarks behind: {item['benchmarks_behind']}); "
                   "candidates are on hold, not zero")
     catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
@@ -690,7 +728,7 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
 def build_projection(data, now, revision, *, classification, china_root, japan_private,
                      japan_stocks, topix, japan_legacy=None, completed_market=None, pension_private=None,
                      china_stocks=None):
-    # Every market decides its completed week on the same date, so stocks always match their benchmark.
+    # One instant decides the target week of every market, so stocks always match their benchmark.
     week_day = weekly_as_of(now)
     as_of = operating_day = week_day.isoformat()
     universe, prices = load_saved_inputs(data, now)
@@ -913,6 +951,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         },
         "rows": rows,
         "ended_listings": ended_rows,
+        "expected_stocks": expected_stock_rosters(report, operating.symbol, topix, china_stocks),
         "etf_constituents": etf_links,
     }
     catalog["sources"]["universe_rosters"] = universe_rosters(topix, china_stocks)

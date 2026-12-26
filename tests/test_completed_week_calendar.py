@@ -1,5 +1,5 @@
 """Holiday weeks and one completed week per market (Christmas 2026, New Year 2027)."""
-from datetime import date, datetime
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -11,7 +11,7 @@ from market_data import completed_bar_cutoff_date, scheduled_session_date
 from sites.snapshot import completed_week_coverage, completed_week_ends
 from sites.study_bases import week_calendar
 from stage_engine import weekly_bars
-from trading_calendar import get_calendar, week_sessions, weekly_as_of
+from trading_calendar import get_calendar, week_close, week_sessions, weekly_as_of
 from unified_stock_explorer import research_chart_weekly
 from us_stage_connection_plan import OfflineStageReplay
 
@@ -84,22 +84,79 @@ def test_us_research_replay_matches_spy_in_a_holiday_week():
     assert week_calendar({"scope": "us-research", "exchange": "NAS", "asset_type_norm": "stock"}) == "XNYS"
 
 
-def test_every_market_changes_week_at_the_same_moment():
+VENUES = (("XNYS", "NAS"), ("XTKS", "TSE"), ("XKRX", "KRX"), ("XSHG", "SHS"))
+SATURDAY = datetime(2026, 12, 19, tzinfo=KST)  # a normal week: the last close is New York, 06:00 KST
+
+
+def saved_weeks(moment, collected=None):
+    """Completed week per venue with the closes collected by `collected` (default: `moment`)."""
+    return {venue: last_week(bars(calendar, completed_bar_cutoff_date(venue, collected or moment)),
+                             weekly_as_of(moment), calendar) for calendar, venue in VENUES}
+
+
+def test_every_market_changes_week_after_the_last_close_not_at_a_fixed_hour():
     # 00:12 KST Saturday is still Friday in Shanghai and New York; the US session is open.
-    for moment, week in ((datetime(2026, 12, 19, 0, 12, tzinfo=KST), date(2026, 12, 11)),
-                         (datetime(2026, 12, 19, 8, 59, tzinfo=KST), date(2026, 12, 11)),
-                         (datetime(2026, 12, 19, 9, 0, tzinfo=KST), date(2026, 12, 18))):
-        assert completed_week_ends(moment)["equity"] == week
-        for calendar, venue in (("XNYS", "NAS"), ("XTKS", "TSE"), ("XKRX", "KRX"), ("XSHG", "SHS")):
-            frame = bars(calendar, completed_bar_cutoff_date(venue, moment))
-            assert last_week(frame, weekly_as_of(moment), calendar) == str(week), (calendar, moment)
+    for clock, week in ((time(0, 12), "2026-12-11"), (time(6, 4), "2026-12-11"),
+                        (time(6, 5), "2026-12-18"), (time(8, 30), "2026-12-18"), (time(9, 0), "2026-12-18")):
+        moment = datetime.combine(SATURDAY, clock, KST)
+        assert str(completed_week_ends(moment)["equity"]) == week, clock
+        assert set(saved_weeks(moment).values()) == {week}, clock
     assert weekly_as_of(datetime(2026, 12, 19, 0, 12)) == date(2026, 12, 18)  # naive means KST
+    shanghai = datetime(2026, 12, 18, 23, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert weekly_as_of(shanghai) == weekly_as_of(datetime(2026, 12, 19, 0, 12, tzinfo=KST))
+
+
+def test_the_new_week_needs_the_collected_final_close():
+    # 06:30 KST Saturday: every market has closed, but the US prices are still Thursday's.
+    moment = datetime.combine(SATURDAY, time(6, 30), KST)
+    assert str(completed_week_ends(moment)["equity"]) == "2026-12-18"
+    thursday = bars("XNYS", "2026-12-17")
+    assert last_week(thursday, weekly_as_of(moment), "XNYS") == "2026-12-11"
+    assert last_week(bars("XTKS", "2026-12-18"), weekly_as_of(moment), "XTKS") == "2026-12-18"
+    # A repeated quote without trading is not a close, whatever its date.
+    carried = thursday.iloc[[-1]].assign(date=pd.Timestamp("2026-12-18"), volume=0)
+    for column in ("open", "high", "low"):
+        carried[column] = carried.close
+    assert last_week(pd.concat([thursday, carried]), weekly_as_of(moment), "XNYS") == "2026-12-11"
+    assert last_week(pd.concat([thursday, carried.assign(volume=10)]), weekly_as_of(moment), "XNYS") == "2026-12-18"
+
+
+def test_following_weekdays_keep_the_completed_week():
+    for day in range(21, 26):
+        moment = datetime(2026, 12, day, 8, 30, tzinfo=KST)
+        assert str(completed_week_ends(moment)["equity"]) == "2026-12-18"
+        assert set(saved_weeks(moment).values()) == {"2026-12-18"}
+
+
+def test_week_closes_follow_holidays_early_closes_and_daylight_saving():
+    for week, close in (
+            ("2026-12-18", "2026-12-18 21:05"),  # New York, standard time
+            ("2026-07-17", "2026-07-17 20:05"),  # New York, daylight time
+            ("2026-11-27", "2026-11-27 18:05"),  # New York closes early after Thanksgiving
+            ("2026-12-25", "2026-12-25 07:05"),  # Shanghai trades on Friday, New York ended on Thursday
+            ("2027-01-01", "2026-12-31 21:05")):  # nobody trades on Friday
+        assert week_close(week) == pd.Timestamp(close, tz="UTC"), week
+    # A year without a published Shanghai list falls back to the end of Friday, never earlier.
+    assert week_close("2031-01-10") == pd.Timestamp("2031-01-11", tz="UTC")
+
+
+def test_crypto_keeps_its_own_sunday_week():
+    days = pd.date_range("2025-06-02", "2026-12-20")
+    close = pd.Series(range(len(days)), dtype=float) + 100
+    frame = pd.DataFrame({"date": days, "open": close, "high": close, "low": close, "close": close, "volume": 1})
+    for moment, week in ((datetime(2026, 12, 19, 7, tzinfo=KST), "2026-12-13"),
+                         (datetime(2026, 12, 21, 8, 59, tzinfo=KST), "2026-12-13"),
+                         (datetime(2026, 12, 21, 9, tzinfo=KST), "2026-12-20")):
+        assert str(completed_week_ends(moment)["crypto"]) == week
+        assert last_week(frame, weekly_as_of(moment), "CRYPTO") == week
 
 
 CHINA_MOMENTS = (
-    (datetime(2026, 12, 26, 0, 12, tzinfo=KST), "2026-12-18"),
+    (datetime(2026, 12, 19, 0, 12, tzinfo=KST), "2026-12-11"),
+    (datetime(2026, 12, 19, 8, 30, tzinfo=KST), "2026-12-18"),
+    (datetime(2026, 12, 26, 0, 12, tzinfo=KST), "2026-12-25"),
     (datetime(2026, 12, 26, 9, 30, tzinfo=KST), "2026-12-25"),
-    (datetime(2027, 1, 2, 0, 12, tzinfo=KST), "2026-12-25"),
+    (datetime(2027, 1, 2, 0, 12, tzinfo=KST), "2027-01-01"),
     (datetime(2027, 1, 2, 9, 30, tzinfo=KST), "2027-01-01"),
     (datetime(2027, 1, 4, 9, 30, tzinfo=KST), "2027-01-01"),
 )
@@ -167,19 +224,56 @@ def test_shanghai_sessions_continue_into_2027():
     assert not calendar.is_session("2026-10-01") and calendar.is_session("2026-10-08")
 
 
+def stock(symbol, exchange, market, last, *, kind="stock", bench=None, sector=None, daily="2026-12-25", priced=True):
+    return {"symbol": symbol, "exchange": exchange, "market": market, "last_date": last, "scope": "x",
+            "asset_type_norm": kind, "market_benchmark": bench, "sector_benchmark": sector,
+            "last_daily_date": daily, "price_available": priced}
+
+
+def coverage_rows(spy="2026-12-25", xlk="2026-12-25"):
+    week = "2026-12-25T00:00:00"
+    return [
+        stock("600000", "SHS", "중국 본토", week, bench="510300"),
+        stock("510300", "SHS", "중국 본토", "2026-12-18T00:00:00", kind="market_etf"),
+        stock("AAA", "NAS", "United States", week, bench="SPY", sector="XLK", daily="2026-12-24"),
+        stock("BBB", "NYS", "United States", week, bench="SPY", daily="2026-12-24"),
+        stock("CCC", "NYS", "United States", week, bench="SPY", daily="2026-12-24"),
+        stock("LATE", "NYS", "United States", "2026-12-18T00:00:00", bench="SPY", daily="2026-12-23"),
+        stock("SPY", "AMS", "United States", spy, kind="market_etf"),
+        stock("XLK", "AMS", "United States", xlk, kind="sector_etf"),
+    ]
+
+
+EXPECTED = {"United States": 5, "Japan": None, "중국 본토": 1, "홍콩": 3}
+
+
 def test_missing_benchmark_week_is_reported_as_held_not_zero():
-    def row(symbol, exchange, market, last, kind="stock", bench=None):
-        return {"symbol": symbol, "exchange": exchange, "market": market, "last_date": last, "scope": "x",
-                "asset_type_norm": kind, "market_benchmark": bench, "price_available": True}
-    rows = [row("600000", "SHS", "중국 본토", "2026-12-25T00:00:00", bench="510300"),
-            row("510300", "SHS", "중국 본토", "2026-12-18T00:00:00", "market_etf"),
-            row("AAA", "NAS", "United States", "2026-12-25T00:00:00", bench="SPY"),
-            row("BBB", "NYS", "United States", "2026-12-18T00:00:00", bench="SPY"),
-            row("SPY", "AMS", "United States", "2026-12-25T00:00:00", "market_etf")]
-    coverage = completed_week_coverage(rows, date(2026, 12, 25))
-    assert coverage["중국 본토"]["held"] and coverage["중국 본토"]["benchmarks_behind"] == ["510300"]
+    coverage = completed_week_coverage(coverage_rows(), date(2026, 12, 25), EXPECTED)
+    china = coverage["중국 본토"]
+    assert china["held"] and china["state"] == "held" and china["benchmarks_behind"] == ["510300"]
     us = coverage["United States"]
-    assert (us["held"], us["on_week"], us["stocks"], us["last_session"]) == (False, 1, 2, "2026-12-24")
+    assert (us["held"], us["state"], us["last_session"]) == (False, "partial", "2026-12-24")
+    assert (us["expected"], us["on_week"], us["stale"], us["no_history"], us["short_history"]) == (5, 3, 1, 1, 0)
+    late_spy = completed_week_coverage(coverage_rows(spy="2026-12-18"), date(2026, 12, 25), EXPECTED)
+    assert late_spy["United States"]["state"] == "held"
     # A full-week exchange holiday has no bar to miss.
-    holiday = completed_week_coverage(rows[:2], date(2027, 2, 12))["중국 본토"]
-    assert holiday["last_session"] is None and not holiday["held"]
+    holiday = completed_week_coverage(coverage_rows()[:2], date(2027, 2, 12))["중국 본토"]
+    assert holiday["last_session"] is None and not holiday["held"] and holiday["state"] == "closed"
+
+
+def test_uncollected_markets_stay_in_the_coverage():
+    coverage = completed_week_coverage(coverage_rows(), date(2026, 12, 25), EXPECTED)
+    japan, hong_kong = coverage["Japan"], coverage["홍콩"]
+    assert japan["held"] and japan["expected"] is None and japan["last_session"] == "2026-12-25"
+    assert hong_kong["held"] and hong_kong["no_history"] == 3 and hong_kong["last_session"] == "2026-12-24"
+
+
+def test_missing_sector_benchmark_and_short_history_are_told_apart():
+    coverage = completed_week_coverage(coverage_rows(xlk="2026-12-18"), date(2026, 12, 25))["United States"]
+    assert coverage["sector_benchmarks_behind"] == ["XLK"] and coverage["sector_benchmark_stocks"] == 1
+    assert coverage["state"] == "partial" and not coverage["benchmarks_behind"]
+    rows = [row for row in coverage_rows() if row["symbol"] != "LATE"]
+    assert completed_week_coverage(rows, date(2026, 12, 25))["United States"]["state"] == "complete"
+    rows.append(stock("NEW", "NAS", "United States", None, bench="SPY", daily="2026-12-24"))
+    new = completed_week_coverage(rows, date(2026, 12, 25))["United States"]
+    assert (new["state"], new["short_history"], new["stale"]) == ("complete", 1, 0)

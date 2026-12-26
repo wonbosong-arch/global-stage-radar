@@ -20,6 +20,7 @@
 .dash-note { display: block; color: var(--secondary); line-height: 1.35; }
 .dash-info { position: relative; display: inline-block; }
 .dash-info-button { padding: 0 4px; background: transparent; border: 0; color: var(--secondary); font-size: 13px; line-height: 1.2; }
+.dash-info-button.week-gap { color: #b45309; font-weight: 600; white-space: nowrap; }
 .dash-info-text { position: absolute; z-index: 4; top: 100%; right: 0; width: min(340px, 78vw); padding: 7px 9px; background: #fff; border: 1px solid var(--border); border-radius: var(--panel-radius); box-shadow: 0 5px 14px #17243524; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--ink); white-space: normal; }
 .dash-bar .dash-info-text { left: 0; right: auto; }
 .dash-table-wrap { overflow: visible; }
