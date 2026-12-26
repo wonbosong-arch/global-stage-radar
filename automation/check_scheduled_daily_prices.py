@@ -109,6 +109,22 @@ def candidate_retry_pending(
         return False
 
 
+def domestic_research_skip(slot: datetime, status_path: Path = CANDIDATE_STATUS_PATH,
+                           prices_path: Path = CANDIDATE_PRICES_PATH) -> str:
+    """Why the Korean-only research collection needs no request for `slot`, or an empty string."""
+    from market_data import scheduled_session_date
+
+    if scheduled_session_date("KRX", slot) != slot.astimezone(ZoneInfo("Asia/Seoul")).date().isoformat():
+        return "Skipped collection: the Korea Exchange is closed on this day."
+    record = read_status(status_path).get("domestic_close", {})
+    try:
+        if record["complete"] and parse_scheduled_slot(record["scheduled_slot"], "korea") >= slot and prices_path.is_file():
+            return "Skipped collection: the Korean research closes of this slot are already saved."
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return ""
+
+
 def write_step_outputs(**values: str) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -125,9 +141,14 @@ def main() -> None:
     mode = sys.argv[1].removeprefix("--") if len(sys.argv) > 1 else "operating"
     collection = {
         "candidate": "operating", "japan-operating": "japan", "korea-operating": "korea",
+        "domestic-research": "korea",
     }.get(mode, mode)
     slot = parse_scheduled_slot(scheduled_at, collection)
-    if mode == "candidate":
+    message = "Skipped collection: a complete price snapshot already covers this slot."
+    if mode == "domestic-research":
+        message = domestic_research_skip(slot)
+        skip = bool(message)
+    elif mode == "candidate":
         skip = candidate_snapshot_covers_slot(slot)
         if not skip and candidate_retry_pending(slot):
             write_step_outputs(retry="true")
@@ -146,7 +167,6 @@ def main() -> None:
         return
     if skip:
         write_step_outputs(skip="true")
-        message = "Skipped collection: a complete price snapshot already covers this slot."
         print(message)
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
             summary.write(f"{message}\n")

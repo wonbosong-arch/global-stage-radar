@@ -190,10 +190,8 @@ def preserve_failed_symbol_history(
     return combined, preserved_symbols
 
 
-def main() -> int:
-    key, secret = os.environ.get("KIS_APP_KEY", ""), os.environ.get("KIS_APP_SECRET", "")
-    if not key or not secret:
-        raise RuntimeError("Repository secrets KIS_APP_KEY and KIS_APP_SECRET are required.")
+def pending_candidates(day):
+    """Review-pending candidates that are not in the operating universe, on their current venue."""
     candidates = pd.read_csv(CANDIDATES, dtype={"symbol": str})
     universe = pd.read_csv(UNIVERSE, dtype={"symbol": str})
     # Fill only textual columns; blanket fillna("") on numeric columns emits
@@ -204,11 +202,18 @@ def main() -> int:
     active = set(universe["symbol"].str.strip().str.upper())
     candidates = candidates[candidates["activation_status"].eq("pending_review")].copy()
     candidates["symbol"] = candidates["symbol"].str.strip().str.upper()
+    candidates = apply_listing_transfers(candidates, day)
+    return candidates[~candidates["symbol"].isin(active)].drop_duplicates("symbol")
+
+
+def main() -> int:
+    key, secret = os.environ.get("KIS_APP_KEY", ""), os.environ.get("KIS_APP_SECRET", "")
+    if not key or not secret:
+        raise RuntimeError("Repository secrets KIS_APP_KEY and KIS_APP_SECRET are required.")
+    if os.environ.get("CANDIDATE_MARKET") == "KRX":
+        return refresh_domestic(key, secret)
     started_at_utc = datetime.now(timezone.utc)
-    candidates = apply_listing_transfers(
-        candidates, started_at_utc.astimezone(ZoneInfo("America/New_York")).date()
-    )
-    candidates = candidates[~candidates["symbol"].isin(active)].drop_duplicates("symbol")
+    candidates = pending_candidates(started_at_utc.astimezone(ZoneInfo("America/New_York")).date())
     budget_seconds = float(os.environ.get("CANDIDATE_REFRESH_BUDGET_SECONDS", "0"))
     if budget_seconds < 0 or not math.isfinite(budget_seconds):
         raise ValueError("CANDIDATE_REFRESH_BUDGET_SECONDS must be finite and nonnegative")
@@ -287,6 +292,8 @@ def main() -> int:
             "collection_state": collection_state,
             "data_note": "Separate manual review snapshot; exchange response metadata is diagnostic only and never verifies identity or activates candidates.",
         }
+        if "domestic_close" in previous_status:
+            status["domestic_close"] = previous_status["domestic_close"]
         completed_slot = last_completed_slot
         if scheduled_slot:
             status["scheduled_slot"] = scheduled_slot
@@ -416,6 +423,75 @@ def main() -> int:
     if errors:
         print("Per-symbol errors:", json.dumps(errors, ensure_ascii=False))
     return 0
+
+
+def refresh_domestic(key: str, secret: str) -> int:
+    """Collect only the Korean research stocks after the Korean close.
+
+    The full collection's rotation state, slot history and other venues' rows stay as saved;
+    this run records itself under `domestic_close`.
+    """
+    started_at = datetime.now(timezone.utc)
+    now_kst = started_at.astimezone(ZoneInfo("Asia/Seoul"))
+    candidates = pending_candidates(started_at.astimezone(ZoneInfo("America/New_York")).date())
+    candidates = candidates[candidates["exchange"].str.strip().str.upper().eq("KRX")]
+    previous = validate_prices(pd.read_csv(PRICES, dtype={"symbol": str}))
+    status = read_collection_status(STATUS, PRICES)
+    scheduled_slot = os.environ.get("CANDIDATE_SCHEDULED_SLOT", "")
+    record = status.get("domestic_close", {})
+    completed = set(record.get("completed_symbols", [])) if (
+        scheduled_slot and record.get("scheduled_slot") == scheduled_slot) else set()
+    expected = scheduled_session_date("KRX", datetime.fromisoformat(scheduled_slot)) if scheduled_slot else ""
+    provider = KISKoreaProvider(KISDomesticPrices(app_key=key, app_secret=secret))
+    counts = previous.groupby("symbol")["date"].nunique().to_dict()
+    rows = [row for row in candidates.itertuples(index=False) if row.symbol not in completed]
+    frames, errors = [], []
+    for i, row in enumerate(rows):
+        try:
+            bars, _ = fetch_candidate_with_auth_retry(
+                row, None, provider, max_pages=history_pages_for_candidate(row.symbol, counts), deadline=None
+            )
+            bars = validate_prices(
+                filter_candidate_completed_bars(bars, {row.symbol: "KRX"}, now_kst), symbol=row.symbol)
+            if bars.empty:
+                errors.append({"symbol": row.symbol, "category": "no_data", "error": "no_completed_daily_bars"})
+            else:
+                frames.append(bars)
+                if bars["date"].max() < expected:
+                    errors.append({"symbol": row.symbol, "category": "stale_data", "error": "scheduled_close_unavailable"})
+                else:
+                    completed.add(row.symbol)
+        except Exception as exc:
+            auth_failure = is_kis_auth_failure(exc)
+            errors.append({"symbol": row.symbol,
+                           "category": "authentication_failed" if auth_failure else classify_failure(exc),
+                           "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+            if auth_failure:
+                break
+        if i + 1 < len(rows):
+            time.sleep(0.75)
+    combined = validate_prices(
+        pd.concat([previous, *frames], ignore_index=True).drop_duplicates(["symbol", "date"], keep="last"))
+    complete = all(row.symbol in completed for row in rows
+                   if not any(e["symbol"] == row.symbol and e["category"] == "unsupported_symbol" for e in errors))
+    status.update(
+        symbols_with_data=int(combined["symbol"].nunique()),
+        per_symbol_coverage=[
+            {"symbol": symbol, "rows": int(group["date"].nunique()),
+             "first_date": group["date"].min(), "latest_date": group["date"].max()}
+            for symbol, group in combined.groupby("symbol")],
+        domestic_close={
+            "scheduled_slot": scheduled_slot, "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "requested_symbols": len(candidates), "completed_symbols": sorted(completed),
+            "errors": errors, "complete": complete,
+        },
+    )
+    publish_snapshot(combined, status, PRICES, STATUS)
+    if scheduled_slot and not complete:
+        write_step_outputs(incomplete="true")
+    print(json.dumps({"domestic_requested": len(rows), "domestic_completed": len(completed), "errors": errors}))
+    return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

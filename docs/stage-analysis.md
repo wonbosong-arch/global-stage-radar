@@ -35,6 +35,9 @@ implementation details for the price tests.
   is held. A passed date, an intraday bar or a repeated quote without trading
   does not complete a week. The bar keeps the Friday label as its common ID; the
   daily series keeps the actual last session.
+- A confirmed breakout (`stage2_candidate`, its new-entry and RS flags) needs the
+  series' own weekly bar on the target week; a recent daily bar is not enough. The
+  Stage label and chart stay. An exchange closed all week keeps its previous one.
 - `coverage.completed_weeks` reports each stock market against its expected
   roster, also when that market was not collected at all: stocks on the week,
   stale closes, no usable history (not collected, or withheld by an identity or
