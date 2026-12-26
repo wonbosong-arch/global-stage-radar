@@ -37,8 +37,8 @@ implementation details for the price tests.
   daily series keeps the actual last session.
 - `coverage.completed_weeks` reports each stock market against its expected
   roster, also when that market was not collected at all: stocks on the week,
-  stale closes, missing histories, histories too short for a Stage (not missing
-  data), and market or sector benchmarks behind. `held` (no roster, a missing
+  stale closes, no usable history (not collected, or withheld by an identity or
+  price review), histories too short for a Stage (not missing data), and market or sector benchmarks behind. `held` (no roster, a missing
   market benchmark, or less than half the roster) means candidates are not
   judged, never zero. `partial` names the gaps. Every menu shows either state
   next to the completed week, also when its list is not empty.

@@ -888,7 +888,7 @@ function weekGapNote() {
       item.benchmarks_behind.length ? "시장 벤치마크 누락" : "",
       item.sector_benchmark_stocks ? "업종 벤치마크 누락 " + number(item.sector_benchmark_stocks) : "",
       item.stale ? "최신 종가 누락 " + number(item.stale) : "",
-      item.no_history ? "가격 이력 없음 " + number(item.no_history) : "",
+      item.no_history ? "쓸 수 있는 가격 이력 없음 " + number(item.no_history) : "",
       item.short_history ? "이력 부족 " + number(item.short_history) : "",
     ].filter(Boolean);
     return marketCaption(name) + " " + number(item.on_week) + "/" + number(item.expected) + " (" + reasons.join(", ") + ")";
