@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from operating_stage_snapshot import CALENDARS
 from stage_engine import stage_data_freshness_status, weekly_bars, weekly_stage_metrics
 from us_listing_events import (
     US_VENUES, apply_listing_transfers, drop_carried_closes, pending_transfers, reviewed_listing_end,
@@ -86,9 +87,16 @@ def build_provisional_stage_report(
         str(symbol): group.sort_values("date").copy()
         for symbol, group in frame.dropna(subset=["date", "close"]).groupby("symbol")
     }
+    # A benchmark follows the exchange calendar of the candidates compared with it.
+    calendars = {}
+    for candidate in candidates.to_dict("records"):
+        name = CALENDARS.get(_clean_text(candidate.get("exchange", "")).upper())
+        for column in ("symbol", "proposed_market_benchmark", "market_benchmark",
+                       "suggested_sector_benchmark", "proposed_sector_benchmark"):
+            calendars.setdefault(_clean_text(candidate.get(column, "")).upper(), name)
     weekly_by_symbol = {}
     for symbol, daily in daily_by_symbol.items():
-        weekly = weekly_bars(daily, as_of_date=as_of, min_bars=1)
+        weekly = weekly_bars(daily, as_of_date=as_of, calendar_name=calendars.get(symbol), min_bars=1)
         if weekly is not None and not weekly.empty:
             weekly_by_symbol[symbol] = weekly
 

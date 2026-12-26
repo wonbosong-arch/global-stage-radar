@@ -9,6 +9,7 @@ from analysis_controls import analysis_metrics
 from market_data import PRICE_COLUMNS, completed_bar_cutoff_date, normalize_ohlcv
 from operating_stage_snapshot import operating_stage
 from pension_etf import applicable_exclusions
+from trading_calendar import weekly_as_of
 
 PENSION_ASSET_TYPE = "pension_etf"
 
@@ -55,7 +56,7 @@ def pension_stage_rows(private, tracked_prices, now, *, include_study=False, exc
     if prices.empty:
         return pd.DataFrame(), {}
     universe = universe[universe.symbol.isin(prices.symbol)].copy()
-    as_of = now.astimezone(__import__("zoneinfo").ZoneInfo("UTC")).date().isoformat()
+    as_of = weekly_as_of(now).isoformat()
     screen, weekly, _ = operating_stage(universe, prices, as_of, include_study=include_study)
     if screen.empty:
         return screen, {}

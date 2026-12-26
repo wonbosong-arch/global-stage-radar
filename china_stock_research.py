@@ -11,6 +11,7 @@ from china_stock_universe import (
 )
 from hong_kong_etf_research import completed_session
 from stage_engine import UNKNOWN_STAGE, weekly_stage_metrics
+from trading_calendar import weekly_as_of
 from unified_stock_explorer import stock_one_year_returns
 
 HONG_KONG = "홍콩"
@@ -35,7 +36,7 @@ def china_research_stocks(roster, prices, benchmarks, sector_names, now):
     """Return (rows, charts). benchmarks maps ETF symbol -> (daily, weekly) saved histories."""
     cutoffs = {"SHS": mainland_session(now), "SZS": mainland_session(now), "HKS": completed_session(now)}
     cutoffs = {exchange: value.date().isoformat() for exchange, value in cutoffs.items()}
-    as_of = now.date()
+    as_of = weekly_as_of(now)  # the same date as the benchmark histories
     weekly_by_symbol, dates = {}, {}
     for symbol, (daily, weekly) in benchmarks.items():
         if weekly is not None and daily is not None and not daily.empty:

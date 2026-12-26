@@ -23,6 +23,18 @@ implementation details for the price tests.
   A trend already present at the start of usable history has unknown age.
   A missing expected weekly bar resets the price history used for Stage.
   A verified full exchange holiday preserves the observed trend history.
+- Every market decides its completed week on one shared date, the UTC date
+  (`trading_calendar.weekly_as_of`): the week completes for all exchanges at
+  Saturday 09:00 KST, after the last US close. The bar keeps the Friday label
+  as its common ID even when an exchange was closed on Friday; the daily series
+  keeps the actual last session. A holiday week is complete only when that
+  exchange's last scheduled session is saved, so a missing close still holds it.
+- When a market's benchmark or most of its stocks lack the completed week, the
+  snapshot records it as held (`coverage.completed_weeks`) and the lists say so
+  instead of presenting zero candidates.
+- `exchange_calendars` lists Shanghai holidays only through its latest listed
+  year. `trading_calendar.SHANGHAI_HOLIDAYS` adds the next year from the SSE
+  notice; add the following year when the exchange publishes it (December).
 - Existing asset freshness checks can withhold a Stage. Existing benchmark
   freshness, alignment and outperformance conditions govern candidates. A new
   entry requires 2A on the latest completed week and valid current and prior

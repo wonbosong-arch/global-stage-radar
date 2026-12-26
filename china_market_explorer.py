@@ -4,16 +4,16 @@ import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
 import pandas as pd
 
 from china_market_fx import FX_FILE, fixing_date, validate_quotes
 from china_kis_stage import load_kis_stage, private_root
 from china_stage import stage_readiness, validated_daily
-from hong_kong_etf_research import CANDIDATES, HONG_KONG, REPORT_FILE, completed_session
+from hong_kong_etf_research import CANDIDATES, REPORT_FILE, completed_session
 from mainland_stock_connect import ARCHIVED_MARKET_ETFS, RESEARCH_ETFS
 from market_data import completed_bar_cutoff_date
 from stage_engine import relative_return_difference, weekly_bars
+from trading_calendar import get_calendar, weekly_as_of
 from unified_stock_explorer import stock_one_year_returns
 
 MAINLAND = "중국 본토"
@@ -44,7 +44,7 @@ HK_CHINA_SECTORS = {"03033", "03069", "03456"}
 
 def mainland_session(now):
     cutoff = completed_bar_cutoff_date("SHS", now_kst=now)
-    return pd.Timestamp(xcals.get_calendar("XSHG").date_to_session(cutoff, direction="previous")).tz_localize(None)
+    return pd.Timestamp(get_calendar("XSHG").date_to_session(cutoff, direction="previous")).tz_localize(None)
 
 
 def private_file(directory, filename):
@@ -92,7 +92,7 @@ def _load_hk(root, now, expected, *, include_study=False, completed_week=False):
         return {}, {}, "홍콩 보고서 거래일 " + str(summary["latest_expected_session"])
     metrics, histories = {}, {}
     if report.get("rolling") or completed_week:
-        today = now.astimezone(HONG_KONG).date()
+        today = weekly_as_of(now)
         for symbol, daily in report["histories"].items():
             if symbol in CANDIDATES and (report.get("rolling") or observations.get(symbol, {}).get("master_verified") is True):
                 try:
@@ -104,7 +104,7 @@ def _load_hk(root, now, expected, *, include_study=False, completed_week=False):
                 if series is not None:
                     histories[symbol] = series
         return metrics, histories, "홍콩 조회 기준 거래일 " + expected.date().isoformat()
-    today = now.astimezone(HONG_KONG).date()
+    today = weekly_as_of(now)
     for symbol, observation in observations.items():
         if (symbol not in CANDIDATES or observation.get("master_verified") is not True
                 or observation.get("latest_session") != expected.date().isoformat()):
@@ -174,7 +174,7 @@ def load_explorer(root=None, now=None, *, include_study=False, completed_week=Fa
 
     now = now or datetime.now(ZoneInfo("Asia/Seoul"))
     sh_session, hk_session = mainland_session(now), completed_session(now)
-    today = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    today = weekly_as_of(now)
     mainland = pd.read_csv(Path(__file__).with_name("data") / "monitoring_universe.csv", dtype=str)
     mainland = mainland[mainland.exchange.eq("SHS") & mainland.asset_type.eq("sector_etf")
                         & mainland.active.eq("false")]

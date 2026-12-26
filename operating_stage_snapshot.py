@@ -36,7 +36,7 @@ def saved_price_versions(data_dir):
 
 def snapshot_key(universe, prices, as_of, *, include_study=False):
     root = Path(__file__).resolve().parent
-    paths = (root / name for name in ("operating_stage_snapshot.py", "stage_engine.py"))
+    paths = (root / name for name in ("operating_stage_snapshot.py", "stage_engine.py", "trading_calendar.py"))
     files = tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size) for path in paths)
     digest = sha256(json.dumps(
         (as_of, include_study, source_revision(files), pd.__version__, version("exchange-calendars"))

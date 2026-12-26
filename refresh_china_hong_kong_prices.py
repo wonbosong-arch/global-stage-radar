@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
 import pandas as pd
 import requests
 
@@ -26,6 +25,7 @@ from mainland_stock_connect import (
     ARCHIVED_MARKET_ETFS, RESEARCH_ETFS, kis_research_symbols, research_symbols_from_master,
 )
 from sites.china_store import SiteChinaStore
+from trading_calendar import get_calendar
 
 ROOT = Path(__file__).resolve().parent
 PRICE_COLUMNS = ["symbol", "date", "open", "high", "low", "close", "volume"]
@@ -37,7 +37,7 @@ def target_sessions(now, scheduled_at=""):
     if not scheduled_at:
         return {"SHS": mainland_session(now), "HKS": completed_session(now)}
     day = pd.Timestamp(parse_scheduled_slot(scheduled_at, "china").date())
-    return {exchange: day for exchange, name in CALENDARS.items() if xcals.get_calendar(name).is_session(day)}
+    return {exchange: day for exchange, name in CALENDARS.items() if get_calendar(name).is_session(day)}
 
 
 def verified_symbols(exchange):

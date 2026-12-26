@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 from stage_engine import PREVIOUS_UNKNOWN, UNKNOWN_STAGE, weekly_bars, weekly_stage_metrics
+from trading_calendar import get_calendar
 
 REQUIRED_COMPLETED_WEEKS = 35  # 30 MA + 4 slope + one prior comparable bar
 
@@ -39,8 +40,7 @@ def validated_daily(daily, *, as_of_date=None, calendar_name="XSHG"):
     if 'symbol' in frame and frame.symbol.nunique(dropna=False) != 1:
         raise ValueError('복수 종목 혼합')
     try:
-        import exchange_calendars as xcals
-        calendar = xcals.get_calendar(calendar_name)
+        calendar = get_calendar(calendar_name)
         sessions = pd.DatetimeIndex(calendar.sessions_in_range(dates.min(), dates.max())).tz_localize(None)
     except Exception as exc:
         raise ValueError('거래소 달력 검증 실패') from exc
@@ -74,11 +74,10 @@ def stage_readiness(daily, *, as_of_date=None, price_basis=None, calendar_name="
         weeks = weekly_bars(frame, as_of_date=as_of_date, calendar_name=calendar_name, min_bars=1)
         # The shared engine excludes trailing partial weeks. A snapshot may
         # also begin midweek; that first bar cannot count as a completed week.
-        import exchange_calendars as xcals
         first = frame.date.min()
         monday = first - pd.Timedelta(days=first.weekday())
         try:
-            first_sessions = xcals.get_calendar(calendar_name).sessions_in_range(
+            first_sessions = get_calendar(calendar_name).sessions_in_range(
                 monday, monday + pd.Timedelta(days=4)).tz_localize(None)
         except Exception as exc:
             raise ValueError('거래소 달력 검증 실패') from exc

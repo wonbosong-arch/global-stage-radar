@@ -87,7 +87,7 @@ class ChinaReadinessTests(unittest.TestCase):
 
     def test_calendar_failure_is_closed(self):
         frame = history(35)
-        with patch('exchange_calendars.get_calendar', side_effect=RuntimeError('unavailable')):
+        with patch('china_stage.get_calendar', side_effect=RuntimeError('unavailable')):
             result = stage_readiness(frame, as_of_date='2025-12-27')
         self.assertFalse(result['input_valid'])
         self.assertIn('달력 검증 실패', result['stage_reason'])

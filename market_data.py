@@ -111,9 +111,9 @@ def scheduled_session_date(exchange: str, slot) -> str:
 
 @lru_cache(maxsize=128)
 def _calendar_session(name: str, cutoff: str) -> str:
-    import exchange_calendars
+    from trading_calendar import get_calendar
 
-    return exchange_calendars.get_calendar(name).date_to_session(cutoff, direction="previous").date().isoformat()
+    return get_calendar(name).date_to_session(cutoff, direction="previous").date().isoformat()
 
 
 def filter_incomplete_daily_bars(frame: pd.DataFrame, exchange_by_symbol: dict[str, str], now_kst=None) -> pd.DataFrame:

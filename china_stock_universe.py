@@ -12,11 +12,11 @@ import json
 import re
 from zipfile import BadZipFile, ZipFile
 
-import exchange_calendars as xcals
 import pandas as pd
 
 from market_data import PRICE_COLUMNS
 from stage_engine import weekly_bars
+from trading_calendar import get_calendar
 
 CSI_CONS = "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/{code}cons.xls"
 CSI_FUNDS = "https://www.csindex.com.cn/#/indices/indexProduct"
@@ -431,7 +431,7 @@ def stock_history(raw, exchange, as_of_date, cutoff):
         daily = daily.loc[daily.date.le(pd.Timestamp(cutoff))].sort_values("date").reset_index(drop=True)
         if daily.empty:
             return None
-        calendar = xcals.get_calendar(calendar_name)
+        calendar = get_calendar(calendar_name)
         expected = calendar.sessions_in_range(daily.date.iloc[0], daily.date.iloc[-1]).tz_localize(None)
         values = daily[["open", "high", "low", "close", "volume"]].astype(float)
         if (not pd.DatetimeIndex(daily.date).equals(expected) or not values[["open", "high", "low", "close"]].gt(0).all().all()

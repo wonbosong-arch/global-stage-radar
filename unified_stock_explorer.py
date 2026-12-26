@@ -71,9 +71,9 @@ class ResearchStockSnapshot:
         return self._report.copy(), self._prices.copy()
 
 
-def research_chart_weekly(daily: pd.DataFrame, as_of):
+def research_chart_weekly(daily: pd.DataFrame, as_of, calendar_name="XNYS"):
     """Show completed weeks or, before the first close, a price-only candle."""
-    completed = weekly_bars(daily, as_of_date=as_of, min_bars=1)
+    completed = weekly_bars(daily, as_of_date=as_of, calendar_name=calendar_name, min_bars=1)
     if completed is not None:
         return completed, False
     # When the completed history is empty, the saved sessions belong to a

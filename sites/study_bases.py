@@ -19,6 +19,7 @@ from stage_engine import (
     STAGE_ORDER, STUDY_MAX_GAP_PCT, classify_stage_history, relative_return_difference,
     study_candidate_history, weekly_bars,
 )
+from trading_calendar import weekly_as_of
 
 BAR_COLUMNS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
 EXTRA_CALENDARS = {"TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG"}
@@ -34,9 +35,6 @@ def peak_day(value):
 
 
 def week_calendar(row):
-    if row["scope"] == "us-research":
-        # The US research Stage path resamples its validated history without a venue override.
-        return None
     if row["asset_type_norm"] == "crypto_asset":
         return "CRYPTO"
     return CALENDARS.get(row["exchange"], EXTRA_CALENDARS.get(row["exchange"]))
@@ -80,7 +78,7 @@ def weekly_histories(rows, saved_bars, now):
         if not row["price_available"] or not saved:
             continue
         daily = pd.DataFrame(saved["daily"], columns=BAR_COLUMNS)
-        bars = weekly_bars(daily, as_of_date=now.date(), calendar_name=week_calendar(row), min_bars=1)
+        bars = weekly_bars(daily, as_of_date=weekly_as_of(now), calendar_name=week_calendar(row), min_bars=1)
         if bars is not None:
             weekly[row["id"]] = bars
     return weekly

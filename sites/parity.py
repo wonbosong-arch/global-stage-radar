@@ -1,6 +1,6 @@
 """Compare wire records with the same-date Stage reports used by Streamlit."""
 from argparse import ArgumentParser
-from datetime import datetime, timezone
+from datetime import datetime
 from gzip import open as gzip_open
 import json
 from math import isclose
@@ -10,6 +10,7 @@ import pandas as pd
 
 from market_data import completed_bar_cutoff_date
 from operating_stage_snapshot import load_saved_inputs, operating_stage
+from trading_calendar import weekly_as_of
 from us_research_dashboard import approved_classification, comparison_rows
 from us_research_snapshot import input_versions, load_or_build
 
@@ -22,7 +23,7 @@ def compare(bundle):
     now = datetime.fromisoformat(catalog["as_of"])
     data = ROOT / "data"
     universe, prices = load_saved_inputs(data, now)
-    source, _, _ = operating_stage(universe, prices, now.astimezone(timezone.utc).date().isoformat())
+    source, _, _ = operating_stage(universe, prices, weekly_as_of(now).isoformat())
     cap = pd.to_numeric(source.market_cap_usd, errors="coerce")
     source = mark_stale_closes(source[(source.asset_type != "stock") | cap.isna() | cap.ge(1e9)], now).set_index("symbol")
     operating = {row["symbol"]: row for row in catalog["rows"] if row["scope"] == "operating"}
@@ -40,7 +41,7 @@ def compare(bundle):
 
     raw, receipt = approved_classification()
     research, research_prices = load_or_build(
-        data, input_versions(data), raw, receipt, now.date().isoformat(),
+        data, input_versions(data), raw, receipt, weekly_as_of(now).isoformat(),
         completed_bar_cutoff_date("NAS", now), now,
     )
     comparable = comparison_rows(research).set_index("symbol")
