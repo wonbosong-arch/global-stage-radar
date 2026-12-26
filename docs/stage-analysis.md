@@ -23,15 +23,25 @@ implementation details for the price tests.
   A trend already present at the start of usable history has unknown age.
   A missing expected weekly bar resets the price history used for Stage.
   A verified full exchange holiday preserves the observed trend history.
-- Every market decides its completed week on one shared date, the UTC date
-  (`trading_calendar.weekly_as_of`): the week completes for all exchanges at
-  Saturday 09:00 KST, after the last US close. The bar keeps the Friday label
-  as its common ID even when an exchange was closed on Friday; the daily series
-  keeps the actual last session. A holiday week is complete only when that
-  exchange's last scheduled session is saved, so a missing close still holds it.
-- When a market's benchmark or most of its stocks lack the completed week, the
-  snapshot records it as held (`coverage.completed_weeks`) and the lists say so
-  instead of presenting zero candidates.
+- Every market shares one target week, decided from a single instant
+  (`trading_calendar.weekly_as_of`). The target moves on when the last exchange
+  has closed its actual final session of that week, from the exchange calendars:
+  early closes, Friday holidays and daylight saving included. A normal week
+  turns after the New York close (Saturday 06:05 KST, 05:05 in summer), a week
+  whose last trading day is Thursday turns earlier. There is no fixed hour.
+- The target week is only allowed at that point. A series completes it when the
+  real close of its own exchange's last session is saved; the collectors store a
+  session only after its close. Until then the series stays on the prior week and
+  is held. A passed date, an intraday bar or a repeated quote without trading
+  does not complete a week. The bar keeps the Friday label as its common ID; the
+  daily series keeps the actual last session.
+- `coverage.completed_weeks` reports each stock market against its expected
+  roster, also when that market was not collected at all: stocks on the week,
+  stale closes, no usable history (not collected, or withheld by an identity or
+  price review), histories too short for a Stage (not missing data), and market or sector benchmarks behind. `held` (no roster, a missing
+  market benchmark, or less than half the roster) means candidates are not
+  judged, never zero. `partial` names the gaps. Every menu shows either state
+  next to the completed week, also when its list is not empty.
 - `exchange_calendars` lists Shanghai holidays only through its latest listed
   year. `trading_calendar.SHANGHAI_HOLIDAYS` adds the next year from the SSE
   notice; add the following year when the exchange publishes it (December).

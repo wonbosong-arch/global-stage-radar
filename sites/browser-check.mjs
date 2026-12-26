@@ -138,6 +138,15 @@ async function assertScreenerMtt(page, width) {
   // An empty list names a market held for a missing completed week instead of implying "no candidates".
   const heldNote = page.locator("main .notice", { hasText: "판정을 보류한 시장: 일본. 후보가 없다는 뜻이 아닙니다." });
   await page.goto(origin + "/?view=stage2&candidateMode=all");
+  // A list with rows also shows that a market is on hold and how far each roster is covered.
+  assert.ok((await names()).length);
+  const weekGap = page.locator("#as-of .week-gap");
+  assert.equal(await weekGap.textContent(), "보류 ⓘ");
+  await weekGap.click();
+  const gapText = await page.locator("#as-of .dash-info-text").innerText();
+  assert.ok(gapText.includes("일본 0/498 (시장 벤치마크 누락, 최신 종가 누락 498) · 미국 2,300/2,301 (최신 종가 누락 1)"), gapText);
+  assert.ok(!gapText.includes("602"), "Complete markets are not listed as gaps");
+  await weekGap.click();
   await page.getByPlaceholder("이름·티커 검색").fill("no-such-asset");
   await page.getByPlaceholder("이름·티커 검색").press("Enter");
   await heldNote.waitFor();
@@ -373,7 +382,13 @@ function syntheticSnapshot() {
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
     us_research_histories: 105, us_research_stage_comparable: 105,
-    completed_weeks: { Japan: { week: "2026-01-23", held: true }, "United States": { week: "2026-01-23", held: false } } }, status: { daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", updated_at_kst: "2026-01-24T07:03:00+09:00",
+    completed_weeks: {
+      Japan: { week: "2026-01-23", held: true, state: "held", expected: 498, on_week: 0, no_history: 0, short_history: 0, stale: 498,
+        benchmarks_behind: ["1306"], sector_benchmarks_behind: [], sector_benchmark_stocks: 0 },
+      "United States": { week: "2026-01-23", held: false, state: "partial", expected: 2301, on_week: 2300, no_history: 0, short_history: 0,
+        stale: 1, benchmarks_behind: [], sector_benchmarks_behind: [], sector_benchmark_stocks: 0 },
+      "중국 본토": { week: "2026-01-23", held: false, state: "complete", expected: 602, on_week: 602, no_history: 0, short_history: 0,
+        stale: 0, benchmarks_behind: [], sector_benchmarks_behind: [], sector_benchmark_stocks: 0 } } }, status: { daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", updated_at_kst: "2026-01-24T07:03:00+09:00",
       requested_symbols: 3, error_count: 0, latest_date: "2026-01-23" },
       candidate_daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", requested_symbols: 5, error_count: 1,
       error_log: [{ symbol: "BAD", error: "empty_response" }] },

@@ -397,7 +397,7 @@ with data_management:
     universe_before_history_filter = universe.copy()
     universe = universe[universe.symbol.isin(symbols)].copy()
     use_saved_stage = mode == "KIS API · 미국·한국"
-    operating_as_of = pd.Timestamp.today().date().isoformat()
+    operating_as_of = weekly_as_of().isoformat()
     screen, weekly_by_symbol, latest_daily_dates = operating_stage(
         universe, prices, operating_as_of,
         snapshot_path=cache_path(Path("data"), scope="operating") if use_saved_stage else None,
@@ -3390,7 +3390,7 @@ def render_screening_workspace():
     global toolbar_snapshot
     if use_saved_stage and (
         saved_versions != saved_price_versions(Path("data"))
-        or operating_as_of != pd.Timestamp.today().date().isoformat()
+        or operating_as_of != weekly_as_of().isoformat()
     ):
         st.rerun()
     restore_dashboard_state()

@@ -857,17 +857,43 @@ function showDates() {
   };
   const box = document.getElementById("as-of");
   box.replaceChildren(...(week ? [day("완료 주봉", week)] : []), day("가격", catalog.latest_daily));
-  if (week) {
-    box.append(dashInfo(["Stage와 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다.", heldWeekNote()].filter(Boolean).join(" ")));
+  const held = heldWeekNote();
+  const gaps = weekGapNote();
+  if (!week && !held && !gaps) return;
+  const info = dashInfo(["Stage와 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다.", held, gaps].filter(Boolean).join(" "));
+  // Every menu shows the marker, so a list that is not empty never hides a missing market.
+  if (held || gaps) {
+    const toggle = info.querySelector("button");
+    toggle.classList.add("week-gap");
+    toggle.textContent = (held ? "보류" : "누락") + " ⓘ";
+    toggle.setAttribute("aria-label", (held ? "완료 주봉 판정 보류 시장 있음" : "완료 주봉 일부 종목 누락") + ", 설명 보기");
   }
+  box.append(info);
 }
+
+const weekCoverage = () => Object.entries(catalog.coverage?.completed_weeks || {});
 
 // Markets whose completed week was not collected are on hold; an empty list there is not "no candidates".
 function heldWeekNote(market = "") {
-  const held = Object.entries(catalog.coverage?.completed_weeks || {})
-    .filter(([name, item]) => item.held && (!market || name === market));
+  const held = weekCoverage().filter(([name, item]) => item.held && (!market || name === market));
   return held.length ? "완료 주봉 " + date(held[0][1].week) + " 자료가 확인되지 않아 판정을 보류한 시장: "
     + held.map(([name]) => marketCaption(name)).join(", ") + ". 후보가 없다는 뜻이 아닙니다." : "";
+}
+
+// How much of each market's expected roster has the completed week, and why the rest does not.
+function weekGapNote() {
+  const parts = weekCoverage().filter(([, item]) => ["held", "partial"].includes(item.state)).map(([name, item]) => {
+    if (!item.expected) return marketCaption(name) + " 대상 목록 미수집";
+    const reasons = [
+      item.benchmarks_behind.length ? "시장 벤치마크 누락" : "",
+      item.sector_benchmark_stocks ? "업종 벤치마크 누락 " + number(item.sector_benchmark_stocks) : "",
+      item.stale ? "최신 종가 누락 " + number(item.stale) : "",
+      item.no_history ? "쓸 수 있는 가격 이력 없음 " + number(item.no_history) : "",
+      item.short_history ? "이력 부족 " + number(item.short_history) : "",
+    ].filter(Boolean);
+    return marketCaption(name) + " " + number(item.on_week) + "/" + number(item.expected) + " (" + reasons.join(", ") + ")";
+  });
+  return parts.length ? "완료 주봉 확인 종목: " + parts.join(" · ") + ". 누락 종목은 이번 주 후보 판정에서 빠집니다." : "";
 }
 
 function dashInfo(text) {

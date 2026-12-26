@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from trading_calendar import get_calendar, week_sessions
+from trading_calendar import get_calendar, week_sessions, weekly_as_of
 
 
 STAGE_2A = "Stage 2A"
@@ -100,16 +100,37 @@ def first_advancing_stage_mask(labels):
     return labels.isin((STAGE_2A, "Stage 2A 관찰 후보"))
 
 
+def trailing_carried_closes(frame):
+    """Count the last rows that only repeat the previous close without any trade.
+
+    The provider returns such rows for a halted or untraded listing. They are not a new close,
+    so they cannot complete a week (same test as us_listing_events.drop_carried_closes).
+    """
+    if not {"open", "high", "low", "close", "volume"} <= set(frame.columns):
+        return 0
+    values = frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)
+    count = 0
+    for row, previous in zip(values[:0:-1], values[-2::-1]):
+        if row[4] != 0 or not (row[:3] == row[3]).all() or not abs(row[3] - previous[3]) < 0.0101:
+            break
+        count += 1
+    return count
+
+
 def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_bars: int = 35):
     """Resample daily OHLCV to completed weekly bars.
 
     Exchange-listed assets use Friday-ending bars; 24/7 crypto uses Sunday-ending
-    bars. The current incomplete week is excluded in either calendar.
+    bars. The current incomplete week is excluded in either calendar. An exchange
+    week also needs a real close of that exchange's last session: a repeated quote
+    without trading does not complete it.
     """
-    as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else pd.Timestamp.today().normalize()
+    as_of = pd.Timestamp(as_of_date if as_of_date is not None else weekly_as_of()).normalize()
     dates = pd.to_datetime(daily["date"], errors="coerce")
     frame = daily.assign(date=dates).loc[dates.dt.normalize().le(as_of)].sort_values("date").set_index("date")
     is_crypto = str(calendar_name or "").strip().upper() == "CRYPTO"
+    if calendar_name and not is_crypto and (carried := trailing_carried_closes(frame)):
+        frame = frame.iloc[:-carried]
     week_end_days = 6 if is_crypto else 4
     weekly = frame.resample("W-SUN" if is_crypto else "W-FRI").agg({
         "open": "first",
@@ -560,7 +581,7 @@ def weekly_stage_metrics(symbol, asset_type, market_benchmark, sector_benchmark,
     comparable = previous_stage_label != PREVIOUS_UNKNOWN
     # Require observable RS on both dates for alerts, without using RS polarity
     # to decide whether a price trend switched direction.
-    as_of = pd.Timestamp(as_of_date).normalize() if as_of_date is not None else pd.Timestamp.today().normalize()
+    as_of = pd.Timestamp(as_of_date if as_of_date is not None else weekly_as_of()).normalize()
     end_day = 6 if str(asset_type).lower() == "crypto_asset" else 4
     days_since_end = (as_of.weekday() - end_day) % 7 or 7
     latest_completed_week = as_of - pd.Timedelta(days=days_since_end)

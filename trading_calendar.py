@@ -1,5 +1,5 @@
 """Exchange sessions and the shared as-of date of completed weekly bars."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -19,6 +19,10 @@ SHANGHAI_HOLIDAYS = {
         "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
     ),
 }
+
+# Minutes after the official close before a daily bar counts as final; same margins as the
+# collectors (market_data.completed_bar_cutoff_date, hong_kong_etf_research.completed_session).
+SETTLE_MINUTES = {"XNYS": 5, "XKRX": 5, "XTKS": 5, "XSHG": 5, "XHKG": 15}
 
 
 @lru_cache(maxsize=None)
@@ -50,14 +54,40 @@ def week_sessions(calendar_name, week_end):
     return get_calendar(calendar_name).sessions_in_range(monday, monday + pd.Timedelta(days=4)).tz_localize(None)
 
 
-def weekly_as_of(now=None):
-    """The one as-of date every market uses to decide which weekly bar is complete.
+@lru_cache(maxsize=None)
+def week_close(week_end):
+    """Moment the last exchange finishes its actual last session of the week labelled `week_end`.
 
-    A week completes for all exchanges together at Saturday 00:00 UTC (09:00 KST), after the
-    last US close. Local dates differ around midnight in Seoul, Shanghai and New York, so
-    using them would give a market's stocks and its benchmark different completed weeks.
+    Session closes come from the exchange calendars, so early closes, Friday holidays and
+    daylight saving are included. An exchange closed all week has nothing to wait for.
+    """
+    closes = []
+    for name, settle in SETTLE_MINUTES.items():
+        try:
+            sessions = week_sessions(name, week_end)
+            if len(sessions):
+                closes.append(get_calendar(name).session_close(sessions[-1]) + pd.Timedelta(minutes=settle))
+        except (ValueError, KeyError):
+            # Outside the listed years, wait until every market has closed on Friday.
+            closes.append(pd.Timestamp(week_end).tz_localize("UTC") + pd.Timedelta(days=1))
+    return max(closes) if closes else pd.Timestamp(week_end).tz_localize("UTC") + pd.Timedelta(days=1)
+
+
+def weekly_as_of(now=None):
+    """The one as-of date every market uses to decide which weekly bar can be complete.
+
+    `now` is a single instant (a naive value is Seoul time). The target week changes for all
+    exchanges together once the last of them has closed its final session of that week; the date
+    is then at least the Saturday after the Friday label. Before that it is a weekday, so the
+    running week stays incomplete. This only allows the week: `weekly_bars` completes it for a
+    series when that exchange's final close is saved.
     """
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=ZoneInfo("Asia/Seoul"))
-    return now.astimezone(timezone.utc).date()
+    now = now.astimezone(timezone.utc)
+    day = now.date()
+    friday = day + timedelta(days=4 - day.weekday())
+    if day <= friday and week_close(friday) <= now:
+        return friday + timedelta(days=1)
+    return day
