@@ -35,6 +35,7 @@ from stage_engine import (
 )
 from unified_stock_explorer import stock_one_year_returns
 from operating_stage_snapshot import operating_stage, saved_price_versions
+from trading_calendar import weekly_as_of
 from us_research_snapshot import cache_path
 from kis_provider import KISError
 from universe import read_universe
@@ -1520,7 +1521,7 @@ def load_us_research(*, stock_menu=False):
     now = datetime.now(ZoneInfo("Asia/Seoul"))
     with st.spinner("저장된 미국 KIS 가격으로 연구 분석을 준비합니다…"):
         snapshot = cached_us_research_inputs(
-            versions, raw, receipt, now.date().isoformat(), completed_bar_cutoff_date("NAS", now), now)
+            versions, raw, receipt, weekly_as_of(now).isoformat(), completed_bar_cutoff_date("NAS", now), now)
     conflicts = snapshot.identity_conflicts
     if conflicts:
         status += f" · 신원 충돌 {len(conflicts):,}종목 연구·차트 보류: " + ", ".join(conflicts)
@@ -2214,7 +2215,7 @@ def render_asset_area(area_key, title, subset):
         if not kwargs.get("period_is_weekly", True):
             return make_price_chart(symbol, daily_data=daily, **kwargs)
         from unified_stock_explorer import research_chart_weekly
-        weekly, incomplete = research_chart_weekly(daily, now_kst.date())
+        weekly, incomplete = research_chart_weekly(daily, weekly_as_of(now_kst))
         if incomplete:
             st.caption("첫 완성 주봉 전 · 저장된 일봉을 주간 봉으로 표시")
         return make_price_chart(symbol, daily_data=daily, weekly_data={str(symbol): weekly}, **kwargs)
@@ -2612,7 +2613,7 @@ def render_asset_area(area_key, title, subset):
                                 continue
                             if not series.empty:
                                 japan_prices = overlay_private_japan_prices(japan_prices, series)
-            japan_rows, japan_history = japan_research_sectors(japan_prices, now_kst.date(), cutoff)
+            japan_rows, japan_history = japan_research_sectors(japan_prices, weekly_as_of(now_kst), cutoff)
             if market_choice == "전체":
                 live_symbols = (*JAPAN_LIVE_RESEARCH_ETFS, *JAPAN_PRIVATE_RESEARCH_ETFS)
                 live_only = japan_rows.symbol.isin(live_symbols) & ~japan_rows.price_available
@@ -3016,7 +3017,7 @@ def render_stage2_comparison():
     ongoing = advancing_stage_mask(research_screen.stage_label) & ~first
     def make_research_chart(symbol, **kwargs):
         daily = chart_prices[chart_prices.symbol.eq(symbol)]
-        weekly = {symbol: weekly_bars(daily, as_of_date=pd.Timestamp(datetime.now(ZoneInfo('Asia/Seoul')).date()), min_bars=1)}
+        weekly = {symbol: weekly_bars(daily, as_of_date=weekly_as_of(), calendar_name="XNYS", min_bars=1)}
         return make_price_chart(symbol, daily_data=daily, weekly_data=weekly, **kwargs)
     render_stage2_scope(research_screen, price_bars=chart_prices, research=True, make_chart=make_research_chart)
     with st.container(key="stage2_research_data_footer"):
@@ -3289,7 +3290,7 @@ def render_chart_comparison():
                               format_func=labels.__getitem__, key="chart_comparison_bottom")
 
     weekly = period == "주봉"
-    today = datetime.now(ZoneInfo("Asia/Seoul")).date()
+    today = weekly_as_of()
     figures = {}
     for symbol in dict.fromkeys((top, bottom)):
         daily = None
@@ -3402,7 +3403,7 @@ def render_screening_workspace():
         try:
             now = datetime.now(ZoneInfo("Asia/Seoul"))
             prepare_us_research_in_background(
-                input_versions(Path("data")), now.date().isoformat(), completed_bar_cutoff_date("NAS", now), now)
+                input_versions(Path("data")), weekly_as_of(now).isoformat(), completed_bar_cutoff_date("NAS", now), now)
         except OSError:
             pass
     with st.container(key='analysis_workspace'):

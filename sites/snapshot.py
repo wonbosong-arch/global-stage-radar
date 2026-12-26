@@ -40,10 +40,11 @@ from pension_etf_stage import pension_stage_rows, read_private_pension
 from refresh_china_hong_kong_prices import saved_inputs
 from sites.china_store import SiteChinaStore, SiteInputStore
 from sites.dashboard import build_dashboard, stage_series
-from sites.study_bases import apply_study_entries, bucket_reader
+from sites.study_bases import EXTRA_CALENDARS, apply_study_entries, bucket_reader
 from sites.market_caps import apply_market_caps, read_private as read_market_caps, status_entry
 from strategy_bear_rebound import strategy_views
 from stage_engine import ADVANCING_STAGES, BREAKOUT_WATCH_STAGES, STAGE_ORDER
+from trading_calendar import get_calendar, week_sessions, weekly_as_of
 from unified_stock_explorer import (
     ResearchStockSnapshot, research_chart_weekly, stock_one_year_returns, unified_stock_rows,
 )
@@ -173,7 +174,7 @@ def ended_listing_rows(buckets, report, history, histories, now):
         ended[column] = float("nan")
     rows = wire_rows(ended)
     for row in rows:
-        event = reviewed_listing_end(row["symbol"], row["exchange"], row["name"], "stock", now.date())
+        event = reviewed_listing_end(row["symbol"], row["exchange"], row["name"], "stock", weekly_as_of(now))
         row.update(stage2_candidate=False, stage2_new_entry=False, stage2_research_comparable=False,
                    breakout_watch_status="stale", breakout_price=None, breakout_gap_pct=None, study_status="stale",
                    listing_status=event.status, listing_end_date=event.effective.isoformat(),
@@ -488,18 +489,16 @@ def stock_discovery_by_market(rows, legacy):
 
 def complete_week_symbols(prices, universe, end):
     """Find saved series with every expected session in the completed week."""
-    import exchange_calendars as xcals
-
     start = end - pd.Timedelta(days=end.weekday())
     actual = prices.loc[prices.date.between(start, end)].groupby("symbol").date.agg(set)
     expected = {}
-    calendars = {**CALENDARS, "TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG"}
+    calendars = {**CALENDARS, **EXTRA_CALENDARS}
     for venue in universe.exchange.unique():
         calendar = calendars.get(venue)
         if calendar == "CRYPTO":
             dates = pd.date_range(start, end)
         elif calendar:
-            dates = xcals.get_calendar(calendar).sessions_in_range(start, end).tz_localize(None)
+            dates = get_calendar(calendar).sessions_in_range(start, end).tz_localize(None)
         else:
             dates = pd.bdate_range(start, end)
         expected[venue] = set(dates)
@@ -510,11 +509,44 @@ def complete_week_symbols(prices, universe, end):
 
 
 def completed_week_ends(now):
-    utc_day = now.astimezone(timezone.utc).date()
+    utc_day = weekly_as_of(now)
     return {
         "equity": utc_day - timedelta(days=(utc_day.weekday() - 4) % 7 or 7),
         "crypto": utc_day - timedelta(days=utc_day.weekday() + 1),
     }
+
+
+def completed_week_coverage(rows, week):
+    """Per stock market: how many saved histories and benchmarks reached the completed week.
+
+    A market is held when its benchmark or most of its stocks lack that week. Its empty candidate
+    lists then mean "not judged", never "no candidate". A full-week exchange holiday is not a gap.
+    """
+    calendars = {**CALENDARS, **EXTRA_CALENDARS}
+    day = week.isoformat()
+    last_week = {}
+    for row in sorted(rows, key=lambda row: row["scope"] != "operating"):
+        last_week.setdefault((row["exchange"], row["symbol"]), (row["last_date"] or "")[:10])
+    by_symbol = defaultdict(set)
+    for (_, symbol), value in last_week.items():
+        by_symbol[symbol].add(value)
+    markets = defaultdict(list)
+    for row in rows:
+        if row["asset_type_norm"] == "stock" and row["market"] and row["price_available"]:
+            markets[row["market"]].append(row)
+    summary = {}
+    for market, stocks in sorted(markets.items()):
+        calendar = calendars.get(stocks[0]["exchange"])
+        sessions = week_sessions(calendar, week) if calendar else ()
+        benchmarks = sorted({row["market_benchmark"] for row in stocks if row["market_benchmark"]})
+        on_week = sum((row["last_date"] or "")[:10] == day for row in stocks)
+        behind = [symbol for symbol in benchmarks if day not in by_symbol[symbol]]
+        summary[market] = {
+            "week": day, "last_session": sessions[-1].date().isoformat() if len(sessions) else None,
+            "stocks": len(stocks), "on_week": on_week, "benchmarks_behind": behind,
+            "held": bool(len(sessions)) and (bool(behind) or on_week * 2 < len(stocks)),
+        }
+    return summary
 
 
 def discovery_state(row, week, mode):
@@ -633,6 +665,13 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
     for row in rows:
         row.pop("study_rs_observed", None)
     catalog["coverage"].update(discovery_counts(rows))
+    week_coverage = completed_week_coverage(rows, weeks["equity"])
+    catalog["coverage"]["completed_weeks"] = week_coverage
+    for market, item in week_coverage.items():
+        if item["held"]:
+            print(f"::warning::{market}: completed week {item['week']} is missing "
+                  f"({item['on_week']}/{item['stocks']} stocks, benchmarks behind: {item['benchmarks_behind']}); "
+                  "candidates are on hold, not zero")
     catalog["dashboard"] = build_dashboard(rows, buckets.panel, weeks["equity"])
     catalog["status"] = statuses
     catalog["strategies"] = strategy_menu(data, now)
@@ -651,11 +690,10 @@ def build(data, now, revision, *, classification=None, china_root=None, japan_pr
 def build_projection(data, now, revision, *, classification, china_root, japan_private,
                      japan_stocks, topix, japan_legacy=None, completed_market=None, pension_private=None,
                      china_stocks=None):
-    as_of = now.date().isoformat()
+    # Every market decides its completed week on the same date, so stocks always match their benchmark.
+    week_day = weekly_as_of(now)
+    as_of = operating_day = week_day.isoformat()
     universe, prices = load_saved_inputs(data, now)
-    # The deployed Streamlit process uses UTC for the operating as-of date.
-    # Its research area separately uses the Asia/Seoul date.
-    operating_day = now.astimezone(timezone.utc).date().isoformat()
     if completed_market:
         crypto = universe.asset_type.eq("crypto_asset")
         universe = universe[crypto if completed_market == "crypto" else ~crypto]
@@ -729,7 +767,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
         if japan_stocks is not None:
             japan_stocks = japan_stocks.loc[~pd.to_datetime(japan_stocks.date, errors="coerce").gt(japan_cutoff)]
     japan, japan_history = japan_research_sectors(
-        japan_data, now.date(), japan_cutoff, include_study=True,
+        japan_data, week_day, japan_cutoff, include_study=True,
         required_session=scheduled_session_date("TSE", now) if completed_market else None,
     )
     japan = japan.loc[~japan.symbol.isin(operating.symbol)].copy()
@@ -747,7 +785,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
             )
             if japan_legacy is not None and not completed_market:
                 previous, previous_charts = japan_research_stocks(
-                    japan_legacy, japan_data, now.date(), scheduled_session_date("TSE", now),
+                    japan_legacy, japan_data, week_day, scheduled_session_date("TSE", now),
                 )
                 japan_baseline = {
                     "rows": len(previous), "histories": len(previous_charts),
@@ -756,7 +794,7 @@ def build_projection(data, now, revision, *, classification, china_root, japan_p
                     "theme_linked": len(previous),
                 }
         stock_rows, stock_charts = japan_research_stocks(
-            japan_stocks, stock_benchmarks, now.date(), scheduled_session_date("TSE", now), topix=topix, include_study=True,
+            japan_stocks, stock_benchmarks, week_day, scheduled_session_date("TSE", now), topix=topix, include_study=True,
         )
         stock_rows = add_histories(buckets, "japan-research", analysis_metrics(stock_rows), stock_charts)
         stock_rows = mark_stale_closes(stock_rows, now)

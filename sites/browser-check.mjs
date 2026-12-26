@@ -135,6 +135,17 @@ async function assertScreenerMtt(page, width) {
   await fresh.uncheck();
   assert.deepEqual(await names(), unfiltered, "Turning the filter off restores the list and its order");
   assert.equal(new URL(page.url()).searchParams.get("rsHigh13"), "0");
+  // An empty list names a market held for a missing completed week instead of implying "no candidates".
+  const heldNote = page.locator("main .notice", { hasText: "판정을 보류한 시장: 일본. 후보가 없다는 뜻이 아닙니다." });
+  await page.goto(origin + "/?view=stage2&candidateMode=all");
+  await page.getByPlaceholder("이름·티커 검색").fill("no-such-asset");
+  await page.getByPlaceholder("이름·티커 검색").press("Enter");
+  await heldNote.waitFor();
+  await page.goto(origin + "/?view=stage2&candidateMode=all&market=United%20States");
+  await page.getByPlaceholder("이름·티커 검색").fill("no-such-asset");
+  await page.getByPlaceholder("이름·티커 검색").press("Enter");
+  await page.getByText("조건에 해당하는 자산이 없습니다.").waitFor();
+  assert.equal(await heldNote.count(), 0);
   await page.goto(origin + "/?view=stage2&candidateMode=all&rsHigh13=1");
   await rsHigh.waitFor();
   assert.equal(await rsHigh.isChecked(), true, "The filter is kept in the address");
@@ -361,7 +372,8 @@ function syntheticSnapshot() {
   const id = Date.parse(as_of) / 1000 + "-" + source_commit;
   const catalog = { source_commit, as_of, latest_week: "2026-01-23", latest_daily: "2026-01-23",
     sources: { china_notes: [] }, coverage: { operating_assets: markets.length + sectors.length,
-    us_research_histories: 105, us_research_stage_comparable: 105 }, status: { daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", updated_at_kst: "2026-01-24T07:03:00+09:00",
+    us_research_histories: 105, us_research_stage_comparable: 105,
+    completed_weeks: { Japan: { week: "2026-01-23", held: true }, "United States": { week: "2026-01-23", held: false } } }, status: { daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", updated_at_kst: "2026-01-24T07:03:00+09:00",
       requested_symbols: 3, error_count: 0, latest_date: "2026-01-23" },
       candidate_daily_prices: { updated_at_utc: "2026-01-23T22:03:00+00:00", requested_symbols: 5, error_count: 1,
       error_log: [{ symbol: "BAD", error: "empty_response" }] },

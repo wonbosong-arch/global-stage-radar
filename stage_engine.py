@@ -2,6 +2,8 @@
 import numpy as np
 import pandas as pd
 
+from trading_calendar import get_calendar, week_sessions
+
 
 STAGE_2A = "Stage 2A"
 STAGE_2 = "Stage 2"
@@ -137,16 +139,8 @@ def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_ba
             current_week_is_incomplete = as_of.weekday() < 5
             if as_of.weekday() >= 5 and calendar_name and not is_crypto:
                 try:
-                    import exchange_calendars as xcals
-                    calendar = xcals.get_calendar(calendar_name)
-                    sessions = calendar.sessions_in_range(
-                        current_week_start.strftime("%Y-%m-%d"),
-                        current_week_friday.strftime("%Y-%m-%d"),
-                    )
-                    expected_last_session = (
-                        pd.Timestamp(sessions[-1]).tz_localize(None).normalize()
-                        if len(sessions) else None
-                    )
+                    sessions = week_sessions(calendar_name, current_week_friday)
+                    expected_last_session = sessions[-1] if len(sessions) else None
                     current_week_is_incomplete = (
                         expected_last_session is None
                         or latest_source_date != expected_last_session
@@ -159,7 +153,16 @@ def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_ba
                 weekly = weekly[weekly["date"].dt.normalize() < current_week_friday].copy()
         elif latest_source_date < current_week_start and latest_source_date.weekday() < week_end_days:
             latest_week_label = latest_source_date + pd.Timedelta(days=week_end_days - latest_source_date.weekday())
-            weekly = weekly[weekly["date"].dt.normalize() < latest_week_label].copy()
+            week_is_incomplete = True
+            if calendar_name and not is_crypto:
+                # A holiday week is complete once its actual last session is stored.
+                try:
+                    sessions = week_sessions(calendar_name, latest_week_label)
+                    week_is_incomplete = not len(sessions) or latest_source_date != sessions[-1]
+                except Exception:
+                    pass  # Unknown calendar coverage keeps the conservative exclusion.
+            if week_is_incomplete:
+                weekly = weekly[weekly["date"].dt.normalize() < latest_week_label].copy()
 
         weekly = weekly[weekly["date"].dt.normalize() <= as_of].copy()
 
@@ -168,9 +171,7 @@ def weekly_bars(daily: pd.DataFrame, as_of_date=None, calendar_name=None, min_ba
     gaps = weekly["date"].diff().gt(pd.Timedelta(days=7))
     if gaps.any() and calendar_name and not is_crypto:
         try:
-            import exchange_calendars as xcals
-
-            calendar = xcals.get_calendar(calendar_name)
+            calendar = get_calendar(calendar_name)
             dates = weekly["date"].tolist()
             for position in np.flatnonzero(gaps.to_numpy()):
                 start = dates[position - 1] + pd.Timedelta(days=3)

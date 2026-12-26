@@ -18,6 +18,7 @@ from stage_engine import (
     STAGE_ORDER, STUDY_MAX_GAP_PCT, classify_stage_history, relative_return_difference,
     study_candidate_history, weekly_bars,
 )
+from trading_calendar import weekly_as_of
 
 
 BAR_COLUMNS = ("date", "open", "high", "low", "close", "volume", "ma30", "ret26_pct")
@@ -40,15 +41,12 @@ def replay(bundle, example_symbols=(), *, legacy=False):
         if key not in buckets:
             buckets[key] = load_json(bundle / f"bars-{key}.json.gz")
         saved = buckets[key][row["id"]]
-        if row["scope"] == "us-research":
-            # The US research Stage path resamples its validated history without a venue override.
-            calendar = None
-        elif row["asset_type_norm"] == "crypto_asset":
+        if row["asset_type_norm"] == "crypto_asset":
             calendar = "CRYPTO"
         else:
             calendar = CALENDARS.get(row["exchange"], {"TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG"}.get(row["exchange"]))
         daily = pd.DataFrame(saved["daily"], columns=BAR_COLUMNS)
-        bars = weekly_bars(daily, as_of_date=now.date(), calendar_name=calendar, min_bars=1)
+        bars = weekly_bars(daily, as_of_date=weekly_as_of(now), calendar_name=calendar, min_bars=1)
         if bars is not None:
             weekly[row["id"]] = bars
 

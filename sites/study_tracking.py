@@ -136,8 +136,9 @@ def sessions(calendar, start, end):
     if not calendar:
         return None
     import exchange_calendars as xcals
+    from trading_calendar import get_calendar
     try:
-        days = xcals.get_calendar(calendar).sessions_in_range(start + timedelta(days=1), end)
+        days = get_calendar(calendar).sessions_in_range(start + timedelta(days=1), end)
     except (ValueError, KeyError, xcals.errors.DateOutOfBounds):  # pragma: no cover - outside calendar range
         return None
     return [stamp.date() for stamp in days]

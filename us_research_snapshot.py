@@ -14,6 +14,7 @@ import pandas as pd
 import pyarrow
 
 from market_data import completed_bar_cutoff_date
+from trading_calendar import weekly_as_of
 from us_listing_events import STATUS_PATH
 
 
@@ -128,5 +129,5 @@ if __name__ == "__main__":
     raw, receipt = approved_classification()
     now = datetime.now(ZoneInfo("Asia/Seoul"))
     report, prices = load_or_build(data_dir, input_versions(data_dir), raw, receipt,
-                                   now.date().isoformat(), completed_bar_cutoff_date("NAS", now), now)
+                                   weekly_as_of(now).isoformat(), completed_bar_cutoff_date("NAS", now), now)
     print(f"US research snapshot prepared for {len(report):,} rows and {prices.symbol.nunique():,} charts.")

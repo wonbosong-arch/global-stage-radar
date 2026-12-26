@@ -230,8 +230,8 @@ def compute_session(market, session, universe, absent=()):
 
 @lru_cache(maxsize=None)
 def trading_calendar(market):
-    import exchange_calendars as xcals
-    return xcals.get_calendar(MARKETS[market][1])
+    from trading_calendar import get_calendar
+    return get_calendar(MARKETS[market][1])
 
 
 # ---------------------------------------------------------------------------

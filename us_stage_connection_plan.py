@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from audit_us_stage_readiness import build_audit, numeric
+from trading_calendar import get_calendar
 from stage_engine import (weekly_bars, weekly_stage_metrics,
                           stage_data_freshness_status)
 from stock_mapping import proposed_stock_mapping
@@ -72,8 +73,6 @@ class OfflineStageReplay:
         self.as_of = pd.Timestamp(as_of).normalize()
         self.completed_symbols = None
         if required_session:
-            from exchange_calendars import get_calendar
-
             week_start = self.as_of - pd.Timedelta(days=self.as_of.weekday() + 7)
             days = get_calendar("XNYS").sessions_in_range(week_start, required_session).tz_localize(None)
             dates = pd.to_datetime(prices.date, errors="coerce")
@@ -97,8 +96,7 @@ class OfflineStageReplay:
                 self.daily[symbol] = len(bars)
                 self.latest[symbol] = bars.date.max()
                 self.weekly[symbol] = weekly_bars(
-                    bars, as_of_date=self.as_of, min_bars=1,
-                    calendar_name="XNYS" if self.completed_symbols is not None else None,
+                    bars, as_of_date=self.as_of, min_bars=1, calendar_name="XNYS",
                 )
 
     def replay(self, symbol, mapping, *, include_study=False, allow_market_only=False):

@@ -398,8 +398,9 @@ def test_research_snapshot_cache_refreshes_for_file_and_session_changes(tmp_path
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     from zoneinfo import ZoneInfo
     from market_data import completed_bar_cutoff_date
+    from trading_calendar import weekly_as_of
     scope = dict(st=st, pd=pd, Path=Path, requests=requests, ZoneInfo=ZoneInfo,
-                 datetime=datetime, completed_bar_cutoff_date=completed_bar_cutoff_date,
+                 datetime=datetime, completed_bar_cutoff_date=completed_bar_cutoff_date, weekly_as_of=weekly_as_of,
                  cached_us_research_classification=lambda: (None, {"downloaded_on_utc": "2026-11-01"}))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), scope)
     monkeypatch.chdir(tmp_path)
@@ -463,6 +464,7 @@ from plotly.subplots import make_subplots
 from chart_ui import chart_heading, chart_period_picker, format_price_chart
 from stage_engine import stage2_candidate_mask, weekly_bars
 from market_data import completed_bar_cutoff_date, filter_incomplete_daily_bars
+from trading_calendar import weekly_as_of
 from private_analysis_access import chart_config, protected_download, management_table
 make_price_chart=lambda *a, **k:None
 get_secret=lambda key: None

@@ -87,7 +87,7 @@ def build_audit(data: Path, as_of: str, *, include_rows: bool = False):
                  and (bars.date <= as_of_date).all())
         quality[symbol] = bool(valid)
         if valid:
-            weekly[symbol] = weekly_bars(bars, as_of_date=as_of_date, min_bars=1)
+            weekly[symbol] = weekly_bars(bars, as_of_date=as_of_date, calendar_name="XNYS", min_bars=1)
     rows = []
     latest_dates = prices.groupby("symbol").date.max().to_dict()
     for _, r in us.iterrows():

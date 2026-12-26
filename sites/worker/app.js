@@ -857,7 +857,17 @@ function showDates() {
   };
   const box = document.getElementById("as-of");
   box.replaceChildren(...(week ? [day("완료 주봉", week)] : []), day("가격", catalog.latest_daily));
-  if (week) box.append(dashInfo("Stage와 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다."));
+  if (week) {
+    box.append(dashInfo(["Stage와 주간 수치는 완료 주봉 기준이며 주중 가격 갱신으로 바뀌지 않습니다.", heldWeekNote()].filter(Boolean).join(" ")));
+  }
+}
+
+// Markets whose completed week was not collected are on hold; an empty list there is not "no candidates".
+function heldWeekNote(market = "") {
+  const held = Object.entries(catalog.coverage?.completed_weeks || {})
+    .filter(([name, item]) => item.held && (!market || name === market));
+  return held.length ? "완료 주봉 " + date(held[0][1].week) + " 자료가 확인되지 않아 판정을 보류한 시장: "
+    + held.map(([name]) => marketCaption(name)).join(", ") + ". 후보가 없다는 뜻이 아닙니다." : "";
 }
 
 function dashInfo(text) {
@@ -2083,6 +2093,8 @@ function listPage() {
   filterBox.append(modes);
   if (!matches.length) {
     node.append(notice(isFavorites && !favorites.size ? "조건에 해당하는 자산이 없습니다. 다른 메뉴에서 ☆를 눌러 관심종목을 추가하세요." : "조건에 해당하는 자산이 없습니다."));
+    const held = isStage2 || isStock ? heldWeekNote(state.market) : "";
+    if (held) node.append(notice(held));
     return node;
   }
   const pageSize = 100;
