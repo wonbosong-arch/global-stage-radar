@@ -109,6 +109,23 @@ def size_screen(row, master_rows, supplement_rows=None):
     return np.nan, "시총 미확보"
 
 
+def identity_provenance(identity, before):
+    """Which saved evidence decided the identity, and what it was without the candidate master."""
+    used = identity["master_rows"]
+    joined = lambda key: "; ".join(dict.fromkeys(str(r[key]) for r in used if r.get(key)))
+    return {
+        "identity_basis": identity["identity_basis"], "identity_source": identity["source"],
+        "identity_review_reasons": ", ".join(identity["review_reasons"]),
+        "identity_basis_before": before["identity_basis"],
+        "identity_review_reasons_before": ", ".join(before["review_reasons"]),
+        "identity_master_row": "; ".join(
+            f"{r.get('listing_exchange')}|{r.get('english_name')}|{r.get('master_security_type')}" for r in used),
+        **{f"identity_{key}": joined(key) for key in (
+            "source_url", "observed_at", "collection_status", "source_sha256", "source_bytes",
+            "reviewed_source")},
+    }
+
+
 def build_research(registry, master, universe, candidate_prices, active_prices,
                    existing_report, *, raw=None, receipt=None, supplement=None, as_of=None, now=None,
                    include_study=False, completed_week=False, candidate_master=None):
@@ -123,6 +140,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
         supplement = supplement.loc[~observed.gt(now)]
     registry = apply_listing_transfers(registry, as_of.date())
     us, existing_report, held = research_identities(registry, existing_report)
+    before = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     master = with_candidate_master(us, master, candidate_master)
     identities = {p["symbol"]: p for p in assess_candidates(us, master, {})}
     packets = {}
@@ -248,6 +266,7 @@ def build_research(registry, master, universe, candidate_prices, active_prices,
                 rs.append(relative_return_difference(weekly, bw, 26).iloc[-1]
                           if weekly is not None and not weekly.empty and bw is not None and not bw.empty else np.nan)
         rows.append({"symbol": symbol, "name": row["name"], "exchange": row["exchange"],
+            **identity_provenance(identity, before[symbol]),
             "previous_listing": row["previous_listing"],
             "listing_transfer_pending": symbol in unverified_transfers, "quote_carried": symbol in carried_quotes,
             "proposed_sector": mapping["sector"], "market_benchmark": mapping["market_benchmark"],

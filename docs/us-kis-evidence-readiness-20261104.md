@@ -22,15 +22,22 @@ partial unranked master에 없는 종목은 상장폐지로 판단하지 않는�
 파일 SHA256과 크기, 평가일, 후보별 사용 source와 판정을 JSON에 남긴다.
 마스터 관측일이 없는 경우 날짜를 만들어 기록하지 않는다.
 
-미국 연구 화면은 여기에 `us_candidate_kis_master.csv`를 더한다(2026-12-26, #482).
-unranked 마스터는 시총 랭킹에 나온 종목을 제외하므로, 랭킹에 나오기 전에
-등록된 후보는 두 증거 어디에도 없었다. 후보 수집이 KIS 마스터에서 이런 미국
-후보의 모든 거래소·유형 행을 저장한다. 등록 발행사명과 KIS 영문명이 같지
-않으면 사용하지 않는다(티커 재사용 대비; SEC 검토 목록의 KIS 약칭 4개만
-`REVIEWED_KIS_NAMES`로 인정). ADR 후보는 별도 검토를 유지한다. 거래소 불일치·
-펀드/비보통주 징후·중복은 기존대로 보류한다. 마스터에서 사라진 종목은 다음
-수집에서 파일에서도 빠지며, 다운로드가 실패하면 직전 파일을 유지한다.
-Site 데이터의 `hold_reason`은 미국 연구 종목의 보류 사유 코드다.
+미국 연구 판정과 이 감사는 `us_candidate_kis_master.csv`를 함께 읽는다(2026-12-26, #482·#488).
+unranked 마스터는 시총 랭킹에 나온 (거래소, 티커)를 제외하므로, 랭킹에 나오기 전에
+등록된 후보는 두 증거 어디에도 없었다. 후보 수집이 KIS 마스터에서 unranked에 없는
+미국 후보 행을 모두 저장한다. 등록 발행사명과 KIS 영문명이 다르면
+`registry_master_issuer_conflict`로 보류하며 과거 랭킹 discovery 근거로 덮지 않는다.
+KIS 약칭 4개(`REVIEWED_KIS_NAMES`)는 등록 행의 발행사명·보통주 클래스·거래소가
+`REVIEWED_CHART_LISTINGS`의 SEC 검토 상장과 모두 같을 때만 인정한다. ADR은 랭킹
+discovery가 답하던 경우에만 현재 행을 대조한다. 거래소 불일치·중복·펀드/비보통주
+징후는 기존대로 보류한다.
+
+출처: 각 행의 `source_url`·`observed_at`과 `us_candidate_kis_master_status.json`의
+`status`(`fresh`/`retained_previous`/`unavailable`), 시도 시각, SHA256, 크기를 감사와
+연구 report에 같은 값으로 남긴다(상태 파일이 내용과 다르면 `unverified`). 다운로드가
+실패하면 직전 파일을 유지하고 `retained_previous`로 표시한다. 감사는 `master_rows`와
+`*_without_candidate_master`, 연구 report는 `identity_*`·`identity_*_before` 열에
+사용 행과 적용 전후 사유를 남긴다. Site 데이터의 `hold_reason`은 보류 사유 코드다.
 
 정상 KIS 근거는 `kis_master_consistent`라는 **오프라인 근거 상태**다.
 `identity_status=verified`로 기록하지 않는다. 유효 가격은

@@ -303,23 +303,29 @@ def _reviewed_adr_identity(row, identity, master_rows, listing):
     )
 
 
+def reviewed_listing(row):
+    """The reviewed (issuer, master name, source) only if this registry row is still that listing."""
+    listing = REVIEWED_CHART_LISTINGS.get((row.get("exchange"), row.get("symbol")))
+    if listing is None or (
+        str(row.get("name", "")).strip().casefold() != listing[0].casefold()
+        or row.get("instrument_type") not in ("common_stock_candidate", "common_stock_candidate_unverified")
+        or row.get("discovery_security_type", "") not in ("", "2", "stock")
+        or str(row.get("discovery_dr_country_code", "")).strip().upper() not in ("", "US", "USA", "00", "0")
+    ):
+        return None
+    return listing
+
+
 def reviewed_chart_identity(row, identity, master_rows):
     """Resolve only the recorded identity issue for a reviewed chart."""
     key = (row["exchange"], row["symbol"])
     adr = REVIEWED_CHART_ADRS.get(key)
     if adr is not None:
         return _reviewed_adr_identity(row, identity, master_rows, adr)
-    listing = REVIEWED_CHART_LISTINGS.get(key)
+    listing = reviewed_listing(row)
     if listing is None:
         return False
-    issuer, master_name, _source = listing
-    if (
-        str(row.get("name", "")).strip().casefold() != issuer.casefold()
-        or row.get("instrument_type") not in ("common_stock_candidate", "common_stock_candidate_unverified")
-        or row.get("discovery_security_type", "") not in ("", "2", "stock")
-        or str(row.get("discovery_dr_country_code", "")).strip().upper() not in ("", "US", "USA", "00", "0")
-    ):
-        return False
+    _issuer, master_name, _source = listing
     if master_name is None:
         return identity["identity_basis"] == "missing_kis_master" and not identity["review_reasons"]
     return (

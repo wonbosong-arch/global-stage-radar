@@ -2,7 +2,10 @@
 from __future__ import annotations
 from typing import Optional
 
+import json
+import hashlib
 import time
+from pathlib import Path
 from io import BytesIO
 import zipfile
 import pandas as pd
@@ -377,8 +380,13 @@ def build_unranked_us_stock_master(security_master, ranking_candidates):
     ).sort_values(["listing_exchange", "symbol"]).reset_index(drop=True)
 
 
+def us_security_master_url(exchange):
+    """Official KIS public master download for one US venue."""
+    return f"https://new.real.download.dws.co.kr/common/master/{str(exchange).strip().lower()}mst.cod.zip"
+
+
 def build_candidate_us_master(security_master, registry, unranked_master):
-    """Full KIS master rows (every venue and type) for US candidates the unranked inventory lacks."""
+    """Full KIS master rows (every venue and type) for US candidates, except rows the inventory has."""
     columns = [
         "listing_exchange", "symbol", "english_name", "korean_name",
         "master_security_type", "master_dr_flag", "master_dr_country_code",
@@ -387,10 +395,68 @@ def build_candidate_us_master(security_master, registry, unranked_master):
     master["symbol"] = master.symbol.str.strip().str.upper()
     us = registry[registry.exchange.astype(str).str.strip().str.upper().isin(["NAS", "NYS", "AMS"])]
     wanted = set(us.symbol.astype(str).str.strip().str.upper()) - {""}
+    rows = master[master.symbol.isin(wanted)].drop_duplicates()
+    # Subtract (venue, symbol), not symbol: a second venue must stay visible as a duplicate.
     if not unranked_master.empty:
-        wanted -= set(unranked_master.symbol.astype(str).str.strip().str.upper())
-    return master[master.symbol.isin(wanted)].drop_duplicates().sort_values(
-        ["symbol", "listing_exchange"]).reset_index(drop=True)
+        held = set(zip(unranked_master.listing_exchange.astype(str).str.strip().str.upper(),
+                       unranked_master.symbol.astype(str).str.strip().str.upper()))
+        rows = rows[[pair not in held for pair in zip(rows.listing_exchange, rows.symbol)]]
+    return rows.sort_values(["symbol", "listing_exchange"]).reset_index(drop=True)
+
+
+def candidate_master_status_path(path):
+    return Path(path).with_name(Path(path).stem + "_status.json")
+
+
+def write_candidate_us_master(path, security_master, registry, unranked_master, *, attempted_at, error=""):
+    """Save fresh identity rows, or record that a failed download left the previous file in place."""
+    path, status_path = Path(path), candidate_master_status_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = security_master is not None and not security_master.empty
+    if fresh:
+        rows = build_candidate_us_master(security_master, registry, unranked_master)
+        rows["source_url"] = rows.listing_exchange.map(us_security_master_url)
+        rows["observed_at"] = attempted_at
+        rows.to_csv(path, index=False)
+    saved = pd.read_csv(path, dtype=str, keep_default_na=False) if path.exists() else pd.DataFrame()
+    observed = sorted(set(saved.get("observed_at", pd.Series(dtype=str))) - {""})
+    content = path.read_bytes() if path.exists() else b""
+    status_path.write_text(json.dumps({
+        "status": "fresh" if fresh else "retained_previous" if content else "unavailable",
+        "attempted_at": attempted_at, "observed_at": observed[-1] if observed else "",
+        "rows": len(saved), "sha256": hashlib.sha256(content).hexdigest() if content else "",
+        "bytes": len(content),
+        "source_urls": sorted(set(saved.get("source_url", pd.Series(dtype=str))) - {""}),
+        "error": "" if fresh else error,
+    }, indent=2) + "\n", encoding="utf-8")
+
+
+def read_candidate_us_master(path):
+    """Saved rows with their provenance attached, plus the file-level evidence; (None, {}) if absent."""
+    path, status_path = Path(path), candidate_master_status_path(path)
+    if not path.exists():
+        return None, {}
+    content = path.read_bytes()
+    rows = pd.read_csv(path, dtype=str, keep_default_na=False)
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = {}
+    digest = hashlib.sha256(content).hexdigest()
+    matches = status.get("sha256") == digest
+    evidence = {
+        "file": path.name, "sha256": digest, "bytes": len(content),
+        # A status that does not describe these exact bytes says nothing about their freshness.
+        "collection_status": status.get("status", "unverified") if matches else "unverified",
+        "last_attempt_at": status.get("attempted_at", "") if matches else "",
+        "observed_at": status.get("observed_at", "") if matches else "",
+        "source_urls": sorted(set(rows.get("source_url", pd.Series(dtype=str))) - {""}),
+        "error": status.get("error", "") if matches else "",
+    }
+    rows["collection_status"] = evidence["collection_status"]
+    rows["source_sha256"] = digest
+    rows["source_bytes"] = str(len(content))
+    return rows, evidence
 
 
 def fetch_us_security_master(exchanges=("NAS", "NYS", "AMS"), timeout: float = 20.0) -> pd.DataFrame:
@@ -401,7 +467,7 @@ def fetch_us_security_master(exchanges=("NAS", "NYS", "AMS"), timeout: float = 2
         exchange = str(exchange).strip().upper()
         if exchange not in codes:
             raise ValueError("US exchange must be NAS, NYS, or AMS.")
-        url = f"https://new.real.download.dws.co.kr/common/master/{codes[exchange]}mst.cod.zip"
+        url = us_security_master_url(codes[exchange])
         try:
             response = requests.get(url, timeout=timeout)
             response.raise_for_status()

@@ -11,7 +11,7 @@ import requests
 from kis_provider import KISOverseasPrices
 from kis_universe import (
     fetch_korea_market_cap_candidates, fetch_us_market_cap_candidates,
-    fetch_us_security_master, normalize_market_cap_candidates, build_unranked_us_stock_master, build_candidate_us_master,
+    fetch_us_security_master, normalize_market_cap_candidates, build_unranked_us_stock_master, write_candidate_us_master,
 )
 from krx_master import download_krx_master
 from stock_mapping import proposed_stock_mapping
@@ -497,10 +497,14 @@ def collect_discoveries(client, usdkrw: float | None = None, usdkrw_source: str 
     unranked_master = build_unranked_us_stock_master(master, raw)
     UNRANKED_US_MASTER_PATH.parent.mkdir(parents=True, exist_ok=True)
     unranked_master.to_csv(UNRANKED_US_MASTER_PATH, index=False)
-    # Candidates that rank are missing above; keep their KIS identity rows. A failed download keeps the last file.
-    if not master.empty and CANDIDATES_PATH.exists():
+    # Candidates that rank are missing above; keep their KIS identity rows. A failed download keeps the
+    # last file and records that it is not fresh.
+    if CANDIDATES_PATH.exists():
         registry = pd.read_csv(CANDIDATES_PATH, dtype=str, keep_default_na=False)
-        build_candidate_us_master(master, registry, unranked_master).to_csv(CANDIDATE_US_MASTER_PATH, index=False)
+        write_candidate_us_master(
+            CANDIDATE_US_MASTER_PATH, master, registry, unranked_master,
+            attempted_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            error=market_errors.get("US_SECURITY_MASTER", "empty_master"))
     if raw.empty:
         raise RuntimeError("All candidate markets failed; " + "; ".join(
             f"{key}: {value}" for key, value in sorted(market_errors.items())
