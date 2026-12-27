@@ -400,7 +400,8 @@ export function turnoverComparisons({ current, index, session, history, shares =
       const middle = reached.length >> 1;
       const share = reached.length % 2 ? reached[middle] : (reached[middle - 1] + reached[middle]) / 2;
       const usd = current.usd / share;
-      result.projection = { usd, shares: finite(shares) ? shares / share : null, samples: reached.length,
+      // Turnover (USD) only: the share-count curve differs and is not stored, so no share total is projected.
+      result.projection = { usd, samples: reached.length,
         pct: result.daily ? result.daily.pct / share : null };
     }
   }
@@ -432,7 +433,7 @@ const formatShares = value => Math.round(value).toLocaleString("en-US") + "주";
 function volumeText(turnover, update) {
   const cumulative = turnover?.cumulative;
   if (!cumulative || !finite(cumulative.usd) || cumulative.usd <= 0) return "KIS 부분 시세 거래량 미확인";
-  const flow = ["KIS 부분 시세 누적 " + (finite(turnover.shares) ? formatShares(turnover.shares) + " · " : "")
+  const flow = ["KIS 부분 시세 " + (update ? "개장 " + update + "분 마감 기준 " : "") + "누적 " + (finite(turnover.shares) ? formatShares(turnover.shares) + " · " : "")
     + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : "")];
   if (turnover.sameTime) flow.push("50일 같은 시점 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
   if (turnover.daily) flow.push("50일 하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
@@ -440,9 +441,9 @@ function volumeText(turnover, update) {
   if (update) {
     const projection = turnover.projection;
     flow.push(projection
-      ? "당일 예상(추정, KIS 부분 시세) " + (finite(projection.shares) ? formatShares(projection.shares) + " · " : "")
-        + formatUsdKorean(projection.usd) + (finite(projection.pct) ? " · 50일 평균의 " + Math.round(projection.pct) + "%" : "")
-        + " · 과거 " + projection.samples + "일 같은 경과분 비중 중앙값 기준"
+      ? "당일 예상 거래대금(추정, KIS 부분 시세) " + formatUsdKorean(projection.usd)
+        + (finite(projection.pct) ? " · 50일 평균 거래대금의 " + Math.round(projection.pct) + "%" : "")
+        + " · 과거 " + projection.samples + "일 같은 경과분 거래대금 비중 중앙값 기준, 오차 미검증 · 당일 예상 주수 미확인"
       : "당일 예상 미확인");
     flow.push("통합 시장 거래량·배수 미확인");
   }
@@ -459,7 +460,7 @@ export function formatAlert({ symbol, price, pivot, atr, turnover, at, chartUrl,
   parts.push(formatPrice(price) + " / 피벗 " + formatPrice(pivot) + " ("
     + (kind === "near" ? (-distance).toFixed(2) + "% 남음" : (distance >= 0 ? "+" : "") + distance.toFixed(2) + "%") + ")");
   parts.push("전일 ATR (20) % " + (atr && finite(atr.pct) ? atr.pct.toFixed(1) + "%" : "미확인"));
-  parts.push(volumeText(turnover, kind === "update"));
+  parts.push(volumeText(turnover, kind === "update" ? minutes : null));
   parts.push(kstTime(at));
   if (chartUrl) parts.push('<a href="' + escapeHtml(chartUrl) + '">GSR 차트</a>');
   return parts.join(" | ");

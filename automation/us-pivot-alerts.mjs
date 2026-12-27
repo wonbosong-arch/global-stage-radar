@@ -5,7 +5,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
-  CHECKPOINT_WINDOW_MS, Diagnostics, FOLLOW_UP_MINUTES, MAX_TICK_AGE_MS, OPENING_MS, SUBSCRIPTION_LIMIT, TurnoverTracker, addToTape,
+  CHECKPOINT_WINDOW_MS, Diagnostics, FOLLOW_UP_MINUTES, MAX_TICK_AGE_MS, OPENING_MS, PRE_MARKET, SUBSCRIPTION_LIMIT, TurnoverTracker, addToTape,
   tapeReport, alertKey, chartLink, compactDate, followKey, formatAlert, inBand, inFollowBand, minuteIndex, openingKey, parseFrame,
   pivotVersion, previousSessionClose, selectWatch, sessionMinutes, splitSuspect, tickIssues, tickTime, trKey, turnoverComparisons,
   turnoverUse, worseSource,
@@ -18,6 +18,8 @@ const PRE_OPEN_MS = 30 * 60_000;
 const REFRESH_MS = 2 * 60_000;
 const SAVE_MS = 5 * 60_000;
 const SILENCE_MS = 120_000;               // also how long a turnover value stays current without a fresh trade
+// Past the Worker's 120-second claim lease: an unsent claim can be taken over by then, a sent key never.
+const PROOF_MS = 122_000;
 const PROBE_MS = 90_000;
 // Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
 export const TURNOVER_SINCE = "2026-12-24";
@@ -50,12 +52,15 @@ function subscription(key, type, symbolKey) {
     body: { input: { tr_id: "HDFSCNT0", tr_key: symbolKey } } });
 }
 
+// A function payload is rebuilt before every attempt, so a retry never sends what no longer holds; null stops.
 async function telegram(method, payload, until = Infinity) {
   for (let attempt = 0; attempt < 3 && Date.now() < until; attempt++) {
+    const content = typeof payload === "function" ? await payload() : payload;
+    if (content === null || Date.now() >= until) break;
     let response;
     try {
       response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(content),
         signal: AbortSignal.timeout(15_000),
       });
     } catch {
@@ -70,8 +75,12 @@ async function telegram(method, payload, until = Infinity) {
   return null;
 }
 
-const sendText = (text, until) => telegram("sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text, parse_mode: "HTML",
-  disable_web_page_preview: true }, until);
+// text: a string, or an async function that composes it anew for each attempt (null: do not send).
+export function sendText(text, until) {
+  const body = value => value === null ? null
+    : { chat_id: env.TELEGRAM_CHAT_ID, text: value, parse_mode: "HTML", disable_web_page_preview: true };
+  return telegram("sendMessage", typeof text === "function" ? async () => body(await text()) : body(text), until);
+}
 
 function site() {
   const base = (env.RADAR_SITE_URL ?? "").replace(/\/$/, "");
@@ -164,6 +173,10 @@ export class Watcher {
     this.gaps = new Map();          // asset id -> last time its gap-up alert may still be sent
     this.follow = new Map();        // asset id -> { version, done } for volume updates
     this.restored = new Set();      // asset ids looked up for an alert at the open of an earlier run
+    this.proofs = new Map();        // asset id -> when an unreadable opening marker is looked at again
+    this.marks = new Map();         // asset id -> cumulative volume by the elapsed minute of its trades
+    this.openings = {};             // counts of how the first regular-session record of each asset was judged
+    this.reading = null;            // the watch list request in flight
     this.checkpoint = null;         // the checkpoint whose watch list has been re-read
     this.counts = { ticks: 0, valid: 0, sent: 0, omitted: 0, excluded: 0, watched: 0, reconnects: 0 };
     this.stats = new Diagnostics(session);    // watched assets
@@ -198,18 +211,63 @@ export class Watcher {
 
   // A run started after the open picks up the volume updates of an alert an earlier run sent at the open. The
   // marker can only be read by claiming it: a successful claim means there was none, and is released at once.
+  // A refused claim is not yet proof of a sent alert (it may be an abandoned, unsent claim): only a key that is
+  // still refused after the claim lease was marked sent.
   async restore(assets) {
     const open = Date.parse(this.session.open), now = Date.now();
     // Only a run that started late: the run that was there at the open writes the markers itself.
-    if (this.connectedBeforeOpen || now < open || now >= open + FOLLOW_UP_MINUTES.at(-1) * 60_000 + CHECKPOINT_WINDOW_MS) return;
+    if (this.connectedBeforeOpen || now < open || now >= open + FOLLOW_UP_MINUTES.at(-1) * 60_000 + CHECKPOINT_WINDOW_MS) {
+      this.proofs.clear();
+      return;
+    }
+    // A lookup whose asset left the watch list, or has updates again, is over.
+    const watched = new Set(assets.map(asset => asset.id));
+    for (const id of this.proofs.keys()) if (!watched.has(id) || this.follow.has(id)) this.proofs.delete(id);
     for (const asset of assets) {
       if (this.restored.has(asset.id) || this.follow.has(asset.id)) continue;
       const key = openingKey(asset, this.session.date);
+      const proof = this.proofs.get(asset.id);
+      if (proof?.key === key && Date.now() < proof.due) continue;
       const { claimed } = await this.call("POST", "claim", { key });
-      if (claimed) await this.call("POST", "release", { key });
-      else this.follow.set(asset.id, { version: pivotVersion(asset), done: new Set() });
+      if (claimed) {
+        // An unreleased claim stays unsent, so it expires and is never read as proof.
+        await this.call("POST", "release", { key }).catch(() => warning("An opening marker lookup was not released."));
+      } else if (proof?.key !== key) {
+        this.proofs.set(asset.id, { key, due: Date.now() + PROOF_MS });
+        continue;
+      } else this.follow.set(asset.id, { version: pivotVersion(asset), done: new Set() });
+      this.proofs.delete(asset.id);
       this.restored.add(asset.id);
     }
+  }
+
+  proofDue(now) {
+    return [...this.proofs.values()].some(proof => now >= proof.due);
+  }
+
+  // The confirmed pivot read again just before a send attempt: null when it was changed, removed or excluded,
+  // which also drops whatever was still pending for the old one.
+  async confirmed(id, version) {
+    this.reading ??= this.call("GET", "watch").finally(() => { this.reading = null; });
+    const { assets } = await this.reading;
+    const found = selectWatch(assets, this.session).watch.find(asset => asset.id === id);
+    if (found && pivotVersion(found) === version) return found;
+    for (const [key, asset] of this.assets) {
+      if (asset.id !== id) continue;
+      if (found) this.assets.set(key, found);
+      else this.assets.delete(key);
+    }
+    this.gaps.delete(id);
+    this.follow.delete(id);
+    this.sync();
+    return null;
+  }
+
+  // The latest accepted trade, only while it is current and the regular session and the send window are open.
+  currentTrade(id, until) {
+    const trade = this.latest.get(id), now = Date.now();
+    return trade && !this.blocked.has(id) && now < until && now < Date.parse(this.session.close)
+      && now - trade.at <= MAX_TICK_AGE_MS ? trade : null;
   }
 
   async loadTurnover(assets) {
@@ -308,12 +366,19 @@ export class Watcher {
       const use = turnoverUse(tick, issues, this.session);
       const tracker = this.trackers.get(asset.id);
       const unstarted = tracker && !tracker.seenRegular;
-      if (use === "add") tracker?.update(tick);
-      else if (use === "gap") tracker?.gap();
+      if (use === "add") {
+        tracker?.update(tick);
+        this.mark(asset.id, tickTime(tick));
+      } else if (use === "gap") tracker?.gap();
       // The first record inside regular hours decides whether this is the opening trade: later ones never are.
       const inHours = tickTime(tick) >= Date.parse(this.session.open);
       const first = !this.opened.has(asset.id) && (use === "gap" || (use === "add" && inHours));
-      if (first) this.opened.add(asset.id);
+      if (first) {
+        this.opened.add(asset.id);
+        const judged = use === "gap" ? (tick.mtyp === PRE_MARKET ? "pre_market_code" : "rejected")
+          : !this.armed.has(tick.key) ? "late_subscription" : unstarted && tracker.sumValid ? "proven" : "unproven_volume";
+        this.openings[judged] = (this.openings[judged] ?? 0) + 1;
+      }
       if (issues.length) continue;
       this.counts.valid++;
       this.fresh.set(asset.id, now);
@@ -338,10 +403,30 @@ export class Watcher {
     }
   }
 
+  // Keeps the cumulative volume as of each elapsed minute, so an update compares a closed minute with history.
+  mark(id, at) {
+    const index = minuteIndex(this.session, at), tracker = this.trackers.get(id);
+    if (index === null || !tracker?.seenRegular) return;
+    const marks = this.marks.get(id) ?? [];
+    if (index < marks.length - 1) return;       // a late record never rewrites an earlier minute
+    marks[index] = { current: tracker.current(), shares: tracker.shares(), at };
+    this.marks.set(id, marks);
+  }
+
+  // The volume at the close of elapsed minute `minutes`; unknown without a trade in its last two minutes.
+  closedVolume(id, minutes) {
+    const end = Date.parse(this.session.open) + minutes * 60_000;
+    const mark = this.marks.get(id)?.slice(0, minutes).findLast(Boolean);
+    return mark && end - mark.at <= SILENCE_MS ? mark : null;
+  }
+
   message(asset, price, at, now, extra) {
+    const update = extra.kind === "update";
     const tracker = this.trackers.get(asset.id);
-    const turnover = turnoverComparisons({ current: tracker?.current(), shares: tracker?.shares() ?? null,
-      index: extra.kind === "update" ? extra.minutes - 1 : minuteIndex(this.session, now),
+    const volume = update ? this.closedVolume(asset.id, extra.minutes)
+      : { current: tracker?.current(), shares: tracker?.shares() };
+    const turnover = turnoverComparisons({ current: volume?.current, shares: volume?.shares ?? null,
+      index: update ? extra.minutes - 1 : minuteIndex(this.session, now),
       session: this.session, history: this.history.get(asset.id) });
     return formatAlert({ symbol: asset.symbol, price, pivot: asset.pivot, atr: asset.atr, turnover, at,
       chartUrl: chartLink(env.RADAR_SITE_URL, asset.id), ...extra });
@@ -358,17 +443,25 @@ export class Watcher {
         this.done.add(asset.id);
         return;
       }
-      const text = this.message(asset, tick.last, at, now,
-        kind === "gap" ? { kind, minutes: Math.floor((at - open) / 60_000) } : { kind });
       const until = kind === "gap" ? this.gaps.get(asset.id) : Date.parse(this.session.close);
-      if (await this.send(text, until)) {
+      const version = pivotVersion(asset);
+      let sentAsset = asset;
+      const compose = async () => {
+        const current = await this.confirmed(asset.id, version).catch(() => null);
+        const trade = current && this.currentTrade(asset.id, until);
+        if (!trade || !(kind === "gap" ? trade.price >= current.pivot : inBand(trade.price, current.pivot))) return null;
+        sentAsset = current;
+        return this.message(current, trade.price, trade.at, Date.now(),
+          kind === "gap" ? { kind, minutes: Math.floor((trade.at - open) / 60_000) } : { kind });
+      };
+      if (await this.send(compose, until)) {
         this.done.add(asset.id);
         this.counts.sent++;
         await this.call("POST", "sent", { key }).catch(() => warning("An alert was sent but not marked."));
-        if (atOpen) await this.followFrom(asset);
+        if (atOpen) await this.followFrom(sentAsset);
       } else {
         await this.call("POST", "release", { key }).catch(() => {});
-        warning("Telegram did not accept an alert; the next valid trade in the band retries it.");
+        warning("An alert was not sent; the next valid trade that still qualifies retries it.");
       }
     } finally {
       this.pending.delete(asset.id);
@@ -404,24 +497,30 @@ export class Watcher {
       const asset = assets.get(id), trade = this.latest.get(id), now = Date.now();
       if (state.done.has(minutes) || !asset || this.blocked.has(id) || now >= until) return;
       if (!trade || now - trade.at > MAX_TICK_AGE_MS) return;          // wait for a current price
-      if (!inFollowBand(trade.price, asset.pivot)) {
-        state.done.add(minutes);
-        return;
-      }
       state.done.add(minutes);
       const key = followKey(id, this.session.date, minutes);
+      // A skipped checkpoint keeps its unsent claim, which outlives the window: no later run can send it.
+      let skipped = !inFollowBand(trade.price, asset.pivot);
       try {
-        if (!(await this.call("POST", "claim", { key })).claimed) return;
-        const text = this.message(asset, trade.price, trade.at, now, { kind: "update", minutes });
-        if (await this.send(text, until)) {
+        if (!(await this.call("POST", "claim", { key })).claimed || skipped) return;
+        const compose = async () => {
+          const current = await this.confirmed(id, state.version).catch(() => null);
+          const latest = current && this.currentTrade(id, until);
+          if (!latest) return null;
+          skipped = !inFollowBand(latest.price, current.pivot);
+          return skipped ? null : this.message(current, latest.price, latest.at, Date.now(), { kind: "update", minutes });
+        };
+        if (await this.send(compose, until)) {
           this.counts.sent++;
           await this.call("POST", "sent", { key }).catch(() => warning("An update was sent but not marked."));
           return;
         }
+        if (skipped) return;
         await this.call("POST", "release", { key });
-        warning("Telegram did not accept an update; it is retried while its time and price still hold.");
+        warning("An update was not sent; it is retried while its time and price still hold.");
       } catch {
         warning("A volume update could not be completed.");
+        if (skipped) return;
       }
       state.done.delete(minutes);
       this.checkpoint = null;
@@ -468,7 +567,7 @@ export class Watcher {
 
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
-      ...this.feed, watched: this.stats.summary(), sample: this.sample.summary(),
+      ...this.feed, openings: this.openings, watched: this.stats.summary(), sample: this.sample.summary(),
       tape: Object.fromEntries(Object.entries(this.tape).map(([name, tape]) => [name, tapeReport(tape, this.session)])) });
   }
 
@@ -512,9 +611,12 @@ export class Watcher {
         backoff = Math.min(backoff * 2, 60_000);
         this.connect();
       } else if (this.socket.readyState === WebSocket.OPEN) backoff = 5000;
-      if (now >= nextRefresh) {
+      if (now >= nextRefresh || this.proofDue(now)) {
         nextRefresh = now + REFRESH_MS;
-        await this.refresh().catch(() => warning("The watch list could not be refreshed; the previous list stays."));
+        await this.refresh().catch(() => {
+          for (const proof of this.proofs.values()) if (now >= proof.due) proof.due = now + 5000;
+          warning("The watch list could not be refreshed; the previous list stays.");
+        });
       }
       if (now >= nextSave) {
         nextSave = now + SAVE_MS;

@@ -103,6 +103,16 @@ sqlite.prepare("UPDATE alert_log SET claimed_at = 0 WHERE alert_key = ?").run(st
 assert.deepEqual((await call("claim", "POST", { key: stale })).body, { claimed: true }, "an abandoned claim is taken over");
 assert.equal((await call("claim", "POST", { key: "<script>" })).status, 400);
 
+// The watcher proves a marker was sent by claiming it again 122 seconds later (#499): by then an unsent claim
+// must be free to take over, while a sent one stays refused.
+const probe = "pivot:2026-12-22:" + us;
+for (const marked of [false, true]) {
+  await call("claim", "POST", { key: probe + ":" + marked });
+  if (marked) await call("sent", "POST", { key: probe + ":" + marked });
+  sqlite.prepare("UPDATE alert_log SET claimed_at = claimed_at - 122 WHERE alert_key = ?").run(probe + ":" + marked);
+  assert.deepEqual((await call("claim", "POST", { key: probe + ":" + marked })).body, { claimed: !marked });
+}
+
 // Volume-update and opening-marker keys (issue #495) fit the deployed key rule and are claimed separately.
 for (const suffix of [":m5", ":m60", ":open:100.25:20261221143200"]) {
   assert.deepEqual((await call("claim", "POST", { key: key + suffix })).body, { claimed: true });

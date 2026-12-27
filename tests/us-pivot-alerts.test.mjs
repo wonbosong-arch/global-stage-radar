@@ -6,7 +6,7 @@ import {
   TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape, tapeReport, tickTime,
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
-import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed } from "../automation/us-pivot-alerts.mjs";
+import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -185,6 +185,12 @@ test("message format follows the owner's example", () => {
 });
 
 // Site stand-in with the Worker's claim semantics, shared across restarts.
+// A stand-in for sendText: composes the text the way a send attempt does, then hands it over.
+const composed = deliver => async (content, until) => {
+  const text = typeof content === "function" ? await content() : content;
+  return text === null ? null : deliver(text, until);
+};
+
 function fakeSite(assets) {
   const log = new Map();
   const call = async (method, path, body) => {
@@ -193,8 +199,9 @@ function fakeSite(assets) {
     if (path === "turnover") return { saved: true };
     const entry = log.get(body.key);
     if (path === "claim") {
-      if (entry) return { claimed: false };
-      log.set(body.key, { sent: false });
+      // As the Worker does: an unsent claim can be taken over after the 120-second lease, a sent key never.
+      if (entry && (entry.sent || Date.now() - entry.at <= 120_000)) return { claimed: false };
+      log.set(body.key, { sent: false, at: Date.now() });
       return { claimed: true };
     }
     if (path === "sent") entry.sent = true;
@@ -207,7 +214,7 @@ function fakeSite(assets) {
 test("one alert per asset and US date, also across restarts; reaching or breaking the pivot is silent", async () => {
   const site = fakeSite([asset("RBRK", 100)]);
   const sent = [];
-  const send = async text => (sent.push(text), true);
+  const send = composed(async text => (sent.push(text), true));
   const watcher = new Watcher(session, site.call, send);
   await watcher.refresh();
   const at = open + 3_600_000;
@@ -218,13 +225,13 @@ test("one alert per asset and US date, also across restarts; reaching or breakin
     watcher.receive(frame([tick(at - 400, 100, { tvol: 1100 })]));        // at the pivot: no alert
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(sent.length, 0);
-    watcher.receive(frame([tick(at - 300, 99.42, { tvol: 1200 })]));      // first trade in the band
+    watcher.receive(frame([tick(at - 300, 99.42, { tvol: 1200 })]));      // first trade in the band; the message carries the newest price
     watcher.receive(frame([tick(at - 200, 99.5, { tvol: 1300 })]));
     await new Promise(resolve => setTimeout(resolve, 10));
     watcher.receive(frame([tick(at - 100, 99.6, { tvol: 1400 })]));
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /^\[피벗 임박\] RBRK \| \$99\.42 \/ 피벗 \$100\.00 \(0\.58% 남음\) \| 전일 ATR \(20\) % \d+\.\d% \| /);
+    assert.match(sent[0], /^\[피벗 임박\] RBRK \| \$99\.50 \/ 피벗 \$100\.00 \(0\.50% 남음\) \| 전일 ATR \(20\) % \d+\.\d% \| /);
     const restarted = new Watcher(session, site.call, send);
     await restarted.refresh();
     restarted.receive(frame([tick(at - 50, 99.3, { tvol: 1500 })]));
@@ -245,7 +252,7 @@ test("a failed Telegram send releases the claim so the next trade in the band re
   const site = fakeSite([asset("RBRK", 100)]);
   let accept = false;
   const sent = [];
-  const watcher = new Watcher(session, site.call, async text => (accept ? (sent.push(text), true) : null));
+  const watcher = new Watcher(session, site.call, composed(async text => (accept ? (sent.push(text), true) : null)));
   await watcher.refresh();
   const at = open + 3_600_000, realNow = Date.now, realLog = console.log, logged = [];
   Date.now = () => at;
@@ -259,7 +266,7 @@ test("a failed Telegram send releases the claim so the next trade in the band re
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(sent.length, 1);
     assert.equal(logged.length, 1);
-    assert.match(logged[0], /^::warning::Telegram did not accept an alert/);
+    assert.match(logged[0], /^::warning::An alert was not sent/);
   } finally {
     Date.now = realNow;
     console.log = realLog;
@@ -493,7 +500,7 @@ test("turnover is complete only from a proven start across the open (#444)", () 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 async function live(t, { assets = [asset("RBRK", 100)], site = fakeSite(assets), start = open - 60_000, send, day = session,
-  history = null } = {}) {
+  history = null, real = false, telegram = null } = {}) {
   const sockets = [];
   class FakeSocket extends EventTarget {
     static OPEN = 1;
@@ -503,12 +510,14 @@ async function live(t, { assets = [asset("RBRK", 100)], site = fakeSite(assets),
   }
   const originalSocket = globalThis.WebSocket, originalFetch = globalThis.fetch, originalLog = console.log;
   globalThis.WebSocket = FakeSocket;
-  globalThis.fetch = async () => new Response('{"approval_key":"k"}');
+  globalThis.fetch = async (url, options) => String(url).includes("api.telegram.org")
+    ? telegram(JSON.parse(options.body).text) : new Response('{"approval_key":"k"}');
   console.log = () => {};
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start });
   const sent = [];
   const call = history ? async (method, path, body) => path.startsWith("turnover?") ? history : site.call(method, path, body) : site.call;
-  const watcher = new Watcher(day, call, send ?? (async text => (sent.push(text), true)));
+  const deliver = send ?? (async text => (sent.push(text), true));
+  const watcher = new Watcher(day, call, real ? sendText : composed(deliver));
   const deadline = Date.parse(day.close);
   let running = true;
   const run = watcher.run(deadline).then(() => { running = false; });
@@ -657,7 +666,10 @@ test("a restarted watcher continues the updates once, without duplicates", async
   assert.equal(run.sent.length, 2);
   // A second runner on the same Site: it restores the marker, and the claims stop a second minute-5 update.
   const texts = [];
-  const other = new Watcher(session, run.site.call, async text => (texts.push(text), true));
+  const other = new Watcher(session, run.site.call, composed(async text => (texts.push(text), true)));
+  await other.refresh();
+  assert.equal(other.follow.size, 0, "a refused claim alone is not proof of a sent alert");
+  t.mock.timers.setTime(Date.now() + 122_000);
   await other.refresh();
   assert.equal(other.follow.size, 1);
   other.latest.set(run.assets[0].id, { price: 100, at: Date.now() });
@@ -704,11 +716,217 @@ test("the projection uses this feed's stored full days and needs 20 of them", ()
   const history = storedDays(index => (index + 1) * 10_000).filter(day => day.minutes.length === 390);
   const project = (days, extra = {}) => turnoverComparisons({ current, shares: 1000, index: 38, session, history: days, ...extra });
   const result = project(history.slice(0, 20));
-  assert.deepEqual(result.projection, { usd: 20_000_000, shares: 10_000, samples: 20, pct: null });
+  assert.deepEqual(result.projection, { usd: 20_000_000, samples: 20, pct: null });
   assert.equal(result.daily, null, "20 days are not a 50-day average");
   assert.equal(project(history.slice(0, 19)).projection, null);
   assert.equal(project(history, { current: { ...current, source: "estimate" } }).projection, null);
   assert.equal(project(history, { session: { ...session, close: "2026-12-21T18:00:00Z" } }).projection, null);
   const text = formatAlert({ symbol: "A", price: 100, pivot: 100, atr: null, turnover: result, at: open, kind: "update", minutes: 39 });
-  assert.match(text, /당일 예상\(추정, KIS 부분 시세\) 10,000주 · \$2,000만 · 과거 20일 같은 경과분 비중 중앙값 기준/);
+  assert.match(text, /당일 예상 거래대금\(추정, KIS 부분 시세\) \$2,000만 · 과거 20일 같은 경과분 거래대금 비중 중앙값 기준, 오차 미검증 · 당일 예상 주수 미확인/);
+  assert.doesNotMatch(text, /10,000주/, "a share total is never projected from the turnover curve");
+});
+
+// Issue #499: what no longer holds is never sent, checked again before every send attempt.
+const moves = {
+  "leaves the band": async run => run.feed(Date.now(), 106, next(900)),
+  "pivot is changed": async run => { run.assets[0] = { ...run.assets[0], pivot: 101, confirmed_at: "2026-12-21 14:35:00" }; },
+  "pivot is deleted": async run => { run.assets.splice(0); },
+};
+
+// A Site whose next claim of a matching key waits while `during` happens.
+function slowClaim(assets, matches, during) {
+  const site = fakeSite(assets);
+  let pending = true;
+  return { ...site, call: async (method, path, body) => {
+    const answer = await site.call(method, path, body);
+    if (pending && path === "claim" && matches(body.key)) {
+      pending = false;
+      await during();
+    }
+    return answer;
+  } };
+}
+
+for (const [name, move] of Object.entries(moves)) {
+  test("no update when the price " + name + " while its claim waits", async t => {
+    const assets = [asset("RBRK", 100)];
+    let run;
+    run = await live(t, { assets, site: slowClaim(assets, key => key.endsWith(":m5"), () => move(run)) });
+    await run.feed(open + 2000, 99.5, first);
+    await run.feed(minute(5) - 1000, 100, next(200));
+    await run.to(minute(5) + 3000);
+    if (name === "leaves the band") await run.feed(minute(5) + 5000, 100, next(1000));   // back in: already decided
+    await run.to(minute(6) + 2000);
+    assert.equal(run.sent.length, 1);
+  });
+
+  test("no first alert when the price " + name + " while its claim waits", async t => {
+    const assets = [asset("RBRK", 100)];
+    let run;
+    run = await live(t, { assets, site: slowClaim(assets, key => !key.includes(":open:"), () => move(run)) });
+    await run.feed(open + 2000, 99.5, first);
+    await run.to(open + 5000);
+    assert.equal(run.sent.length, 0);
+    assert.equal(run.site.log.size, 0, "the claim is released");
+  });
+
+  test("a 429 retry sends nothing once the price " + name, async t => {
+    const attempts = [];
+    let limited = false;
+    const run = await live(t, { real: true, telegram: text => {
+      attempts.push(text);
+      return limited ? new Response('{"ok":false,"parameters":{"retry_after":3}}', { status: 429 })
+        : new Response('{"ok":true,"result":{}}');
+    } });
+    await run.feed(open + 2000, 99.5, first);
+    limited = true;
+    await run.feed(minute(5) - 1000, 100, next(200));
+    await run.to(minute(5) + 1500);
+    assert.equal(attempts.length, 2, "one update attempt was made");
+    limited = false;
+    await move(run);
+    await run.to(minute(6) + 2000);
+    assert.equal(attempts.length, 2);
+  });
+}
+
+test("a 429 retry rewrites the message with the current price", async t => {
+  const attempts = [];
+  let limit = 0;
+  const run = await live(t, { real: true, telegram: text => {
+    attempts.push(text);
+    return limit-- > 0 ? new Response('{"ok":false,"parameters":{"retry_after":3}}', { status: 429 })
+      : new Response('{"ok":true,"result":{}}');
+  } });
+  await run.feed(open + 2000, 99.5, first);
+  limit = 1;
+  await run.feed(minute(5) - 1000, 101, next(200));
+  await run.to(minute(5) + 1500);
+  await run.feed(minute(5) + 2000, 102, next(300));
+  await run.to(minute(6) + 2000);
+  assert.equal(attempts.length, 3);
+  assert.match(attempts[1], /\$101\.00/);
+  assert.match(attempts[2], /\$102\.00.*개장 5분 마감 기준 누적 200주/);
+});
+
+test("a price gone stale during the claim is not sent; a new trade inside the window is", async t => {
+  const assets = [asset("RBRK", 100)];
+  const site = slowClaim(assets, key => key.endsWith(":m5"), async () => t.mock.timers.setTime(Date.now() + 31_000));
+  const run = await live(t, { assets, site });
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5) - 1000, 100, next(200));
+  await run.to(minute(5) + 33_000);
+  assert.equal(run.sent.length, 1);
+  await run.feed(minute(5) + 40_000, 101, next(300));
+  await run.to(minute(5) + 42_000);
+  assert.equal(run.sent.length, 2);
+  assert.match(run.sent[1], /\$101\.00/);
+});
+
+test("an update's volume is that of the closed checkpoint minute, not of the sending time", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(4), 99.5, next(200));
+  await run.to(minute(5) + 5000);                      // no current price yet
+  assert.equal(run.sent.length, 1);
+  await run.feed(minute(5) + 58_000, 100, { evol: 100, tvol: 90_000, tamt: 0 });
+  await run.to(minute(6));
+  assert.equal(run.sent.length, 2);
+  assert.match(run.sent[1], /KIS 부분 시세 개장 5분 마감 기준 누적 200주/);
+  assert.doesNotMatch(run.sent[1], /90,000주/);
+});
+
+test("an update shows no volume without a trade in the last two minutes of its checkpoint", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5), 100, next(200));           // belongs to the sixth minute
+  await run.to(minute(5) + 2000);
+  assert.match(run.sent[1], /KIS 부분 시세 거래량 미확인/);
+});
+
+// A run that starts after the open, on a Site left behind by an earlier run.
+async function restarted(t, marker, failRelease = false) {
+  const assets = [asset("RBRK", 100)];
+  const site = fakeSite(assets);
+  const key = "pivot:2026-12-21:" + assets[0].id + ":open:100:";
+  t.mock.timers.enable({ apis: ["Date"], now: open + 90_000 });
+  if (marker) await site.call("POST", "claim", { key });
+  if (marker === "sent") await site.call("POST", "sent", { key });
+  const call = async (method, path, body) => {
+    if (failRelease && path === "release") throw new Error("down");
+    return site.call(method, path, body);
+  };
+  const watcher = new Watcher(session, call, async () => true);
+  const realLog = console.log;
+  console.log = () => {};
+  t.after(() => { console.log = realLog; });
+  const refresh = async at => { t.mock.timers.setTime(at); await watcher.refresh(); };
+  return { watcher, refresh, site, key };
+}
+
+for (const [name, marker, expected] of [
+  ["no first alert was sent", null, 0],
+  ["an earlier run stopped between claiming and marking", "claimed", 0],
+  ["the first alert was really sent", "sent", 1],
+]) {
+  test("restoring updates when " + name, async t => {
+    const run = await restarted(t, marker);
+    await run.refresh(open + 90_000);
+    assert.equal(run.watcher.follow.size, 0);
+    await run.refresh(open + 150_000);                   // inside the lease: still unknown
+    assert.equal(run.watcher.follow.size, 0);
+    await run.refresh(open + 212_000);
+    assert.equal(run.watcher.follow.size, expected);
+  });
+}
+
+test("a lookup whose release fails is not read as proof by the next run", async t => {
+  const run = await restarted(t, null, true);
+  await run.refresh(open + 90_000);
+  assert.equal(run.watcher.follow.size, 0);
+  const next = new Watcher(session, run.site.call, async () => true);
+  t.mock.timers.setTime(open + 100_000);
+  await next.refresh();                                  // the abandoned lookup is still leased
+  t.mock.timers.setTime(open + 222_000);
+  await next.refresh();
+  assert.equal(next.follow.size, 0);
+  assert.equal(run.site.log.has(run.key), false);
+});
+
+test("the watch loop finishes an opening-marker lookup on time", async t => {
+  const assets = [asset("RBRK", 100)];
+  const site = fakeSite(assets);
+  const key = "pivot:2026-12-21:" + assets[0].id + ":open:100:";
+  await site.call("POST", "claim", { key });
+  await site.call("POST", "sent", { key });
+  const run = await live(t, { assets, site, start: open + 90_000 });
+  await run.to(open + 211_000);
+  assert.equal(run.watcher.follow.size, 0);
+  await run.to(open + 214_000);
+  assert.equal(run.watcher.follow.size, 1);
+  await run.feed(minute(5) - 1000, 100, next(900));
+  await run.to(minute(5) + 2000);
+  assert.equal(run.sent.length, 1);
+  assert.match(run.sent[0], /개장 5분/);
+});
+
+test("an opening-marker lookup ends with its asset or its window", async t => {
+  const run = await restarted(t, "claimed");
+  await run.refresh(open + 90_000);
+  assert.equal(run.watcher.proofs.size, 1);
+  await run.refresh(open + 62 * 60_000);
+  assert.equal(run.watcher.proofs.size, 0);
+  run.watcher.proofs.set("us-research/NAS:GONE", { key: "x", due: 0 });
+  await run.refresh(open + 100_000);
+  assert.equal(run.watcher.proofs.has("us-research/NAS:GONE"), false);
+});
+
+test("how each opening record was judged is counted without symbols or prices", async t => {
+  const assets = [asset("RBRK", 100), asset("STRG", 100), asset("MISS", 100)];
+  const run = await live(t, { assets });
+  await run.feed(open + 1000, 99, first);
+  await run.feed(open + 2000, 99, { mtyp: "1", ...first }, "STRG");
+  await run.feed(open + 3000, 99, next(900), "MISS");
+  assert.deepEqual(run.watcher.openings, { proven: 1, pre_market_code: 1, unproven_volume: 1 });
+  assert.match(run.watcher.report(), /"openings":\{"proven":1,"pre_market_code":1,"unproven_volume":1\}/);
 });

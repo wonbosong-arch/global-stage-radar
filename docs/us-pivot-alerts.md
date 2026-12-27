@@ -39,6 +39,12 @@ alerts per US session date, including after restarts: the watcher claims
 A failed send releases the claim so the next valid trade in the band retries;
 a claim left unsent by a stopped watcher can be taken over after two minutes.
 
+Before **every** send attempt, including each retry after a Telegram 429, 5xx or
+network error, the watcher reads the confirmed pivots again and checks the latest
+accepted trade: at most 30 seconds old, inside the regular session and the send
+window, the same pivot (value and confirmation time) and still inside the band of
+that message. The text is rewritten with that trade. Otherwise nothing is sent.
+
 A rejected record never adds to today's turnover. A pre-market baseline must be
 stamped before the open. Any rejected record inside regular hours (another
 `MTYP`, delayed, future, conflicting or unreadable time, bad price) or a late
@@ -62,6 +68,15 @@ A failed send is retried by later trades at or above the pivot for one minute
 from the first trade. A rejected opening record, a missed pre-market value or a
 reconnect therefore suppresses the gap alert.
 
+Known omission: an opening straggler still marked pre-market (`MTYP` 1) but
+stamped inside regular hours, as seen on the free feed (#444), makes the first
+regular record unprovable and that asset's gap alert is not sent. How often this
+happens has **not been measured**. The reception report counts, without symbols
+or prices, how each watched asset's first regular-session record was judged, in
+`openings`: `proven`, `pre_market_code` (this omission), `rejected` (another
+reason), `unproven_volume` and `late_subscription`. These count every asset, not
+only those that gapped over a pivot, and each run counts afresh.
+
 ### Volume updates
 
 When the pivot-proximity or gap alert comes from a trade in the first minute of
@@ -71,13 +86,25 @@ and early closes).
 
 - The latest accepted trade, at most 30 seconds old, must satisfy
   `pivot × 0.99 ≤ price ≤ pivot × 1.05`. Outside the band that checkpoint is
-  skipped. Without a current trade or after a failed send it is retried for one
-  minute, then dropped. Nothing is sent later or after the close.
+  skipped, also when the price leaves it before a send attempt; a skipped
+  checkpoint is never reopened. Without a current trade or after a failed send it
+  is retried for one minute, then dropped. Nothing is sent later or after the
+  close.
+- Volume in an update is the cumulative value at the close of that elapsed
+  minute (`개장 5분 마감 기준`: trades stamped before 09:35 New York), not at the
+  sending time, so it matches the stored values of earlier days. Without a trade
+  in the last two minutes of it, or after a restart past it, it is `미확인`. The
+  price and time are those of the latest trade.
 - The confirmed pivots are read again first. A changed, re-confirmed or removed
   pivot, or an asset no longer watched, ends the updates.
 - Each update is claimed as `pivot:<US date>:<asset>:m<minutes>`. The alert at
   the open also writes `…:open:<pivot>:<confirmed at>`, so a run started after
   the open continues the updates of the same pivot without repeating one.
+- That marker counts only when it was marked sent. A claim alone can be an
+  abandoned one, so a late run claims it, and if refused claims it again 122
+  seconds later: an unsent claim can be taken over by then, a sent key cannot.
+  The updates therefore resume about two minutes after such a run starts, and a
+  checkpoint inside that wait is missed. No Site change is needed.
 
 ## Reception diagnostics
 
@@ -163,12 +190,14 @@ Comparisons use only days this watcher stored from the same feed:
   elapsed minute over the 50 latest completed full-length sessions.
 - With neither available, the message says `50일 비교 미확인` and how many
   complete days are stored.
-- `당일 예상` (updates only, full-length days only): today's turnover and shares
+- `당일 예상 거래대금` (updates only, full-length days only): today's turnover
   divided by the median share of the day's turnover that stored complete days
   had reached at the same minute. It needs 20 such days among the latest 50,
   and is never made from an estimated turnover. It is a projection of the
   partial feed, its error has not been measured, and until the days are stored
-  it shows `미확인`. A multiple of the consolidated volume is always `미확인`.
+  it shows `미확인`. No share total is projected: the share-count curve differs
+  from the turnover curve and is not stored. A multiple of the consolidated
+  volume is always `미확인`.
 
 The watcher stores each watched asset's cumulative turnover by elapsed minute
 in D1 `pivot_turnover`.
