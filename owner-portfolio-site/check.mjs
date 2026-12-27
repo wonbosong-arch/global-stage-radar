@@ -694,6 +694,35 @@ if (process.env.RADAR_PORTFOLIO_BROWSER !== "0") {
         { id: "b1", asset_id: "japan-research/TSE:BBB", symbol: "BBB", name: "가상 일본", currency: "JPY", qty: 100, avg_price: 2500, entry_date: "2026-10-22", lot: 1 }] });
       siteDb.prepare("UPDATE owner_portfolio SET body = ?, version = ? WHERE user_id = 'owner'").run(JSON.stringify(reset), current.version + 1);
     }
+    // The total row: stocks as a share of the whole account (cash included), "미확인" when it cannot be stated.
+    account = "owner";
+    const stock = { id: "a1", asset_id: "us-research/NAS:AAA", symbol: "AAA", name: "가상 미국", currency: "USD", qty: 6500, avg_price: 80, entry_date: "2026-10-20", lot: 1 };
+    const unpriced = { ...stock, id: "n1", asset_id: "us-research/NAS:NONE", symbol: "NONE", qty: 1 };
+    const unrated = { ...stock, id: "k1", asset_id: "korea-research/KRX:NONE", symbol: "KKK", currency: "KRW", qty: 1 };
+    const cash = [{ currency: "USD", amount: 350000 }];
+    const shares = [["stocks and cash", [stock], cash, "$650,000", "65%"], ["cash only", [], cash, "$0", "0%"], ["stocks only", [stock], [], "$650,000", "100%"],
+      ["a price is missing", [stock, unpriced], cash, "$650,000", "미확인"], ["a rate is missing", [stock, unrated], cash, "$650,000", "미확인"],
+      ["the total is zero", [unpriced], [], "$0", "미확인"]];
+    for (const width of [1440, 390]) for (const [label, holdings, held, amount, expected] of shares) {
+      const current = siteDb.prepare("SELECT version FROM owner_portfolio WHERE user_id = 'owner'").get();
+      const state = core.cleanState({ ...core.emptyState(), holdings, cash: held });
+      siteDb.prepare("UPDATE owner_portfolio SET body = ?, version = ? WHERE user_id = 'owner'").run(JSON.stringify(state), current.version + 1);
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      context.setDefaultTimeout(8000);
+      const page = await context.newPage();
+      await page.goto(origin + "/?view=portfolio");
+      await page.getByText(/GSR 관심종목 2개|메리츠 잔고를 가져오면|아직 보유 종목이 없습니다/).first().waitFor();
+      const total = !holdings.length ? page.locator(".empty .holding-total")
+        : width === 390 ? page.getByRole("region", { name: "보유 종목" }).locator(".holding-total")
+          : page.getByRole("table", { name: "보유 종목" }).locator("tfoot td").first();
+      await total.locator(".two b").filter({ hasText: amount }).waitFor();
+      assert.deepEqual(await total.locator(".two > *").allTextContents(), [amount, expected], label + " at " + width);
+      const [top, bottom] = await Promise.all(["b", "small"].map(tag => total.locator(".two " + tag).boundingBox()));
+      assert.ok(bottom.y >= top.y + top.height - 1, label + ": the weight is under the amount");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no page-wide sideways scroll");
+      if (process.env.RADAR_SHOTS && label === "stocks and cash") await page.screenshot({ path: process.env.RADAR_SHOTS + "/site-total-" + width + ".png", fullPage: true });
+      await context.close();
+    }
     console.log("Private Site browser checks passed (owner, other account, signed out, GSR failure; 1440 and 390 px).");
   } finally {
     await browser.close();
