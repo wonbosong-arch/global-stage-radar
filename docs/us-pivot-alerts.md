@@ -2,7 +2,8 @@
 
 During the US regular session GSR sends a Telegram message to the owner's
 private chat when a starred US asset with a **confirmed** pivot first trades
-just below that pivot. The alert is a research notice. It places no order and
+just below that pivot, or opens at or above it. An alert raised at the open is
+followed by volume updates. The alert is a research notice. It places no order and
 never changes pivots, Stage rules or the collection schedule.
 
 ## Watched assets
@@ -31,8 +32,9 @@ Delayed, stale, pre-market and after-hours trades never alert.
 
 The first valid trade with `pivot × 0.99 ≤ price < pivot` sends the alert. If
 the price is already in the band when watching starts, the first valid trade
-sends it. Reaching or breaking the pivot sends nothing. Each asset gets at most
-one alert per US session date, including after restarts: the watcher claims
+sends it. Reaching or breaking the pivot during the session sends nothing; the
+only exception is the gap alert below. Each asset gets at most one of these two
+alerts per US session date, including after restarts: the watcher claims
 `pivot:<US date>:<asset>` in D1 `alert_log` before sending and marks it sent.
 A failed send releases the claim so the next valid trade in the band retries;
 a claim left unsent by a stopped watcher can be taken over after two minutes.
@@ -44,6 +46,38 @@ regular trade marks a gap. The sum of trades and the provider baseline count
 only from a proven start: a volume reset at the first regular trade, or a
 continuation of the pre-market volume. A stored minute needs an accepted trade of that asset within the
 last two minutes; otherwise it stays missing.
+
+### Gap-up alert
+
+`[피벗 갭상승]` is sent when the first regular trade is at or above the pivot
+(beyond +5% too) and all of this is proven; otherwise nothing is sent:
+
+- the asset was subscribed before the open on the connection still in use;
+- the trade is the first regular-session record, and its cumulative volume
+  resets at it or continues the last pre-market value;
+- the saved bar of the previous XNYS session closes below the pivot;
+- the price does not look like a split (see above).
+
+A failed send is retried by later trades at or above the pivot for one minute
+from the first trade. A rejected opening record, a missed pre-market value or a
+reconnect therefore suppresses the gap alert.
+
+### Volume updates
+
+When the pivot-proximity or gap alert comes from a trade in the first minute of
+the session, of an asset subscribed before the open, `[거래량 업데이트]` follows
+5, 15, 30 and 60 minutes after the open (the XNYS calendar gives daylight saving
+and early closes).
+
+- The latest accepted trade, at most 30 seconds old, must satisfy
+  `pivot × 0.99 ≤ price ≤ pivot × 1.05`. Outside the band that checkpoint is
+  skipped. Without a current trade or after a failed send it is retried for one
+  minute, then dropped. Nothing is sent later or after the close.
+- The confirmed pivots are read again first. A changed, re-confirmed or removed
+  pivot, or an asset no longer watched, ends the updates.
+- Each update is claimed as `pivot:<US date>:<asset>:m<minutes>`. The alert at
+  the open also writes `…:open:<pivot>:<confirmed at>`, so a run started after
+  the open continues the updates of the same pivot without repeating one.
 
 ## Reception diagnostics
 
@@ -79,7 +113,9 @@ has been compared after a regular session.
 
 ## Message
 
-`[피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | 누적 $3,400만 · 같은 시점 평균 1.42배 · 하루 평균의 38% | 00:30 KST | GSR 차트`
+`[피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | KIS 부분 시세 누적 250,000주 · $3,400만 · 50일 같은 시점 평균 1.42배 · 50일 하루 평균의 38% | 00:30 KST | GSR 차트`
+
+`[거래량 업데이트] RBRK | 개장 5분 | $101.00 / 피벗 $100.00 (+1.00%) | … | 당일 예상 미확인 · 통합 시장 거래량·배수 미확인 | …`
 
 - Remaining: (pivot − price) ÷ pivot × 100. Time: the trade time in KST.
 - `GSR 차트` opens the asset in the `관심 목록` menu of the Site.
@@ -94,7 +130,16 @@ fixed for the whole day. If the latest saved bar is not the previous XNYS
 session, the history is shorter than 21 bars or the price basis differs, it
 shows `미확인`.
 
-### Turnover
+### Volume and turnover
+
+**The free US feed is only part of the market.** KIS's legacy sample
+(`legacy/Sample01/kis_ovrseastk.py`) says it is Nasdaq-family market data, about
+half of the consolidated feed on average, and on 2026-12-24 the volume received
+for AAPL, NVDA and MSFT was 48–61% of the consolidated daily volume (from the
+request for this feature; not re-measured here). Normal reception therefore
+does not mean the whole market's volume. Every figure is labelled
+`KIS 부분 시세`, nothing is multiplied up to a market total, and the consolidated
+daily bars are never compared with it.
 
 Regular-session cumulative USD turnover, in this order:
 
@@ -107,20 +152,26 @@ Regular-session cumulative USD turnover, in this order:
 3. Cumulative regular volume × the current price, marked `(추정)`.
 
 If the start of the regular session is unknown (a watcher started after the
-open with no saved start), the turnover is omitted.
+open with no saved start), volume and turnover are `미확인`. The share count is
+the cumulative regular volume from that start.
 
-- `하루 평균의 N%`: against the average regular-session total of the 50
-  latest completed sessions stored by this watcher. Until 50 complete days are
-  stored, close × volume of the saved daily bars is used and marked `(추정)`.
-- `같은 시점 평균 N배`: against the average cumulative value at the same
-  elapsed minute after the open over the 50 latest completed full-length
-  sessions (early closes are skipped). Shown only when all 50 are stored.
-- Any estimated input marks that comparison `(추정)`. Missing data omits it;
-  nothing is extrapolated to the close.
+Comparisons use only days this watcher stored from the same feed:
+
+- `50일 하루 평균의 N%`: against the average regular-session total of the 50
+  latest completed sessions, all stored complete.
+- `50일 같은 시점 평균 N배`: against the average cumulative value at the same
+  elapsed minute over the 50 latest completed full-length sessions.
+- With neither available, the message says `50일 비교 미확인` and how many
+  complete days are stored.
+- `당일 예상` (updates only, full-length days only): today's turnover and shares
+  divided by the median share of the day's turnover that stored complete days
+  had reached at the same minute. It needs 20 such days among the latest 50,
+  and is never made from an estimated turnover. It is a projection of the
+  partial feed, its error has not been measured, and until the days are stored
+  it shows `미확인`. A multiple of the consolidated volume is always `미확인`.
 
 The watcher stores each watched asset's cumulative turnover by elapsed minute
-in D1 `pivot_turnover`, so the same-time comparison becomes available after
-50 stored sessions.
+in D1 `pivot_turnover`.
 
 ## Operation
 

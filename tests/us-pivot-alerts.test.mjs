@@ -160,13 +160,11 @@ test("turnover comparisons need 50 completed sessions and never extrapolate", ()
   // Late in the day the same-time average uses the 50 latest full-length sessions (the early close is skipped).
   const afternoon = turnoverComparisons({ current, index: 300, session, history, bars });
   assert.equal(afternoon.sameTime.ratio, 2_000_000 / 3_010_000);
-  // Only 49 stored days: no same-time comparison, and the daily average falls back to close × volume (estimate).
+  // Only 49 stored days: no comparison. The consolidated daily bars are never mixed with this partial feed.
   const short = turnoverComparisons({ current, index: 99, session, history: history.slice(1), bars });
   assert.equal(short.sameTime, null);
-  assert.deepEqual(short.daily, { pct: 2_000_000 / 95_000_000 * 100, estimated: true });
-  // No daily volume either: the comparison is omitted.
-  const none = turnoverComparisons({ current, index: 99, session, history: [], bars: bars.map(bar => bar.slice(0, 5)) });
-  assert.equal(none.daily, null);
+  assert.equal(short.daily, null);
+  assert.equal(short.days, 49);
   // An estimated numerator marks every comparison as an estimate.
   const estimated = turnoverComparisons({ current: { usd: 2_000_000, source: "estimate" }, index: 99, session, history, bars });
   assert.equal(estimated.sameTime.estimated, true);
@@ -178,10 +176,10 @@ test("message format follows the owner's example", () => {
     turnover: { cumulative: { usd: 34_000_000, source: "provider" }, sameTime: { ratio: 1.42, estimated: false },
       daily: { pct: 38, estimated: false } }, at: Date.UTC(2026, 11, 21, 15, 30), chartUrl: "https://gsr.example.chatgpt.site/?view=favorites&id=x" });
   assert.equal(text, "[피벗 임박] RBRK | $99.42 / 피벗 $100.00 (0.58% 남음) | 전일 ATR (20) % 3.2% | "
-    + "누적 $3,400만 · 같은 시점 평균 1.42배 · 하루 평균의 38% | 00:30 KST | "
+    + "KIS 부분 시세 누적 $3,400만 · 50일 같은 시점 평균 1.42배 · 50일 하루 평균의 38% | 00:30 KST | "
     + '<a href="https://gsr.example.chatgpt.site/?view=favorites&amp;id=x">GSR 차트</a>');
   const bare = formatAlert({ symbol: "ABC", price: 9.95, pivot: 10, atr: null, turnover: null, at: Date.UTC(2026, 11, 21, 15, 30) });
-  assert.equal(bare, "[피벗 임박] ABC | $9.95 / 피벗 $10.00 (0.50% 남음) | 전일 ATR (20) % 미확인 | 00:30 KST");
+  assert.equal(bare, "[피벗 임박] ABC | $9.95 / 피벗 $10.00 (0.50% 남음) | 전일 ATR (20) % 미확인 | KIS 부분 시세 거래량 미확인 | 00:30 KST");
   assert.equal(formatUsdKorean(1_234_000_000), "$12.3억");
   assert.equal(formatUsdKorean(5_000), "$5,000");
 });
@@ -488,4 +486,229 @@ test("turnover is complete only from a proven start across the open (#444)", () 
   const crossed = new TurnoverTracker({ connectedBeforeOpen: true });
   feed([pre, regular(1, 110, 10880), { ...straggler, tvol: 210 }, regular(2, 310, 30680)], crossed);
   assert.equal(crossed.sumValid, false, "1 between two 2s");
+});
+
+// Issue #495: gap-up alerts and volume updates, driven through Watcher.run() (the `watch` entry point) with a
+// fake KIS socket, a Site stand-in and a mocked clock.
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+async function live(t, { assets = [asset("RBRK", 100)], site = fakeSite(assets), start = open - 60_000, send, day = session,
+  history = null } = {}) {
+  const sockets = [];
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    constructor() { super(); this.readyState = 1; sockets.push(this); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  const originalSocket = globalThis.WebSocket, originalFetch = globalThis.fetch, originalLog = console.log;
+  globalThis.WebSocket = FakeSocket;
+  globalThis.fetch = async () => new Response('{"approval_key":"k"}');
+  console.log = () => {};
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start });
+  const sent = [];
+  const call = history ? async (method, path, body) => path.startsWith("turnover?") ? history : site.call(method, path, body) : site.call;
+  const watcher = new Watcher(day, call, send ?? (async text => (sent.push(text), true)));
+  const deadline = Date.parse(day.close);
+  let running = true;
+  const run = watcher.run(deadline).then(() => { running = false; });
+  t.after(async () => {
+    while (running) { t.mock.timers.tick(Math.max(1000, deadline - Date.now())); await flush(); }
+    await run;
+    Object.assign(globalThis, { WebSocket: originalSocket, fetch: originalFetch });
+    console.log = originalLog;
+  });
+  await flush();
+  const to = async at => {
+    while (Date.now() < at) {
+      t.mock.timers.tick(Math.min(1000, at - Date.now()));
+      const socket = sockets.at(-1), event = new Event("message");
+      event.data = '{"header":{"tr_id":"OTHER"}}';        // keeps the silent-socket reconnect away
+      socket.dispatchEvent(event);
+      await flush();
+    }
+  };
+  const feed = async (at, price, extra = {}, symbol = "RBRK") => {
+    await to(at);
+    const event = new Event("message");
+    event.data = frame([tick(at, price, { key: "DNAS" + symbol, ...extra })]);
+    sockets.at(-1).dispatchEvent(event);
+    await flush();
+  };
+  return { watcher, sent, site, assets, to, feed, sockets };
+}
+const minute = value => open + value * 60_000;
+const first = { evol: 100, tvol: 100, tamt: 10150 };      // a volume reset: the proven first regular trade
+const next = tvol => ({ evol: 100, tvol, tamt: 0 });
+
+test("a gap over the pivot on the proven first trade alerts once, also beyond +5%", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 101.5, first);
+  await run.feed(open + 3000, 99.5, next(200));
+  assert.equal(run.sent.length, 1);
+  assert.match(run.sent[0], /^\[피벗 갭상승\] RBRK \| 개장 0분 \| \$101\.50 \/ 피벗 \$100\.00 \(\+1\.50%\) \| .*KIS 부분 시세 누적 100주/);
+});
+
+for (const [name, price, extra, options] of [
+  ["exactly the pivot", 100, first, {}],
+  ["+6%", 106, first, {}],
+]) {
+  test("gap alert: first trade at " + name, async t => {
+    const run = await live(t, options);
+    await run.feed(open + 2000, price, extra);
+    assert.equal(run.sent.filter(text => text.startsWith("[피벗 갭상승]")).length, 1);
+  });
+}
+
+for (const [name, options, extra] of [
+  ["the previous close was above the pivot", { assets: [asset("RBRK", 90, { ref_close: 95 })] }, first],
+  ["the watcher started after the open", { start: open + 1000 }, first],
+  ["the first trade was missed", {}, { evol: 100, tvol: 900, tamt: 0 }],
+  ["the saved bars stop before the previous session", { assets: [asset("RBRK", 100, { bars: bars.slice(0, -1),
+    ref_date: bars.at(-2)[0], last_daily_date: bars.at(-2)[0] })] }, first],
+]) {
+  test("no gap alert when " + name, async t => {
+    const run = await live(t, options);
+    await run.feed(open + 2000, 101.5, extra);
+    assert.equal(run.sent.length, 0);
+  });
+}
+
+test("no gap alert after a rejected opening record, a late trade, a split price or a reconnect", async t => {
+  const assets = [asset("RBRK", 100), asset("LATE", 100), asset("SPLT", 100), asset("DOWN", 100)];
+  const run = await live(t, { assets });
+  await run.feed(open + 1000, 101, { mtyp: "1", ...first });             // rejected straggler comes first
+  await run.feed(open + 2000, 101, next(200));
+  await run.to(open + 40_000);
+  const stale = new Event("message");
+  stale.data = frame([tick(open + 1000, 101, { key: "DNASLATE", ...first })]);
+  run.sockets.at(-1).dispatchEvent(stale);
+  await run.feed(open + 41_000, 101, next(200), "LATE");
+  await run.feed(open + 42_000, 190, first, "SPLT");
+  run.watcher.connect();
+  await run.feed(open + 43_000, 101, first, "DOWN");
+  assert.equal(run.sent.length, 0);
+});
+
+test("a failed gap send is retried only within its minute", async t => {
+  let accept = false;
+  const texts = [];
+  const run = await live(t, { send: async text => accept ? (texts.push(text), true) : null });
+  await run.feed(open + 2000, 101, first);
+  accept = true;
+  await run.feed(open + 63_000, 101, next(200));
+  assert.equal(texts.length, 0);
+});
+
+test("updates at 5, 15, 30 and 60 minutes follow the -1% to +5% band and are never sent later", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5) - 2000, 105, next(200));      // +5%: inside
+  await run.to(minute(5) + 2000);
+  await run.feed(minute(15) - 2000, 105.01, next(300));  // out: skipped
+  await run.to(minute(15) + 5000);
+  await run.feed(minute(16), 101, next(400));            // back in: nothing for minute 15
+  await run.feed(minute(30) - 2000, 99, next(500));      // -1%: inside
+  await run.to(minute(30) + 2000);
+  await run.feed(minute(60) - 40_000, 101, next(600));   // too old at minute 60
+  await run.to(minute(62));
+  await run.feed(minute(62), 101, next(700));
+  assert.deepEqual(run.sent.map(text => text.split(" | ").slice(0, 2).join(" ")), [
+    "[피벗 임박] RBRK $99.50 / 피벗 $100.00 (0.50% 남음)",
+    "[거래량 업데이트] RBRK 개장 5분", "[거래량 업데이트] RBRK 개장 30분"]);
+  assert.match(run.sent[1], /\(\+5\.00%\).*누적 200주.*50일 비교 미확인\(완전 수집 0일\) · 당일 예상 미확인 · 통합 시장 거래량·배수 미확인/);
+});
+
+test("no updates for an alert after the first minute, or from a watcher that started late", async t => {
+  const run = await live(t);
+  await run.feed(open + 61_000, 99.5, next(900));
+  await run.feed(minute(5) - 1000, 100, next(1000));
+  await run.to(minute(5) + 2000);
+  assert.equal(run.sent.length, 1);
+});
+
+test("a late-started watcher sends no updates", async t => {
+  const run = await live(t, { start: open + 1000 });
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5) - 1000, 100, next(200));
+  await run.to(minute(5) + 2000);
+  assert.equal(run.sent.length, 1);
+});
+
+for (const [name, change] of [
+  ["changed", assets => { assets[0] = { ...assets[0], pivot: 101, confirmed_at: "2026-12-21 14:32:00" }; }],
+  ["deleted", assets => assets.splice(0)],
+]) {
+  test("a " + name + " pivot ends its updates", async t => {
+    const run = await live(t);
+    await run.feed(open + 2000, 99.5, first);
+    change(run.assets);
+    await run.feed(minute(5) - 1000, 100, next(200));
+    await run.to(minute(5) + 2000);
+    assert.equal(run.sent.length, 1);
+  });
+}
+
+test("a restarted watcher continues the updates once, without duplicates", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5) - 1000, 100, next(200));
+  await run.to(minute(5) + 2000);
+  assert.equal(run.sent.length, 2);
+  // A second runner on the same Site: it restores the marker, and the claims stop a second minute-5 update.
+  const texts = [];
+  const other = new Watcher(session, run.site.call, async text => (texts.push(text), true));
+  await other.refresh();
+  assert.equal(other.follow.size, 1);
+  other.latest.set(run.assets[0].id, { price: 100, at: Date.now() });
+  await other.followUps();
+  assert.equal(texts.length, 0);
+  await run.to(minute(15) - 1000);
+  other.latest.set(run.assets[0].id, { price: 100, at: Date.now() });
+  await run.to(minute(15));
+  await other.followUps();
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /^\[거래량 업데이트\] RBRK \| 개장 15분/);
+});
+
+test("a failed update send is retried within its minute only", async t => {
+  let fail = 0;
+  const texts = [];
+  const run = await live(t, { send: async text => text.startsWith("[거래량") && fail-- > 0 ? null : (texts.push(text), true) });
+  await run.feed(open + 2000, 99.5, first);
+  fail = 1;
+  await run.feed(minute(5) - 1000, 100, next(200));
+  await run.to(minute(5) + 5000);
+  assert.equal(texts.length, 2);
+  fail = 1000;
+  await run.feed(minute(15) - 1000, 100, next(300));
+  await run.to(minute(17));
+  fail = 0;
+  await run.feed(minute(17), 100, next(400));
+  assert.equal(texts.length, 2);
+});
+
+test("an early close keeps the four updates and projects nothing", async t => {
+  const early = { ...session, close: "2026-12-21T18:00:00Z" };
+  const run = await live(t, { day: early, history: [] });
+  await run.feed(open + 2000, 99.5, first);
+  for (const [index, value] of [5, 15, 30, 60].entries()) {
+    await run.feed(minute(value) - 1000, 100, next(200 + index * 100));
+    await run.to(minute(value) + 2000);
+  }
+  assert.equal(run.sent.length, 5);
+});
+
+test("the projection uses this feed's stored full days and needs 20 of them", () => {
+  const current = { usd: 2_000_000, source: "provider" };
+  const history = storedDays(index => (index + 1) * 10_000).filter(day => day.minutes.length === 390);
+  const project = (days, extra = {}) => turnoverComparisons({ current, shares: 1000, index: 38, session, history: days, ...extra });
+  const result = project(history.slice(0, 20));
+  assert.deepEqual(result.projection, { usd: 20_000_000, shares: 10_000, samples: 20, pct: null });
+  assert.equal(result.daily, null, "20 days are not a 50-day average");
+  assert.equal(project(history.slice(0, 19)).projection, null);
+  assert.equal(project(history, { current: { ...current, source: "estimate" } }).projection, null);
+  assert.equal(project(history, { session: { ...session, close: "2026-12-21T18:00:00Z" } }).projection, null);
+  const text = formatAlert({ symbol: "A", price: 100, pivot: 100, atr: null, turnover: result, at: open, kind: "update", minutes: 39 });
+  assert.match(text, /당일 예상\(추정, KIS 부분 시세\) 10,000주 · \$2,000만 · 과거 20일 같은 경과분 비중 중앙값 기준/);
 });

@@ -103,6 +103,12 @@ sqlite.prepare("UPDATE alert_log SET claimed_at = 0 WHERE alert_key = ?").run(st
 assert.deepEqual((await call("claim", "POST", { key: stale })).body, { claimed: true }, "an abandoned claim is taken over");
 assert.equal((await call("claim", "POST", { key: "<script>" })).status, 400);
 
+// Volume-update and opening-marker keys (issue #495) fit the deployed key rule and are claimed separately.
+for (const suffix of [":m5", ":m60", ":open:100.25:20261221143200"]) {
+  assert.deepEqual((await call("claim", "POST", { key: key + suffix })).body, { claimed: true });
+  assert.deepEqual((await call("claim", "POST", { key: key + suffix })).body, { claimed: false });
+}
+
 // Turnover by elapsed minute: saved and read back; invalid records are refused.
 const minutes = [1000, 2500, null, 4000];
 assert.equal((await call("turnover", "PUT", { asset_id: us, us_date: "2026-12-18", source: "provider", complete: false,
