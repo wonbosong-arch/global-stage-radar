@@ -435,7 +435,7 @@ function volumeText(turnover, update) {
   if (!cumulative || !finite(cumulative.usd) || cumulative.usd <= 0) return "KIS 부분 시세 거래량 미확인";
   const flow = ["KIS 부분 시세 " + (update ? "개장 " + update + "분 마감 기준 " : "") + "누적 " + (finite(turnover.shares) ? formatShares(turnover.shares) + " · " : "")
     + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : "")];
-  if (turnover.sameTime) flow.push("50일 같은 시점 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
+  if (turnover.sameTime) flow.push("50일 같은 시점" + (turnover.sameTime.minutes ? "(개장 " + turnover.sameTime.minutes + "분 마감)" : "") + " 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
   if (turnover.daily) flow.push("50일 하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
   if (!turnover.sameTime && !turnover.daily) flow.push("50일 비교 미확인(완전 수집 " + (turnover.days ?? 0) + "일)");
   if (update) {

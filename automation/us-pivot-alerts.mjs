@@ -23,6 +23,10 @@ const PROOF_MS = 122_000;
 const PROBE_MS = 90_000;
 // Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
 export const TURNOVER_SINCE = "2026-12-24";
+// One volume sample rule for today and for history: the cumulative value of the trades stamped before an elapsed
+// minute closed and received within this time after it. Stored days carry the rule's name; others are not compared.
+export const SAMPLE_GRACE_MS = 5_000;
+export const SAMPLE_RULE = "close+5s";
 // Public large caps, subscribed only while the watch list leaves room: a reception sample that reveals no favorite.
 export const SAMPLE_KEYS = ["DNASAAPL", "DNASMSFT", "DNASNVDA"];
 const REPORT_MINUTES = [1, 3, 5, 15, 30, 60, 120];   // GitHub keeps ten notices per step
@@ -160,13 +164,12 @@ export class Watcher {
     this.send = send;
     this.assets = new Map();        // tr key -> watched asset
     this.trackers = new Map();      // asset id -> TurnoverTracker
-    this.minutes = new Map();       // asset id -> { values, source }
+    this.minutes = new Map();       // asset id -> { values, source, frozen }
     this.history = new Map();       // asset id -> stored previous days
     this.done = new Set();          // asset ids alerted (or claimed elsewhere) today
     this.blocked = new Set();       // asset ids on another price basis today
     this.pending = new Set();
     this.subscribed = new Set();
-    this.fresh = new Map();         // asset id -> receive time of its last accepted regular trade
     this.latest = new Map();        // asset id -> { price, at } of its latest accepted trade
     this.armed = new Set();         // tr keys subscribed before the open on the current connection
     this.opened = new Set();        // asset ids whose first regular-session record has passed
@@ -175,6 +178,9 @@ export class Watcher {
     this.restored = new Set();      // asset ids looked up for an alert at the open of an earlier run
     this.proofs = new Map();        // asset id -> when an unreadable opening marker is looked at again
     this.marks = new Map();         // asset id -> cumulative volume by the elapsed minute of its trades
+    this.nextMinute = 0;            // the first elapsed minute not yet stored
+    this.link = 0;                  // counts connections: a sample never bridges a reconnect
+    this.refreshing = Promise.resolve();
     this.openings = {};             // counts of how the first regular-session record of each asset was judged
     this.reading = null;            // the watch list request in flight
     this.checkpoint = null;         // the checkpoint whose watch list has been re-read
@@ -189,7 +195,13 @@ export class Watcher {
     this.lastMessage = Date.now();
   }
 
-  async refresh() {
+  // One at a time: two overlapping marker lookups would read each other's claim as a sent alert.
+  refresh() {
+    this.refreshing = this.refreshing.catch(() => {}).then(() => this.reload());
+    return this.refreshing;
+  }
+
+  async reload() {
     const { assets } = await this.call("GET", "watch");
     const { watch, omitted, excluded } = selectWatch(assets, this.session);
     const next = new Map(watch.map(asset => [trKey(asset.exchange, asset.symbol), asset]));
@@ -278,12 +290,15 @@ export class Watcher {
       for (const asset of chunk) {
         const own = days.filter(day => day.asset_id === asset.id);
         const today = own.find(day => day.us_date === this.session.date);
-        this.history.set(asset.id, own.filter(day => day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
+        this.history.set(asset.id, own.filter(day => day.base?.sample === SAMPLE_RULE
+          && day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
         if (!this.trackers.has(asset.id)) {
           this.trackers.set(asset.id, new TurnoverTracker({ connectedBeforeOpen: this.connectedBeforeOpen, saved: today }));
           const length = sessionMinutes(this.session);
-          const values = today?.minutes?.length === length ? today.minutes : Array(length).fill(null);
-          this.minutes.set(asset.id, { values, source: today?.source ?? null, dirty: false });
+          // A day already stored under another sample rule is kept as it is, never mixed or overwritten.
+          const frozen = Boolean(today) && today.base?.sample !== SAMPLE_RULE;
+          const values = !frozen && today?.minutes?.length === length ? today.minutes : Array(length).fill(null);
+          this.minutes.set(asset.id, { values, source: frozen ? null : today?.source ?? null, frozen, dirty: false });
         }
       }
     }
@@ -317,6 +332,7 @@ export class Watcher {
   connect() {
     this.subscribed.clear();
     this.armed.clear();             // trades may have been missed: only a new pre-open subscription counts
+    this.link++;
     const socket = new WebSocket(KIS_WS);
     this.socket = socket;
     this.lastMessage = Date.now();
@@ -381,7 +397,6 @@ export class Watcher {
       }
       if (issues.length) continue;
       this.counts.valid++;
-      this.fresh.set(asset.id, now);
       const at = tickTime(tick);
       if (!(this.latest.get(asset.id)?.at > at)) this.latest.set(asset.id, { price: tick.last, at });
       if (this.done.has(asset.id) || this.blocked.has(asset.id) || this.pending.has(asset.id)) continue;
@@ -403,31 +418,45 @@ export class Watcher {
     }
   }
 
-  // Keeps the cumulative volume as of each elapsed minute, so an update compares a closed minute with history.
+  // Keeps the cumulative volume by the elapsed minute of the trade, however late in the grace time it arrives.
   mark(id, at) {
     const index = minuteIndex(this.session, at), tracker = this.trackers.get(id);
     if (index === null || !tracker?.seenRegular) return;
+    if (Date.now() >= Date.parse(this.session.open) + (index + 1) * 60_000 + SAMPLE_GRACE_MS) return;
     const marks = this.marks.get(id) ?? [];
-    if (index < marks.length - 1) return;       // a late record never rewrites an earlier minute
-    marks[index] = { current: tracker.current(), shares: tracker.shares(), at };
     this.marks.set(id, marks);
+    // After a trade of a later minute the running total no longer describes this one.
+    if (index < marks.length - 1) marks[index] = { incomplete: true };
+    else if (!(marks[index]?.tvol > tracker.tvol)) {
+      marks[index] = { current: tracker.current(), shares: tracker.shares(), tvol: tracker.tvol, at, link: this.link };
+    }
   }
 
-  // The volume at the close of elapsed minute `minutes`; unknown without a trade in its last two minutes.
-  closedVolume(id, minutes) {
-    const end = Date.parse(this.session.open) + minutes * 60_000;
-    const mark = this.marks.get(id)?.slice(0, minutes).findLast(Boolean);
-    return mark && end - mark.at <= SILENCE_MS ? mark : null;
+  // The volume at the close of elapsed minute index + 1, for today's message and the stored history alike:
+  // null before its grace time has passed, without a trade in its last two minutes, or when the connection
+  // was replaced or not heard from since the close.
+  minuteSample(id, index, now) {
+    const end = Date.parse(this.session.open) + (index + 1) * 60_000;
+    if (now < end + SAMPLE_GRACE_MS || this.lastMessage < end) return null;
+    const mark = this.marks.get(id)?.slice(0, index + 1).findLast(Boolean);
+    return mark?.current && mark.link === this.link && end - mark.at <= SILENCE_MS ? mark : null;
   }
 
+  // An update compares its checkpoint minute. A first alert shows the volume up to now, and compares the same
+  // time of earlier days only at the last closed minute.
   message(asset, price, at, now, extra) {
     const update = extra.kind === "update";
     const tracker = this.trackers.get(asset.id);
-    const volume = update ? this.closedVolume(asset.id, extra.minutes)
-      : { current: tracker?.current(), shares: tracker?.shares() };
-    const turnover = turnoverComparisons({ current: volume?.current, shares: volume?.shares ?? null,
-      index: update ? extra.minutes - 1 : minuteIndex(this.session, now),
-      session: this.session, history: this.history.get(asset.id) });
+    const minutes = update ? extra.minutes
+      : Math.floor((now - SAMPLE_GRACE_MS - Date.parse(this.session.open)) / 60_000);
+    const closed = minutes >= 1 ? this.minuteSample(asset.id, minutes - 1, now) : null;
+    const compare = (volume, index) => turnoverComparisons({ current: volume?.current, shares: volume?.shares ?? null,
+      index, session: this.session, history: this.history.get(asset.id) });
+    let turnover = compare(closed, minutes - 1);
+    if (!update) {
+      const sameTime = turnover.sameTime && { ...turnover.sameTime, minutes };
+      turnover = { ...compare({ current: tracker?.current(), shares: tracker?.shares() }, null), sameTime };
+    }
     return formatAlert({ symbol: asset.symbol, price, pivot: asset.pivot, atr: asset.atr, turnover, at,
       chartUrl: chartLink(env.RADAR_SITE_URL, asset.id), ...extra });
   }
@@ -478,13 +507,14 @@ export class Watcher {
     }
   }
 
-  // Volume updates 5, 15, 30 and 60 minutes after the open. Each is decided once, on a trade no older than
+  // Volume updates 5, 15, 30 and 60 minutes after the open, once the checkpoint minute's sample is complete
+  // (SAMPLE_GRACE_MS later). Each is decided once, on a trade no older than
   // 30 seconds, after re-reading the confirmed pivots; a missed or out-of-band one is never sent later.
   async followUps() {
     const open = Date.parse(this.session.open), close = Date.parse(this.session.close);
     const minutes = FOLLOW_UP_MINUTES.find(value => {
       const since = Date.now() - open - value * 60_000;
-      return since >= 0 && since < CHECKPOINT_WINDOW_MS;
+      return since >= SAMPLE_GRACE_MS && since < CHECKPOINT_WINDOW_MS;
     });
     if (!minutes || Date.now() >= close || ![...this.follow.values()].some(state => !state.done.has(minutes))) return;
     const until = Math.min(open + minutes * 60_000 + CHECKPOINT_WINDOW_MS, close);
@@ -534,17 +564,21 @@ export class Watcher {
     else await this.call("POST", "release", { key });
   }
 
+  // Stores each closed minute once, from the same samples the messages use.
   record(now) {
-    const index = minuteIndex(this.session, now);
-    if (index === null) return;
-    for (const asset of this.assets.values()) {
-      const value = this.trackers.get(asset.id)?.current();
-      const day = this.minutes.get(asset.id);
-      // Without a recent accepted trade the minute stays missing instead of repeating an old total.
-      if (!value || !day || !(now - this.fresh.get(asset.id) <= SILENCE_MS)) continue;
-      day.values[index] = value.usd;
-      day.source = worseSource(day.source, value.source);
-      day.dirty = true;
+    const open = Date.parse(this.session.open);
+    for (; this.nextMinute < sessionMinutes(this.session); this.nextMinute++) {
+      const end = open + (this.nextMinute + 1) * 60_000;
+      // Waits to hear from the connection again: silence alone must not pass as a quiet minute.
+      if (now < end + SAMPLE_GRACE_MS || this.lastMessage < end) return;
+      for (const asset of this.assets.values()) {
+        const sample = this.minuteSample(asset.id, this.nextMinute, now);
+        const day = this.minutes.get(asset.id);
+        if (!sample || !day || day.frozen) continue;
+        day.values[this.nextMinute] = sample.current.usd;
+        day.source = worseSource(day.source, sample.current.source);
+        day.dirty = true;
+      }
     }
   }
 
@@ -554,7 +588,8 @@ export class Watcher {
       if (!day?.dirty || !day.source) continue;
       const tracker = this.trackers.get(asset.id);
       await this.call("PUT", "turnover", { asset_id: asset.id, us_date: this.session.date, source: day.source,
-        complete: day.values.every(value => value !== null), minutes: day.values, base: tracker?.base ?? null })
+        complete: day.values.every(value => value !== null), minutes: day.values,
+        base: tracker?.base ? { ...tracker.base, sample: SAMPLE_RULE } : null })
         .then(() => { day.dirty = false; }, () => warning("Turnover progress could not be saved."));
     }
   }
@@ -623,7 +658,7 @@ export class Watcher {
         await this.save();
       }
     }
-    this.record(Math.min(Date.now(), Date.parse(this.session.close) - 1));
+    this.record(Date.now());
     await this.save();
     this.socket?.close();
   }

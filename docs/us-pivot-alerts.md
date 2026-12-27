@@ -50,8 +50,7 @@ stamped before the open. Any rejected record inside regular hours (another
 `MTYP`, delayed, future, conflicting or unreadable time, bad price) or a late
 regular trade marks a gap. The sum of trades and the provider baseline count
 only from a proven start: a volume reset at the first regular trade, or a
-continuation of the pre-market volume. A stored minute needs an accepted trade of that asset within the
-last two minutes; otherwise it stays missing.
+continuation of the pre-market volume.
 
 ### Gap-up alert
 
@@ -90,11 +89,10 @@ and early closes).
   checkpoint is never reopened. Without a current trade or after a failed send it
   is retried for one minute, then dropped. Nothing is sent later or after the
   close.
-- Volume in an update is the cumulative value at the close of that elapsed
-  minute (`개장 5분 마감 기준`: trades stamped before 09:35 New York), not at the
-  sending time, so it matches the stored values of earlier days. Without a trade
-  in the last two minutes of it, or after a restart past it, it is `미확인`. The
-  price and time are those of the latest trade.
+- Volume in an update is the minute sample of the checkpoint (see Volume and
+  turnover; `개장 5분 마감 기준`), the same rule as the stored days, so an update
+  is sent from 5 seconds after the checkpoint. After a restart past it, it is
+  `미확인`. The price and time are those of the latest trade.
 - The confirmed pivots are read again first. A changed, re-confirmed or removed
   pivot, or an asset no longer watched, ends the updates.
 - Each update is claimed as `pivot:<US date>:<asset>:m<minutes>`. The alert at
@@ -199,8 +197,32 @@ Comparisons use only days this watcher stored from the same feed:
   from the turnover curve and is not stored. A multiple of the consolidated
   volume is always `미확인`.
 
+#### Minute sample
+
 The watcher stores each watched asset's cumulative turnover by elapsed minute
-in D1 `pivot_turnover`.
+in D1 `pivot_turnover`. Today's value in a message and the stored values follow
+one rule:
+
+- A minute's sample is the cumulative value of the trades **stamped** before
+  that minute closed and received within 5 seconds after it. A trade stamped
+  09:34:59 and received at 09:35:02 belongs to minute 5. A later arrival does
+  not rewrite the closed minute.
+- It is missing, never filled in, without a trade in the minute's last two
+  minutes, when the connection was replaced since that trade or has not been
+  heard from since the close, or when the minute's trade arrived after a trade
+  of a later minute.
+
+Where each message stands:
+
+| Message | Cumulative shares and turnover | `50일 같은 시점` |
+| --- | --- | --- |
+| `[피벗 임박]`, `[피벗 갭상승]` | up to the sending time (minute in progress) | last closed minute, labelled `(개장 N분 마감)`; `미확인` in the first minute |
+| `[거래량 업데이트]` | closed 5, 15, 30 or 60 minutes | the same closed minute |
+
+Rule boundary: each row saved under this rule carries `sample: "close+5s"` in
+`base`. Rows without it (collected by wall-clock minute) stay in D1 but enter
+no comparison, so the 20- and 50-day counts start again. A current day already
+saved without it is left unchanged and not collected under the new rule.
 
 ## Operation
 

@@ -6,7 +6,7 @@ import {
   TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape, tapeReport, tickTime,
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
-import { SAMPLE_KEYS, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
+import { SAMPLE_KEYS, SAMPLE_RULE, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -359,18 +359,21 @@ test("delayed trades never become today's turnover, and a silent asset leaves th
     await watcher.refresh();
     const id = "us-research/NAS:RBRK", values = () => watcher.minutes.get(id).values;
     watcher.receive(frame([tick(at - 40_000, 99, { evol: 100, tvol: 100, tamt: 9900 })]));
-    watcher.record(at);
+    watcher.record(at + 5000);
     assert.equal(watcher.trackers.get(id).current(), null, "a delayed trade adds nothing and hides the start");
-    assert.equal(values()[1], null);
+    assert.equal(values()[0], null);
     watcher.receive(frame([tick(at - 500, 99, { evol: 50, tvol: 150, tamt: 14850 })]));
     assert.equal(watcher.trackers.get(id).current(), null);
     const complete = new Watcher(session, fakeSite([asset("RBRK", 200)]).call, async () => true);
     complete.connectedBeforeOpen = true;
     await complete.refresh();
     complete.receive(frame([tick(at - 500, 99, { evol: 100, tvol: 100, tamt: 9900 })]));
+    at += 5000;
+    complete.lastMessage = at;
     complete.record(at);
-    assert.equal(complete.minutes.get(id).values[1], 9900);
-    at += 180_000;
+    assert.equal(complete.minutes.get(id).values[0], 9900);
+    at += 175_000;
+    complete.lastMessage = at;
     complete.record(at);
     assert.equal(complete.minutes.get(id).values[4], null, "no accepted trade for over two minutes");
     assert.equal(complete.reliable(), true);
@@ -419,7 +422,8 @@ test("MTYP as KIS sends it: 2 is the regular session, 1 pre-market, 3 after-hour
 });
 
 test("turnover stored while MTYP was read the wrong way round is not compared against", async () => {
-  const stored = ["2026-12-23", TURNOVER_SINCE, "2026-12-28"].map(us_date => ({ asset_id: "us-research/NAS:RBRK", us_date }));
+  const stored = ["2026-12-23", TURNOVER_SINCE, "2026-12-28"].map(us_date => ({ asset_id: "us-research/NAS:RBRK", us_date,
+    base: { sample: SAMPLE_RULE } }));
   const site = fakeSite([asset("RBRK", 100)]);
   const call = async (method, path, body) => path.startsWith("turnover?") ? stored : site.call(method, path, body);
   const watcher = new Watcher({ ...session, date: "2026-12-29", previous: [{ date: "2026-12-28" }] }, call, async () => true);
@@ -613,12 +617,12 @@ test("updates at 5, 15, 30 and 60 minutes follow the -1% to +5% band and are nev
   const run = await live(t);
   await run.feed(open + 2000, 99.5, first);
   await run.feed(minute(5) - 2000, 105, next(200));      // +5%: inside
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   await run.feed(minute(15) - 2000, 105.01, next(300));  // out: skipped
-  await run.to(minute(15) + 5000);
+  await run.to(minute(15) + 8000);
   await run.feed(minute(16), 101, next(400));            // back in: nothing for minute 15
   await run.feed(minute(30) - 2000, 99, next(500));      // -1%: inside
-  await run.to(minute(30) + 2000);
+  await run.to(minute(30) + 7000);
   await run.feed(minute(60) - 40_000, 101, next(600));   // too old at minute 60
   await run.to(minute(62));
   await run.feed(minute(62), 101, next(700));
@@ -632,7 +636,7 @@ test("no updates for an alert after the first minute, or from a watcher that sta
   const run = await live(t);
   await run.feed(open + 61_000, 99.5, next(900));
   await run.feed(minute(5) - 1000, 100, next(1000));
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   assert.equal(run.sent.length, 1);
 });
 
@@ -640,7 +644,7 @@ test("a late-started watcher sends no updates", async t => {
   const run = await live(t, { start: open + 1000 });
   await run.feed(open + 2000, 99.5, first);
   await run.feed(minute(5) - 1000, 100, next(200));
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   assert.equal(run.sent.length, 1);
 });
 
@@ -653,7 +657,7 @@ for (const [name, change] of [
     await run.feed(open + 2000, 99.5, first);
     change(run.assets);
     await run.feed(minute(5) - 1000, 100, next(200));
-    await run.to(minute(5) + 2000);
+    await run.to(minute(5) + 7000);
     assert.equal(run.sent.length, 1);
   });
 }
@@ -662,7 +666,7 @@ test("a restarted watcher continues the updates once, without duplicates", async
   const run = await live(t);
   await run.feed(open + 2000, 99.5, first);
   await run.feed(minute(5) - 1000, 100, next(200));
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   assert.equal(run.sent.length, 2);
   // A second runner on the same Site: it restores the marker, and the claims stop a second minute-5 update.
   const texts = [];
@@ -677,7 +681,7 @@ test("a restarted watcher continues the updates once, without duplicates", async
   assert.equal(texts.length, 0);
   await run.to(minute(15) - 1000);
   other.latest.set(run.assets[0].id, { price: 100, at: Date.now() });
-  await run.to(minute(15));
+  await run.to(minute(15) + 5000);
   await other.followUps();
   assert.equal(texts.length, 1);
   assert.match(texts[0], /^\[거래량 업데이트\] RBRK \| 개장 15분/);
@@ -690,7 +694,7 @@ test("a failed update send is retried within its minute only", async t => {
   await run.feed(open + 2000, 99.5, first);
   fail = 1;
   await run.feed(minute(5) - 1000, 100, next(200));
-  await run.to(minute(5) + 5000);
+  await run.to(minute(5) + 10_000);
   assert.equal(texts.length, 2);
   fail = 1000;
   await run.feed(minute(15) - 1000, 100, next(300));
@@ -706,7 +710,7 @@ test("an early close keeps the four updates and projects nothing", async t => {
   await run.feed(open + 2000, 99.5, first);
   for (const [index, value] of [5, 15, 30, 60].entries()) {
     await run.feed(minute(value) - 1000, 100, next(200 + index * 100));
-    await run.to(minute(value) + 2000);
+    await run.to(minute(value) + 7000);
   }
   assert.equal(run.sent.length, 5);
 });
@@ -754,8 +758,8 @@ for (const [name, move] of Object.entries(moves)) {
     run = await live(t, { assets, site: slowClaim(assets, key => key.endsWith(":m5"), () => move(run)) });
     await run.feed(open + 2000, 99.5, first);
     await run.feed(minute(5) - 1000, 100, next(200));
-    await run.to(minute(5) + 3000);
-    if (name === "leaves the band") await run.feed(minute(5) + 5000, 100, next(1000));   // back in: already decided
+    await run.to(minute(5) + 8000);
+    if (name === "leaves the band") await run.feed(minute(5) + 10_000, 100, next(1000));   // back in: already decided
     await run.to(minute(6) + 2000);
     assert.equal(run.sent.length, 1);
   });
@@ -781,7 +785,7 @@ for (const [name, move] of Object.entries(moves)) {
     await run.feed(open + 2000, 99.5, first);
     limited = true;
     await run.feed(minute(5) - 1000, 100, next(200));
-    await run.to(minute(5) + 1500);
+    await run.to(minute(5) + 6500);
     assert.equal(attempts.length, 2, "one update attempt was made");
     limited = false;
     await move(run);
@@ -801,8 +805,8 @@ test("a 429 retry rewrites the message with the current price", async t => {
   await run.feed(open + 2000, 99.5, first);
   limit = 1;
   await run.feed(minute(5) - 1000, 101, next(200));
-  await run.to(minute(5) + 1500);
-  await run.feed(minute(5) + 2000, 102, next(300));
+  await run.to(minute(5) + 6500);
+  await run.feed(minute(5) + 7000, 102, next(300));
   await run.to(minute(6) + 2000);
   assert.equal(attempts.length, 3);
   assert.match(attempts[1], /\$101\.00/);
@@ -840,7 +844,7 @@ test("an update shows no volume without a trade in the last two minutes of its c
   const run = await live(t);
   await run.feed(open + 2000, 99.5, first);
   await run.feed(minute(5), 100, next(200));           // belongs to the sixth minute
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   assert.match(run.sent[1], /KIS 부분 시세 거래량 미확인/);
 });
 
@@ -905,7 +909,7 @@ test("the watch loop finishes an opening-marker lookup on time", async t => {
   await run.to(open + 214_000);
   assert.equal(run.watcher.follow.size, 1);
   await run.feed(minute(5) - 1000, 100, next(900));
-  await run.to(minute(5) + 2000);
+  await run.to(minute(5) + 7000);
   assert.equal(run.sent.length, 1);
   assert.match(run.sent[0], /개장 5분/);
 });
@@ -930,3 +934,111 @@ test("how each opening record was judged is counted without symbols or prices", 
   assert.deepEqual(run.watcher.openings, { proven: 1, pre_market_code: 1, unproven_volume: 1 });
   assert.match(run.watcher.report(), /"openings":\{"proven":1,"pre_market_code":1,"unproven_volume":1\}/);
 });
+
+// Issue #500: today's volume and the stored history follow one sample rule, by trade time.
+const RBRK = "us-research/NAS:RBRK";
+
+test("a trade stamped before the close and received after it counts in that minute, today and in history", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);                                // usd 10,150
+  await run.to(minute(5) + 2000);
+  const late = new Event("message");                                      // stamped 09:34:59, received 09:35:02
+  late.data = frame([tick(minute(5) - 1000, 100, { evol: 100, tvol: 200, tamt: 20150 })]);
+  run.sockets.at(-1).dispatchEvent(late);
+  await flush();
+  await run.to(minute(5) + 7000);
+  assert.match(run.sent[1], /개장 5분 마감 기준 누적 200주 · \$2만/);
+  const { values } = run.watcher.minutes.get(RBRK);
+  assert.equal(values[4], 19950, "the stored minute is the one the message showed");
+  assert.equal(values[5], null, "not stored before its own minute has closed");
+});
+
+test("a trade after the grace time or out of minute order never fills a closed minute", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 99.5, first);
+  await run.to(minute(1) + 6000);
+  const receive = async (at, tvol, tamt) => {
+    const event = new Event("message");
+    event.data = frame([tick(at, 99.5, { evol: 100, tvol, tamt })]);
+    run.sockets.at(-1).dispatchEvent(event);
+    await flush();
+  };
+  await receive(minute(1) - 1000, 200, 20100);                            // 7 seconds late
+  assert.equal(run.watcher.minutes.get(RBRK).values[0], 9950);
+  await run.feed(minute(3) + 1000, 99.5, { evol: 100, tvol: 300, tamt: 30050 });
+  await receive(minute(3) - 1000, 400, 40000);                            // minute 3 after a trade of minute 4
+  await run.to(minute(4) + 7000);
+  assert.equal(run.watcher.minutes.get(RBRK).values[2], null);
+  assert.equal(run.watcher.minutes.get(RBRK).values[3], 29850);
+});
+
+test("a minute is not stored across a reconnect or a silent connection", async t => {
+  const realNow = Date.now;
+  let at = open + 2000;
+  Date.now = () => at;
+  t.after(() => { Date.now = realNow; });
+  const watcher = new Watcher(session, fakeSite([asset("RBRK", 200)]).call, async () => true);
+  watcher.connectedBeforeOpen = true;
+  await watcher.refresh();
+  const trade = () => watcher.receive(frame([tick(at - 500, 99, first)]));
+  trade();
+  at = minute(1) + 5000;
+  watcher.record(at);                                                     // nothing heard since the close
+  assert.equal(watcher.minutes.get(RBRK).values[0], null);
+  watcher.link++;                                                         // reconnected
+  watcher.lastMessage = at;
+  watcher.record(at);
+  assert.equal(watcher.minutes.get(RBRK).values[0], null);
+});
+
+test("stored days of another sample rule are neither compared nor overwritten", async () => {
+  const day = (us_date, base) => ({ asset_id: RBRK, us_date, source: "provider", minutes: Array(390).fill(1), base });
+  const saved = [day("2026-12-24", { tamt: 0, tvol: 0 }), day("2026-12-28", { sample: SAMPLE_RULE }), day("2026-12-29", { tamt: 0, tvol: 0 })];
+  const puts = [];
+  const site = fakeSite([asset("RBRK", 100)]);
+  const call = async (method, path, body) => path.startsWith("turnover?") ? saved
+    : path === "turnover" ? puts.push(body) : site.call(method, path, body);
+  const watcher = new Watcher({ ...session, date: "2026-12-29", previous: [{ date: "2026-12-28" }] }, call, async () => true);
+  await watcher.loadTurnover([asset("RBRK", 100)]);
+  assert.deepEqual(watcher.history.get(RBRK).map(item => item.us_date), ["2026-12-28"]);
+  assert.equal(watcher.minutes.get(RBRK).frozen, true);
+  watcher.assets.set("DNASRBRK", asset("RBRK", 100));
+  watcher.minutes.get(RBRK).dirty = true;
+  watcher.minutes.get(RBRK).source = null;
+  await watcher.save();
+  assert.equal(puts.length, 0);
+});
+
+test("a first alert compares the same time only at the last closed minute", async t => {
+  const history = previous.map(item => ({ asset_id: RBRK, us_date: item.date, source: "provider", complete: true,
+    base: { sample: SAMPLE_RULE }, minutes: Array.from({ length: item.early ? 210 : 390 }, (_, index) => (index + 1) * 10_000) }));
+  const run = await live(t, { history: [] });
+  run.watcher.history.set(RBRK, history);                                 // synthetic dates before the boundary
+  await run.feed(open + 2000, 98, first);
+  await run.feed(minute(2) - 1000, 98, { evol: 100, tvol: 200, tamt: 20000 });
+  await run.feed(minute(2) + 30_000, 99.5, { evol: 100, tvol: 300, tamt: 60000 });
+  assert.match(run.sent[0], /누적 300주 · \$3만 · 50일 같은 시점\(개장 2분 마감\) 평균 0\.98배 · 50일 하루 평균의 1%/);
+});
+
+// Overlapping refreshes must not read each other's claim as a sent alert.
+for (const [name, marker, expected] of [["unsent", "claimed", 0], ["sent", "sent", 1]]) {
+  test("concurrent refreshes restore a " + name + " marker correctly", async t => {
+    const run = await restarted(t, marker);
+    await run.refresh(open + 90_000);
+    const call = run.watcher.call, gates = [];
+    run.watcher.call = async (method, path, body) => {                    // claim and release answer late
+      const answer = await call(method, path, body);
+      if (path === "claim" || path === "release") await new Promise(resolve => gates.push(resolve));
+      return answer;
+    };
+    t.mock.timers.setTime(open + 212_000);                                // the lease of the unsent claim is over
+    const both = Promise.all([run.watcher.refresh(), run.watcher.refresh()]);
+    for (let i = 0; i < 10; i++) {
+      await flush();
+      gates.splice(0).forEach(resolve => resolve());
+    }
+    await both;
+    assert.equal(run.watcher.follow.size, expected);
+    assert.equal(run.watcher.proofs.size, 0);
+  });
+}
