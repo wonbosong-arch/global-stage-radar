@@ -521,7 +521,8 @@
       const b = store.broker ?? {}, off = !state.settings.broker_sync || b.state === "unconfigured";
       node.append(box("empty", el("h2", "", "보유 종목"), el("p", "", core.brokerOn(state) ? "메리츠에 보유 종목이 없습니다."
         : b.loading ? "메리츠에서 보유 종목을 가져오고 있습니다." : off ? "아직 보유 종목이 없습니다. 기록 화면에서 초기 보유나 거래를 넣으면 여기에 나옵니다." : "메리츠 잔고를 가져오면 보유 종목이 여기에 나옵니다."),
-      b.loading ? null : box("actions", off || b.error ? null : syncButton("btn primary"), core.brokerOn(state) ? null : app.button("기록 화면 열기", () => app.openView("records"), { class: "btn" }))));
+      b.loading ? null : box("actions", off || b.error ? null : syncButton("btn primary"), core.brokerOn(state) ? null : app.button("기록 화면 열기", () => app.openView("records"), { class: "btn" })),
+        value.cash.length || value.total_usd !== 0 ? totalLine(value) : null));
       if (value.total_usd !== 0) node.append(performanceSection(state, record), brokerCompare(value));
       return node;
     }
@@ -610,6 +611,10 @@
   const leftText = row => row.risk.errors.length ? "보유량 초과" : uncovered(row) > 0 ? shareText(uncovered(row), row.qty) + " 미설정" : "";
   const totalLoss = (row, value) => row.risk.errors.length ? "배정 오류" : row.risk.loss > 0 ? lossText(row, value, row.risk.loss) : "손절 없음";
 
+  // Stocks as a share of the whole account (cash included); never 0 in place of a figure that cannot be stated.
+  const equityTotal = value => twoLines(usd(value.equity_usd), value.complete && finite(value.equity_pct) ? plain(value.equity_pct) : "미확인");
+  const totalLine = value => box("holding-total", el("b", "", "합계"), equityTotal(value));
+
   function holdingTable(value, chosen) {
     const section = el("section", "hold", null, { "aria-label": "보유 종목" });
     const tableNode = el("table", "t", null, { "aria-label": "보유 종목" });
@@ -632,7 +637,9 @@
       tbody.append(tr);
     }
     const gains = value.rows.reduce((sum, row) => sum + (row.gain_usd ?? 0), 0);
-    foot.append(el("th", "", "합계", { scope: "row" }), el("td", "", usd(value.equity_usd)), el("td", toneOf(gains), signedUsd(gains).replace("$", "")),
+    const equity = app.el("td");
+    equity.append(equityTotal(value));
+    foot.append(el("th", "", "합계", { scope: "row" }), equity, el("td", toneOf(gains), signedUsd(gains).replace("$", "")),
       el("td", "", "", { colspan: "4" }), el("td", "risk", value.rows.every(row => uncovered(row) >= row.qty) ? "—" : ui.risk === "pct" ? "−" + (value.risk_pct ?? 0).toFixed(2) + "%" : usd(-value.risk_usd)));
     tfoot.append(foot);
     tableNode.append(thead, tbody, tfoot);
@@ -670,6 +677,7 @@
       }
       section.append(item);
     }
+    section.append(totalLine(value));
     return section;
   }
 
