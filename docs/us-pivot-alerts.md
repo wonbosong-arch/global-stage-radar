@@ -68,13 +68,17 @@ from the first trade. A rejected opening record, a missed pre-market value or a
 reconnect therefore suppresses the gap alert.
 
 Opening stragglers: the free feed still marks some records stamped just after
-the open as pre-market (`MTYP` 1, #444). Such a record is not a regular trade.
-It moves the pre-market baseline instead of marking a gap only when it is within
+the open as pre-market (`MTYP` 1, #444). Such a record is not proven to be a
+regular trade, nor a pre-market one: no provider definition says which. It moves the pre-market baseline instead of marking a gap only when it is within
 the first minute, passes every other check, the asset was subscribed before the
 open, and its cumulative volume equals the previous pre-market value plus its own
 volume. The first regular trade must then continue from it. The gap alert also
 needs every such record to be at or above the pivot, so the opening is at or
-above it whichever record was the real first trade. Without that evidence
+above it whichever record was the real first trade. That settles the price, not
+the volume: the day's volume and turnover are then **partial** (they may miss the
+record). Messages say `(부분: 개장 첫 체결 미확정)` and compare nothing with
+earlier days; the stored day keeps `partial: true` in `base` across restarts, is
+never complete and never enters an average. Without the continuity evidence
 (a missing pre-market value, a break in the volume) nothing is sent. The
 reception report counts, without symbols or prices, how each watched asset's
 first regular-session record was judged, in `openings`: `proven`,
@@ -190,7 +194,8 @@ If the start of the regular session is unknown (a watcher started after the
 open with no saved start), volume and turnover are `미확인`. The share count is
 the cumulative regular volume from that start.
 
-Comparisons use only days this watcher stored from the same feed:
+Comparisons use only days this watcher stored from the same feed, and neither
+today nor a stored day whose opening volume is partial (see the gap alert):
 
 - `50일 하루 평균의 N%`: against the average regular-session total of the 50
   latest completed sessions, all stored complete.
@@ -240,18 +245,27 @@ Each watching run ends with `Watch outcome:`.
 
 | Outcome | Meaning | Workflow result |
 | --- | --- | --- |
-| `complete` | One run from before the open to the close, uninterrupted | success |
-| `partial` | Only part of the session (a normal hand-off, a late start) or an interruption, with the reasons | success |
+| `complete` | One run from before the open to the close, uninterrupted, every watched asset confirmed | success |
+| `partial` | Only part of the session (a normal hand-off, a late start), an interruption or unconfirmed assets, with the reasons | success |
 | `no_targets` | Nothing to watch | success |
 | `failed` | `not_started`, `no_subscription` or `no_reception` | failure |
 
 A holiday or a run after the close exits at once with success. Start-up failures
 are logged as operation and HTTP status or network cause code (never a URL,
 token or value) and retried with backoff for 10 minutes. A run that cannot
-start, or receives no trade data for 10 minutes of the regular session while it
-has assets to watch, fails; the workflow waits five minutes and dispatches a new
-run, only until the close. Missing settings fail without a new run. Minutes
-missed stay empty, so such a day is never stored as complete.
+start, or gets no valid regular-session trade of **any** watched asset for 10
+minutes of the session, fails; the workflow waits five minutes and dispatches a
+new run, only until the close. Sample symbols, empty frames, rejected or stale
+records and pings are not reception. Missing settings fail without a new run.
+Minutes missed stay empty, so such a day is never stored as complete.
+
+A watched asset is `confirmed` in a run while its valid trades never leave more
+than 10 minutes, counted from the open, the run's start or its addition to the
+list up to now or the close. Others are `unconfirmed` (quiet, halted or not
+subscribed: the feed does not tell which) and make the run `partial`; they never
+restart it on their own. The report's `coverage` gives both counts. A list made
+only of halted or very thinly traded assets cannot be told apart from a lost
+feed, so it fails and is restarted.
 
 ## Operation
 

@@ -21,8 +21,9 @@ const SILENCE_MS = 120_000;               // also how long a turnover value stay
 // Past the Worker's 120-second claim lease: an unsent claim can be taken over by then, a sent key never.
 const PROOF_MS = 122_000;
 const PROBE_MS = 90_000;
-// A run that cannot start, or receives no trade data in the regular session, for this long ends as failed so the
-// workflow hands the rest of the session to a new runner.
+// A run that cannot start, or receives no valid regular-session trade of any watched asset, for this long ends as
+// failed so the workflow hands the rest of the session to a new runner. It is also the longest quiet stretch after
+// which one watched asset still counts as covered.
 export const START_LIMIT_MS = 10 * 60_000;
 export const STALL_MS = 10 * 60_000;
 // Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
@@ -218,7 +219,9 @@ export class Watcher {
     this.connectedBeforeOpen = Date.now() < Date.parse(session.open);
     this.socket = null;
     this.lastMessage = Date.now();
-    this.lastData = 0;              // last frame carrying trade records
+    this.lastValid = 0;             // last valid regular trade of a watched asset (never a sample, empty or rejected one)
+    this.watchingSince = 0;         // when the watch list last went from empty to not empty
+    this.coverage = new Map();      // asset id -> { since, last, hole } of its valid trades in this run
     this.started = null;            // when start-up succeeded
     this.startFailures = 0;
     this.startCause = null;
@@ -239,7 +242,10 @@ export class Watcher {
     const next = new Map(watch.map(asset => [trKey(asset.exchange, asset.symbol), asset]));
     const fresh = watch.filter(asset => !this.history.has(asset.id));
     if (fresh.length) await this.loadTurnover(fresh);
+    if (!this.assets.size && next.size) this.watchingSince = Date.now();
     this.assets = next;
+    for (const id of this.coverage.keys()) if (!watch.some(asset => asset.id === id)) this.coverage.delete(id);
+    for (const { id } of watch) if (!this.coverage.has(id)) this.coverage.set(id, { since: Date.now(), last: 0, hole: false });
     const current = new Map(watch.map(asset => [asset.id, asset]));
     // A changed, removed or excluded pivot ends the updates of the alert it belonged to.
     for (const [id, state] of this.follow) {
@@ -323,7 +329,8 @@ export class Watcher {
       for (const asset of chunk) {
         const own = days.filter(day => day.asset_id === asset.id);
         const today = own.find(day => day.us_date === this.session.date);
-        this.history.set(asset.id, own.filter(day => day.base?.sample === SAMPLE_RULE
+        // A day whose opening volume is uncertain (base.partial) is never compared against.
+        this.history.set(asset.id, own.filter(day => day.base?.sample === SAMPLE_RULE && !day.base.partial
           && day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
         if (!this.trackers.has(asset.id)) {
           this.trackers.set(asset.id, new TurnoverTracker({ connectedBeforeOpen: this.connectedBeforeOpen, saved: today }));
@@ -394,7 +401,6 @@ export class Watcher {
     }
     const now = Date.now();
     this.feed.frames++;
-    this.lastData = now;
     for (const tick of parseFrame(text)) {
       this.feed.records++;
       const asset = this.assets.get(tick.key);
@@ -437,6 +443,7 @@ export class Watcher {
       }
       if (issues.length) continue;
       this.counts.valid++;
+      this.cover(asset.id, now);
       const at = tickTime(tick);
       if (!(this.latest.get(asset.id)?.at > at)) this.latest.set(asset.id, { price: tick.last, at });
       if (this.done.has(asset.id) || this.blocked.has(asset.id) || this.pending.has(asset.id)) continue;
@@ -457,6 +464,37 @@ export class Watcher {
         this.alert(asset, tick, now, gap ? "gap" : "near").catch(() => warning("An alert could not be completed."));
       }
     }
+  }
+
+  // Where the quiet time of an asset (or of the whole list) is counted from.
+  quietFrom(since) {
+    return Math.max(since, this.started ?? 0, Date.parse(this.session.open));
+  }
+
+  cover(id, now) {
+    this.lastValid = now;
+    const seen = this.coverage.get(id);
+    if (!seen) return;
+    if (now - this.quietFrom(seen.last || seen.since) > STALL_MS) seen.hole = true;
+    seen.last = now;
+  }
+
+  // No watched asset at all has had a valid trade for STALL_MS up to `end`. One quiet or halted asset among
+  // others that trade never counts.
+  silent(end) {
+    return this.assets.size > 0 && end - this.quietFrom(Math.max(this.lastValid, this.watchingSince)) > STALL_MS;
+  }
+
+  // Watched assets whose valid trades never left a stretch longer than STALL_MS; the others are unconfirmed
+  // (quiet, halted, not subscribed: the feed does not tell which).
+  coverageSummary(now = Date.now()) {
+    const end = Math.min(now, Date.parse(this.session.close));
+    const watched = [...this.assets.values()];
+    const confirmed = watched.filter(({ id }) => {
+      const seen = this.coverage.get(id);
+      return seen?.last > 0 && !seen.hole && end - seen.last <= STALL_MS;
+    }).length;
+    return { confirmed, unconfirmed: watched.length - confirmed };
   }
 
   // Keeps the cumulative volume by the elapsed minute of the trade, however late in the grace time it arrives.
@@ -644,7 +682,7 @@ export class Watcher {
       if (!day?.dirty || !day.source) continue;
       const tracker = this.trackers.get(asset.id);
       await this.call("PUT", "turnover", { asset_id: asset.id, us_date: this.session.date, source: day.source,
-        complete: day.values.every(value => value !== null), minutes: day.values,
+        complete: !tracker?.base?.partial && day.values.every(value => value !== null), minutes: day.values,
         base: tracker?.base ? { ...tracker.base, sample: SAMPLE_RULE } : null })
         .then(() => { day.dirty = false; }, () => warning("Turnover progress could not be saved."));
     }
@@ -677,18 +715,20 @@ export class Watcher {
     if (regular >= SILENCE_MS && !this.stats.summary().regular?.valid) {
       return { status: "failed", reasons: [this.feed.accepted ? "no_reception" : "no_subscription"] };
     }
+    if (this.silent(Math.min(now, close))) return { status: "failed", reasons: ["no_reception"] };
     const reasons = [];
     if (!this.connectedBeforeOpen) reasons.push("started_after_open");
     if (now < close) reasons.push("ended_before_close");
     if (this.startFailures) reasons.push("start_retries");
     if (this.counts.reconnects) reasons.push("reconnected");
     if (this.feed.refused) reasons.push("subscriptions_refused");
+    if (this.coverageSummary(now).unconfirmed) reasons.push("assets_unconfirmed");
     return { status: reasons.length ? "partial" : "complete", reasons };
   }
 
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
-      ...this.feed, openings: this.openings, alerts: this.alertSummary(), watched: this.stats.summary(), sample: this.sample.summary(),
+      ...this.feed, openings: this.openings, coverage: this.coverageSummary(), alerts: this.alertSummary(), watched: this.stats.summary(), sample: this.sample.summary(),
       tape: Object.fromEntries(Object.entries(this.tape).map(([name, tape]) => [name, tapeReport(tape, this.session)])) });
   }
 
@@ -718,8 +758,7 @@ export class Watcher {
       await sleep(1000);
       const now = Date.now();
       this.record(now);
-      if (this.assets.size && now < Date.parse(this.session.close)
-          && now - Math.max(this.lastData, this.started, Date.parse(this.session.open)) > STALL_MS) {
+      if (now < Date.parse(this.session.close) && this.silent(now)) {
         this.stalled = true;
         break;
       }
