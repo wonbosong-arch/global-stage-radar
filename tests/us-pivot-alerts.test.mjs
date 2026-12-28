@@ -1,6 +1,11 @@
 // Regression checks for the US pivot-proximity alert (docs/us-pivot-alerts.md).
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   TICK_COLUMNS, TurnoverTracker, completedBars, formatAlert, formatUsdKorean, inBand, parseFrame, previousAtr, addToTape, tapeReport, tickTime,
@@ -504,7 +509,10 @@ test("turnover is complete only from a proven start across the open (#444)", () 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 async function live(t, { assets = [asset("RBRK", 100)], site = fakeSite(assets), start = open - 60_000, send, day = session,
-  history = null, real = false, telegram = null } = {}) {
+  history = null, real = false, telegram = null, beat = false } = {}) {
+  // `beat`: a second watched asset far below its pivot that trades every five minutes, so that a long test with few
+  // trades of the asset under test is not a list without reception.
+  if (beat) assets.push(asset("BEAT", 200));
   const sockets = [];
   class FakeSocket extends EventTarget {
     static OPEN = 1;
@@ -538,6 +546,12 @@ async function live(t, { assets = [asset("RBRK", 100)], site = fakeSite(assets),
       const socket = sockets.at(-1), event = new Event("message");
       event.data = '{"header":{"tr_id":"OTHER"}}';        // keeps the silent-socket reconnect away
       socket.dispatchEvent(event);
+      const now = Date.now();
+      if (beat && now > open && now < Date.parse(day.close) && (now - open) % 300_000 === 0) {
+        const trade = new Event("message");
+        trade.data = frame([tick(now, 95, { key: "DNASBEAT" })]);
+        socket.dispatchEvent(trade);
+      }
       await flush();
     }
   };
@@ -614,7 +628,7 @@ test("a failed gap send is retried only within its minute", async t => {
 });
 
 test("updates at 5, 15, 30 and 60 minutes follow the -1% to +5% band and are never sent later", async t => {
-  const run = await live(t);
+  const run = await live(t, { beat: true });
   await run.feed(open + 2000, 99.5, first);
   await run.feed(minute(5) - 2000, 105, next(200));      // +5%: inside
   await run.to(minute(5) + 7000);
@@ -706,7 +720,7 @@ test("a failed update send is retried within its minute only", async t => {
 
 test("an early close keeps the four updates and projects nothing", async t => {
   const early = { ...session, close: "2026-12-21T18:00:00Z" };
-  const run = await live(t, { day: early, history: [] });
+  const run = await live(t, { day: early, history: [], beat: true });
   await run.feed(open + 2000, 99.5, first);
   for (const [index, value] of [5, 15, 30, 60].entries()) {
     await run.feed(minute(value) - 1000, 100, next(200 + index * 100));
@@ -1042,3 +1056,242 @@ for (const [name, marker, expected] of [["unsent", "claimed", 0], ["sent", "sent
     assert.equal(run.watcher.proofs.size, 0);
   });
 }
+
+// Issue #501: the continuation run could not start for 97 minutes and still ended as a success.
+const connectTimeout = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+
+async function startUp(t, { site = fakeSite([asset("RBRK", 100)]), approval } = {}) {
+  const originalFetch = globalThis.fetch, originalLog = console.log;
+  const lines = [], calls = { approval: 0 };
+  globalThis.fetch = async () => { calls.approval++; return approval(calls.approval); };
+  console.log = line => lines.push(line);
+  t.after(() => { globalThis.fetch = originalFetch; console.log = originalLog; });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open + 3 * 3_600_000 });
+  const watcher = new Watcher(session, site.call, async () => true);
+  let ended = null;
+  const run = watcher.run(Date.parse(session.close) + 60_000).then(() => { ended = Date.now(); });
+  for (let i = 0; i < 1000 && ended === null; i++) { await flush(); t.mock.timers.tick(1000); await flush(); }
+  await run;
+  return { watcher, lines, calls, seconds: (ended - (open + 3 * 3_600_000)) / 1000 };
+}
+
+test("a run that cannot start ends as failed after 10 minutes and names the failed operation only", async t => {
+  const run = await startUp(t, { approval: () => { throw connectTimeout(); } });
+  assert.ok(run.seconds <= 600, "handed to a new runner, not retried until the close: " + run.seconds);
+  assert.deepEqual(run.watcher.outcome(), { status: "failed", reasons: ["not_started"] });
+  assert.match(run.lines[0], /Start-up failed \(attempt 1\): KIS approval \(openapi\.koreainvestment\.com\): UND_ERR_CONNECT_TIMEOUT$/);
+});
+
+test("a refused KIS approval is named by its HTTP status", async t => {
+  const refused = await startUp(t, { approval: () => new Response("{}", { status: 403 }) });
+  assert.match(refused.watcher.startCause, /^KIS approval \(openapi\.koreainvestment\.com\): HTTP 403$/);
+});
+
+test("a Site failure during start-up is named by operation, without leaking its message", async t => {
+  const site = { call: async () => { throw Object.assign(new Error("secret https://private.example/token"), { step: "Site GET watch", status: 502 }); } };
+  const run = await startUp(t, { site, approval: () => new Response('{"approval_key":"k"}') });
+  assert.equal(run.watcher.startCause, "Site GET watch: HTTP 502");
+  assert.equal(run.calls.approval, 1);
+  assert.ok(run.lines.every(line => !/secret|private\.example/.test(line)));
+});
+
+test("no trade data for 10 minutes of the session ends the run as failed", async t => {
+  const run = await live(t, {});
+  await run.to(open + 9 * 60_000);
+  assert.equal(run.watcher.stalled, false);
+  await run.to(open + 11 * 60_000);
+  assert.equal(run.watcher.stalled, true);
+  assert.deepEqual(run.watcher.outcome(), { status: "failed", reasons: ["no_reception"] });
+});
+
+test("outcomes: complete, partial, nothing to watch, and no subscription", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 90, first);
+  run.watcher.feed.accepted = 1;
+  const close = Date.parse(session.close);
+  let tvol = 100;
+  for (let at = open + 9 * 60_000; at < close; at += 9 * 60_000) {
+    t.mock.timers.setTime(at);
+    run.watcher.receive(frame([tick(at, 90, next(tvol += 100))]));
+  }
+  assert.deepEqual(run.watcher.outcome(close), { status: "complete", reasons: [] });
+  assert.deepEqual(run.watcher.outcome(open + 3_600_000), { status: "partial", reasons: ["ended_before_close"] });
+  run.watcher.counts.reconnects = 1;
+  assert.deepEqual(run.watcher.outcome(close), { status: "partial", reasons: ["reconnected"] });
+  const silent = new Watcher(session, run.site.call, async () => true);
+  Object.assign(silent, { started: open, maxWatched: 1 });
+  assert.deepEqual(silent.outcome(close), { status: "failed", reasons: ["no_subscription"] });
+  silent.maxWatched = 0;
+  assert.deepEqual(silent.outcome(close), { status: "no_targets", reasons: [] });
+});
+
+test("nothing to watch never stalls, and a full session ends without a stall at the close", async t => {
+  const run = await live(t, { assets: [] });
+  await run.to(open + 30 * 60_000);
+  assert.equal(run.watcher.stalled, false);
+  assert.equal(run.watcher.outcome(Date.parse(session.close)).status, "no_targets");
+});
+
+// The opening straggler coded pre-market (#444): 14 of 15 first records on 2026-12-28.
+const preMarket = { mtyp: "1", evol: 100, tvol: 500, tamt: 45000 };
+async function opening(t, records) {
+  const run = await live(t);
+  await run.feed(open - 5000, 98, preMarket);
+  for (const [at, price, extra] of records) await run.feed(open + at, price, extra);
+  return run;
+}
+const straggler = tvol => ({ mtyp: "1", evol: 100, tvol, tamt: 55150 });
+
+test("a gap alert follows a pre-market-coded opening record that continues the volume", async t => {
+  const run = await opening(t, [[1000, 101, straggler(600)], [2000, 101.5, next(700)]]);
+  assert.equal(run.sent.filter(text => text.startsWith("[피벗 갭상승]")).length, 1);
+  assert.deepEqual(run.watcher.openings, { proven_after_pre_market_code: 1 });
+  assert.deepEqual(run.watcher.alertSummary(), { gap: { sent: 1 } });
+});
+
+for (const [name, records] of [
+  ["the straggler breaks the volume", [[1000, 101, straggler(900)], [2000, 101, next(1000)]]],
+  ["a trade is missing after the straggler", [[1000, 101, straggler(600)], [2000, 101, next(900)]]],
+  ["the straggler was below the pivot", [[1000, 99, straggler(600)], [2000, 101, next(700)]]],
+]) {
+  test("no gap alert when " + name, async t => {
+    const run = await opening(t, records);
+    assert.equal(run.sent.filter(text => text.startsWith("[피벗 갭상승]")).length, 0);
+  });
+}
+
+test("alert results are counted by kind and checkpoint without symbols", async t => {
+  const run = await live(t, { beat: true });
+  await run.feed(open + 2000, 99.5, first);
+  await run.feed(minute(5) + 6000, 101, next(200));
+  await run.feed(minute(15) + 6000, 110, next(300));
+  await run.to(minute(32));
+  await run.to(minute(62));
+  assert.deepEqual(run.watcher.alertSummary(),
+    { near: { sent: 1 }, 5: { sent_history_short: 1 }, 15: { price_out: 1 }, 30: { no_quote: 1 }, 60: { no_quote: 1 } });
+  assert.doesNotMatch(JSON.stringify(run.watcher.alertSummary()), /RBRK/);
+});
+
+// Review of #502 (#503): only valid regular trades of watched assets count as reception.
+const message = data => Object.assign(new Event("message"), { data });
+const noise = {
+  "public sample trades": now => frame([tick(now - 500, 200, { key: "DNASAAPL" })]),
+  "empty frames": () => "0|HDFSCNT0|000|",
+  "stale trades": now => frame([tick(now - 40_000, 90, next(900))]),
+  "rejected records": now => frame([tick(now - 500, 90, { ...next(900), mtyp: "3" })]),
+  "pings": () => '{"header":{"tr_id":"PINGPONG"}}',
+};
+for (const [name, data] of Object.entries(noise)) {
+  test("after one valid trade, ten minutes of " + name + " are no reception", async t => {
+    const run = await live(t);
+    await run.feed(open + 2000, 90, first);
+    for (let at = open + 60_000; at <= open + 11 * 60_000; at += 60_000) {
+      await run.to(at);
+      run.sockets.at(-1).dispatchEvent(message(data(at)));
+      await flush();
+    }
+    assert.equal(run.watcher.stalled, true);
+    assert.deepEqual(run.watcher.outcome(), { status: "failed", reasons: ["no_reception"] });
+  });
+}
+
+// Trades of the given assets every nine minutes through the session, without running the loop for hours.
+async function trading(t, symbols, tradingSymbols) {
+  const run = await live(t, { assets: symbols.map(symbol => asset(symbol, 200)) });
+  run.watcher.feed.accepted = symbols.length;
+  let tvol = 0;
+  const trade = (at, list) => {
+    t.mock.timers.setTime(at);
+    for (const symbol of list) run.watcher.receive(frame([tick(at, 95, { key: "DNAS" + symbol, ...next(tvol += 100) })]));
+  };
+  for (let at = open + 1000; at < Date.parse(session.close); at += 9 * 60_000) trade(at, tradingSymbols);
+  return { ...run, trade };
+}
+
+test("one asset of fifteen with valid trades is partial with the others unconfirmed, never complete", async t => {
+  const symbols = Array.from({ length: 15 }, (_, index) => "S" + index);
+  const run = await trading(t, symbols, ["S0"]);
+  run.watcher.feed.refused = 3;
+  const close = Date.parse(session.close);
+  assert.deepEqual(run.watcher.coverageSummary(close), { confirmed: 1, unconfirmed: 14 });
+  assert.deepEqual(run.watcher.outcome(close), { status: "partial", reasons: ["subscriptions_refused", "assets_unconfirmed"] });
+  assert.match(run.watcher.report(), /"coverage":\{"confirmed":1,"unconfirmed":14\}/);
+});
+
+test("quiet stretches under ten minutes are normal, also when the close cuts the last one short", async t => {
+  const run = await trading(t, ["AAA", "BBB"], ["AAA", "BBB"]);
+  const close = Date.parse(session.close);
+  assert.deepEqual(run.watcher.outcome(close), { status: "complete", reasons: [] });
+  assert.deepEqual(run.watcher.outcome(close + 60 * 60_000), { status: "complete", reasons: [] }, "time after the close is not silence");
+});
+
+test("an asset that fell quiet for over ten minutes stays unconfirmed after it trades again", async t => {
+  const run = await live(t, { assets: [asset("AAA", 200), asset("BBB", 200)] });
+  const trade = async (at, symbol) => run.feed(at, 95, next(at - open), symbol);
+  await trade(open + 1000, "BBB");
+  for (let value = 1; value <= 19; value += 9) await trade(minute(value), "AAA");
+  await trade(minute(19) + 1000, "BBB");
+  assert.equal(run.watcher.stalled, false, "one quiet asset never restarts the watch");
+  assert.deepEqual(run.watcher.coverageSummary(), { confirmed: 1, unconfirmed: 1 });
+});
+
+test("a run that stops long after the last valid trade is failed, not partial", async t => {
+  const run = await live(t);
+  await run.feed(open + 2000, 90, first);
+  assert.deepEqual(run.watcher.outcome(open + 3_600_000), { status: "failed", reasons: ["no_reception"] });
+});
+
+// Review of #502 (#503): a pre-market-coded opening record proves the price, not where its volume belongs.
+test("volume after a pre-market-coded opening record is partial: labelled, not compared, never a complete day", async t => {
+  const puts = [];
+  const site = fakeSite([asset("RBRK", 100)]);
+  const recording = { ...site, call: async (method, path, body) => {
+    if (path === "turnover") puts.push(structuredClone(body));
+    return site.call(method, path, body);
+  } };
+  const history = previous.map(item => ({ asset_id: RBRK, us_date: item.date, source: "provider", complete: true,
+    base: { sample: SAMPLE_RULE }, minutes: Array.from({ length: item.early ? 210 : 390 }, (_, index) => (index + 1) * 10_000) }));
+  const run = await live(t, { site: recording, history: [] });
+  run.watcher.history.set(RBRK, history);
+  await run.feed(open - 5000, 98, preMarket);
+  await run.feed(open + 1000, 101, straggler(600));
+  await run.feed(open + 2000, 101.5, { evol: 100, tvol: 700, tamt: 65300 });
+  const tracker = run.watcher.trackers.get(RBRK);
+  assert.deepEqual(tracker.current(), { usd: 10150, source: "provider", partial: true });
+  assert.equal(tracker.shares(), 100);
+  assert.match(run.sent[0], /^\[피벗 갭상승\].*누적 100주 · \$1만\(부분: 개장 첫 체결 미확정\) · 50일 비교 미확인\(부분 데이터\)/);
+  assert.doesNotMatch(run.sent[0], /평균/);
+  for (let value = 1; value <= 5; value++) await run.feed(minute(value) - 1000, 101, { evol: 100, tvol: 700 + value * 100, tamt: 65300 + value * 10100 });
+  await run.to(minute(5) + 7000);
+  assert.match(run.sent[1], /^\[거래량 업데이트\].*\(부분: 개장 첫 체결 미확정\) · 50일 비교 미확인\(부분 데이터\) · 당일 예상 미확인/);
+  const saved = puts.at(-1);
+  assert.equal(saved.complete, false);
+  assert.equal(saved.base.partial, true);
+
+  // A restarted watcher keeps the flag from the stored day, also when every minute has a value.
+  const full = { ...saved, asset_id: RBRK, us_date: session.date, minutes: Array(390).fill(1000) };
+  const again = new Watcher(session, async (method, path, body) => path.startsWith("turnover?")
+    ? [full, { ...full, us_date: "2026-12-24", complete: true }] : recording.call(method, path, body), async () => true);
+  await again.loadTurnover([asset("RBRK", 100)]);
+  assert.deepEqual(again.history.get(RBRK), [], "a partial day is never compared against");
+  again.trackers.get(RBRK).update(tick(minute(20), 101, { evol: 100, tvol: 2000, tamt: 200000 }));
+  assert.equal(again.trackers.get(RBRK).current().partial, true);
+  again.assets.set("DNASRBRK", asset("RBRK", 100));
+  again.minutes.get(RBRK).dirty = true;
+  await again.save();
+  assert.equal(puts.at(-1).complete, false);
+  assert.equal(puts.at(-1).base.partial, true);
+});
+
+test("missing settings fail the watch and ask for no new run", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pivot-"));
+  const path = join(dir, "session.json"), output = join(dir, "output");
+  writeFileSync(path, JSON.stringify({ date: "2999-01-02", open: "2999-01-02T14:30:00Z", close: "2999-01-02T21:00:00Z", previous: [] }));
+  writeFileSync(output, "");
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../automation/us-pivot-alerts.mjs", import.meta.url)), "watch", path],
+    { env: { GITHUB_OUTPUT: output }, encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /::error::Pivot alerts are not running; missing settings/);
+  assert.equal(readFileSync(output, "utf8"), "retry=false\n");
+  rmSync(dir, { recursive: true });
+});

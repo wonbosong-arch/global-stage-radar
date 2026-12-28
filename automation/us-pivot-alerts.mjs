@@ -21,6 +21,11 @@ const SILENCE_MS = 120_000;               // also how long a turnover value stay
 // Past the Worker's 120-second claim lease: an unsent claim can be taken over by then, a sent key never.
 const PROOF_MS = 122_000;
 const PROBE_MS = 90_000;
+// A run that cannot start, or receives no valid regular-session trade of any watched asset, for this long ends as
+// failed so the workflow hands the rest of the session to a new runner. It is also the longest quiet stretch after
+// which one watched asset still counts as covered.
+export const START_LIMIT_MS = 10 * 60_000;
+export const STALL_MS = 10 * 60_000;
 // Turnover stored before this session date read MTYP the wrong way round; it is kept but never compared against.
 export const TURNOVER_SINCE = "2026-12-24";
 // One volume sample rule for today and for history: the cumulative value of the trades stamped before an elapsed
@@ -38,7 +43,26 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
 // Provider answer text can echo a subscription key, so the public log keeps only its short answer code.
 const answerCode = message => /^[A-Z]{4}\d{4}$/.test(message.body?.msg_cd ?? "") ? message.body.msg_cd : "unknown code";
 
+// Public-log description of a failure: the operation and an HTTP status or network cause code, never a message,
+// URL or body (they can carry tokens, symbols or private values).
+export function failure(error) {
+  const code = [error?.cause?.code, error?.cause?.errors?.[0]?.code, error?.code]
+    .find(value => typeof value === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(value));
+  const name = /^[A-Za-z]{1,30}$/.test(error?.name ?? "") ? error.name : "unknown";
+  return (error?.step ?? "internal") + ": " + (Number.isInteger(error?.status) ? "HTTP " + error.status : code ?? name);
+}
+
+const failedStep = (error, step) => Object.assign(error, { step: error.step ?? step });
+
 async function approvalKey() {
+  try {
+    return await requestApproval();
+  } catch (error) {
+    throw failedStep(error, "KIS approval (openapi.koreainvestment.com)");
+  }
+}
+
+async function requestApproval() {
   const response = await fetch(KIS_REST + "/oauth2/Approval", {
     method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ grant_type: "client_credentials", appkey: env.KIS_APP_KEY, secretkey: env.KIS_APP_SECRET }),
@@ -46,7 +70,7 @@ async function approvalKey() {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok || typeof body.approval_key !== "string" || !body.approval_key) {
-    throw new Error("KIS real-time approval failed (HTTP " + response.status + ")");
+    throw Object.assign(new Error("KIS real-time approval failed (HTTP " + response.status + ")"), { status: response.status });
   }
   return body.approval_key;
 }
@@ -96,9 +120,11 @@ function site() {
         const response = await fetch(base + "/api/ingest/pivot-alerts/" + path, { method, headers,
           body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
         if (response.ok) return await response.json();
-        if (response.status < 500 || attempt >= 2) throw new Error("Site request " + path.split("?")[0] + " failed: " + response.status);
+        if (response.status < 500 || attempt >= 2) {
+          throw Object.assign(new Error("Site request " + path.split("?")[0] + " failed: " + response.status), { status: response.status });
+        }
       } catch (error) {
-        if (attempt >= 2 || /failed: 4/.test(error.message)) throw error;
+        if (attempt >= 2 || /failed: 4/.test(error.message)) throw failedStep(error, "Site " + method + " " + path.split("?")[0]);
       }
       await sleep(3000 * (attempt + 1));
     }
@@ -193,6 +219,15 @@ export class Watcher {
     this.connectedBeforeOpen = Date.now() < Date.parse(session.open);
     this.socket = null;
     this.lastMessage = Date.now();
+    this.lastValid = 0;             // last valid regular trade of a watched asset (never a sample, empty or rejected one)
+    this.watchingSince = 0;         // when the watch list last went from empty to not empty
+    this.coverage = new Map();      // asset id -> { since, last, hole } of its valid trades in this run
+    this.started = null;            // when start-up succeeded
+    this.startFailures = 0;
+    this.startCause = null;
+    this.stalled = false;
+    this.maxWatched = 0;
+    this.outcomes = new Map();      // "<asset id>:gap|near|<minutes>" -> how that send ended (counts only are logged)
   }
 
   // One at a time: two overlapping marker lookups would read each other's claim as a sent alert.
@@ -207,7 +242,10 @@ export class Watcher {
     const next = new Map(watch.map(asset => [trKey(asset.exchange, asset.symbol), asset]));
     const fresh = watch.filter(asset => !this.history.has(asset.id));
     if (fresh.length) await this.loadTurnover(fresh);
+    if (!this.assets.size && next.size) this.watchingSince = Date.now();
     this.assets = next;
+    for (const id of this.coverage.keys()) if (!watch.some(asset => asset.id === id)) this.coverage.delete(id);
+    for (const { id } of watch) if (!this.coverage.has(id)) this.coverage.set(id, { since: Date.now(), last: 0, hole: false });
     const current = new Map(watch.map(asset => [asset.id, asset]));
     // A changed, removed or excluded pivot ends the updates of the alert it belonged to.
     for (const [id, state] of this.follow) {
@@ -215,6 +253,7 @@ export class Watcher {
     }
     await this.restore(watch);
     Object.assign(this.counts, { watched: watch.length, omitted: omitted.length, excluded: excluded.length });
+    this.maxWatched = Math.max(this.maxWatched, watch.length);
     if (omitted.length) await this.noticeOnce("notice:omitted:" + this.session.date,
       "[GSR 피벗 알림] 실시간 구독 한도(" + SUBSCRIPTION_LIMIT + "종목) 초과로 오늘 감시하지 못하는 종목: "
         + omitted.map(asset => asset.symbol).join(", "));
@@ -290,7 +329,8 @@ export class Watcher {
       for (const asset of chunk) {
         const own = days.filter(day => day.asset_id === asset.id);
         const today = own.find(day => day.us_date === this.session.date);
-        this.history.set(asset.id, own.filter(day => day.base?.sample === SAMPLE_RULE
+        // A day whose opening volume is uncertain (base.partial) is never compared against.
+        this.history.set(asset.id, own.filter(day => day.base?.sample === SAMPLE_RULE && !day.base.partial
           && day.us_date >= TURNOVER_SINCE && day.us_date < this.session.date));
         if (!this.trackers.has(asset.id)) {
           this.trackers.set(asset.id, new TurnoverTracker({ connectedBeforeOpen: this.connectedBeforeOpen, saved: today }));
@@ -382,21 +422,28 @@ export class Watcher {
       const use = turnoverUse(tick, issues, this.session);
       const tracker = this.trackers.get(asset.id);
       const unstarted = tracker && !tracker.seenRegular;
+      // A pre-market-coded record stamped just after the open that continues the cumulative volume hides no trade:
+      // it moves the pre-market baseline instead of breaking the proof of the first regular trade.
+      const straggler = use === "gap" && issues.length === 1 && issues[0] === "not_regular" && tick.mtyp === PRE_MARKET
+        && this.armed.has(tick.key) && tickTime(tick) < Date.parse(this.session.open) + OPENING_MS
+        && Boolean(tracker?.straggler(tick));
       if (use === "add") {
         tracker?.update(tick);
         this.mark(asset.id, tickTime(tick));
-      } else if (use === "gap") tracker?.gap();
+      } else if (use === "gap" && !straggler) tracker?.gap();
       // The first record inside regular hours decides whether this is the opening trade: later ones never are.
       const inHours = tickTime(tick) >= Date.parse(this.session.open);
-      const first = !this.opened.has(asset.id) && (use === "gap" || (use === "add" && inHours));
+      const first = !this.opened.has(asset.id) && !straggler && (use === "gap" || (use === "add" && inHours));
       if (first) {
         this.opened.add(asset.id);
         const judged = use === "gap" ? (tick.mtyp === PRE_MARKET ? "pre_market_code" : "rejected")
-          : !this.armed.has(tick.key) ? "late_subscription" : unstarted && tracker.sumValid ? "proven" : "unproven_volume";
+          : !this.armed.has(tick.key) ? "late_subscription" : !(unstarted && tracker.sumValid) ? "unproven_volume"
+          : tracker.stragglerLow === null ? "proven" : "proven_after_pre_market_code";
         this.openings[judged] = (this.openings[judged] ?? 0) + 1;
       }
       if (issues.length) continue;
       this.counts.valid++;
+      this.cover(asset.id, now);
       const at = tickTime(tick);
       if (!(this.latest.get(asset.id)?.at > at)) this.latest.set(asset.id, { price: tick.last, at });
       if (this.done.has(asset.id) || this.blocked.has(asset.id) || this.pending.has(asset.id)) continue;
@@ -408,14 +455,46 @@ export class Watcher {
       // previous session closed below the pivot and this trade is at or above it.
       const close = previousSessionClose(asset, this.session);
       if (first && unstarted && tracker.sumValid && this.armed.has(tick.key) && close !== null && close < asset.pivot
-          && tick.last >= asset.pivot) {
+          && tick.last >= asset.pivot && (tracker.stragglerLow === null || tracker.stragglerLow >= asset.pivot)) {
         this.gaps.set(asset.id, at + OPENING_MS);
+        this.outcomes.set(asset.id + ":gap", "unsent");
       }
       const gap = tick.last >= asset.pivot && now < this.gaps.get(asset.id);
       if (gap || inBand(tick.last, asset.pivot)) {
         this.alert(asset, tick, now, gap ? "gap" : "near").catch(() => warning("An alert could not be completed."));
       }
     }
+  }
+
+  // Where the quiet time of an asset (or of the whole list) is counted from.
+  quietFrom(since) {
+    return Math.max(since, this.started ?? 0, Date.parse(this.session.open));
+  }
+
+  cover(id, now) {
+    this.lastValid = now;
+    const seen = this.coverage.get(id);
+    if (!seen) return;
+    if (now - this.quietFrom(seen.last || seen.since) > STALL_MS) seen.hole = true;
+    seen.last = now;
+  }
+
+  // No watched asset at all has had a valid trade for STALL_MS up to `end`. One quiet or halted asset among
+  // others that trade never counts.
+  silent(end) {
+    return this.assets.size > 0 && end - this.quietFrom(Math.max(this.lastValid, this.watchingSince)) > STALL_MS;
+  }
+
+  // Watched assets whose valid trades never left a stretch longer than STALL_MS; the others are unconfirmed
+  // (quiet, halted, not subscribed: the feed does not tell which).
+  coverageSummary(now = Date.now()) {
+    const end = Math.min(now, Date.parse(this.session.close));
+    const watched = [...this.assets.values()];
+    const confirmed = watched.filter(({ id }) => {
+      const seen = this.coverage.get(id);
+      return seen?.last > 0 && !seen.hole && end - seen.last <= STALL_MS;
+    }).length;
+    return { confirmed, unconfirmed: watched.length - confirmed };
   }
 
   // Keeps the cumulative volume by the elapsed minute of the trade, however late in the grace time it arrives.
@@ -474,21 +553,24 @@ export class Watcher {
       }
       const until = kind === "gap" ? this.gaps.get(asset.id) : Date.parse(this.session.close);
       const version = pivotVersion(asset);
-      let sentAsset = asset;
+      let sentAsset = asset, composed = false;
       const compose = async () => {
         const current = await this.confirmed(asset.id, version).catch(() => null);
         const trade = current && this.currentTrade(asset.id, until);
         if (!trade || !(kind === "gap" ? trade.price >= current.pivot : inBand(trade.price, current.pivot))) return null;
         sentAsset = current;
+        composed = true;
         return this.message(current, trade.price, trade.at, Date.now(),
           kind === "gap" ? { kind, minutes: Math.floor((trade.at - open) / 60_000) } : { kind });
       };
       if (await this.send(compose, until)) {
         this.done.add(asset.id);
         this.counts.sent++;
+        this.outcomes.set(asset.id + ":" + kind, "sent");
         await this.call("POST", "sent", { key }).catch(() => warning("An alert was sent but not marked."));
         if (atOpen) await this.followFrom(sentAsset);
       } else {
+        this.outcomes.set(asset.id + ":" + kind, composed ? "failed" : "withdrawn");
         await this.call("POST", "release", { key }).catch(() => {});
         warning("An alert was not sent; the next valid trade that still qualifies retries it.");
       }
@@ -526,11 +608,17 @@ export class Watcher {
     await Promise.all([...this.follow].map(async ([id, state]) => {
       const asset = assets.get(id), trade = this.latest.get(id), now = Date.now();
       if (state.done.has(minutes) || !asset || this.blocked.has(id) || now >= until) return;
-      if (!trade || now - trade.at > MAX_TICK_AGE_MS) return;          // wait for a current price
+      const result = id + ":" + minutes;
+      if (!trade || now - trade.at > MAX_TICK_AGE_MS) {                 // wait for a current price
+        if (!this.outcomes.has(result)) this.outcomes.set(result, "no_quote");
+        return;
+      }
       state.done.add(minutes);
       const key = followKey(id, this.session.date, minutes);
       // A skipped checkpoint keeps its unsent claim, which outlives the window: no later run can send it.
       let skipped = !inFollowBand(trade.price, asset.pivot);
+      let history = false;
+      if (skipped) this.outcomes.set(result, "price_out");
       try {
         if (!(await this.call("POST", "claim", { key })).claimed || skipped) return;
         const compose = async () => {
@@ -538,18 +626,24 @@ export class Watcher {
           const latest = current && this.currentTrade(id, until);
           if (!latest) return null;
           skipped = !inFollowBand(latest.price, current.pivot);
-          return skipped ? null : this.message(current, latest.price, latest.at, Date.now(), { kind: "update", minutes });
+          if (skipped) return null;
+          const text = this.message(current, latest.price, latest.at, Date.now(), { kind: "update", minutes });
+          history = /50일 (같은 시점|하루 평균)/.test(text);
+          return text;
         };
         if (await this.send(compose, until)) {
           this.counts.sent++;
+          this.outcomes.set(result, history ? "sent" : "sent_history_short");
           await this.call("POST", "sent", { key }).catch(() => warning("An update was sent but not marked."));
           return;
         }
+        this.outcomes.set(result, skipped ? "price_out" : "failed");
         if (skipped) return;
         await this.call("POST", "release", { key });
         warning("An update was not sent; it is retried while its time and price still hold.");
       } catch {
         warning("A volume update could not be completed.");
+        if (!skipped) this.outcomes.set(result, "failed");
         if (skipped) return;
       }
       state.done.delete(minutes);
@@ -588,7 +682,7 @@ export class Watcher {
       if (!day?.dirty || !day.source) continue;
       const tracker = this.trackers.get(asset.id);
       await this.call("PUT", "turnover", { asset_id: asset.id, us_date: this.session.date, source: day.source,
-        complete: day.values.every(value => value !== null), minutes: day.values,
+        complete: !tracker?.base?.partial && day.values.every(value => value !== null), minutes: day.values,
         base: tracker?.base ? { ...tracker.base, sample: SAMPLE_RULE } : null })
         .then(() => { day.dirty = false; }, () => warning("Turnover progress could not be saved."));
     }
@@ -600,25 +694,61 @@ export class Watcher {
     return Boolean(regular) && regular.valid * 2 >= regular.records;
   }
 
+  // Counts of gap alerts, first proximity alerts and each volume checkpoint by how they ended, this run only.
+  alertSummary() {
+    const summary = {};
+    for (const [key, outcome] of this.outcomes) {
+      const group = summary[key.slice(key.lastIndexOf(":") + 1)] ??= {};
+      group[outcome] = (group[outcome] ?? 0) + 1;
+    }
+    return summary;
+  }
+
+  // failed: monitoring was owed and did not happen. partial: only part of the session, or an interruption.
+  // no_targets: nothing to watch. complete: one run from before the open to the close without interruption.
+  outcome(now = Date.now()) {
+    const open = Date.parse(this.session.open), close = Date.parse(this.session.close);
+    if (this.started === null) return { status: "failed", reasons: ["not_started"] };
+    if (!this.maxWatched) return { status: "no_targets", reasons: [] };
+    const regular = Math.min(now, close) - Math.max(this.started, open);
+    if (this.stalled) return { status: "failed", reasons: ["no_reception"] };
+    if (regular >= SILENCE_MS && !this.stats.summary().regular?.valid) {
+      return { status: "failed", reasons: [this.feed.accepted ? "no_reception" : "no_subscription"] };
+    }
+    if (this.silent(Math.min(now, close))) return { status: "failed", reasons: ["no_reception"] };
+    const reasons = [];
+    if (!this.connectedBeforeOpen) reasons.push("started_after_open");
+    if (now < close) reasons.push("ended_before_close");
+    if (this.startFailures) reasons.push("start_retries");
+    if (this.counts.reconnects) reasons.push("reconnected");
+    if (this.feed.refused) reasons.push("subscriptions_refused");
+    if (this.coverageSummary(now).unconfirmed) reasons.push("assets_unconfirmed");
+    return { status: reasons.length ? "partial" : "complete", reasons };
+  }
+
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
-      ...this.feed, openings: this.openings, watched: this.stats.summary(), sample: this.sample.summary(),
+      ...this.feed, openings: this.openings, coverage: this.coverageSummary(), alerts: this.alertSummary(), watched: this.stats.summary(), sample: this.sample.summary(),
       tape: Object.fromEntries(Object.entries(this.tape).map(([name, tape]) => [name, tapeReport(tape, this.session)])) });
   }
 
   async run(deadline) {
-    // Start-up retries until the deadline: a passing KIS or Site failure must not end the day's watch.
+    // Start-up retries with backoff, up to START_LIMIT_MS; then this run fails and a new runner takes over.
+    const limit = Math.min(deadline, Date.now() + START_LIMIT_MS);
     for (let wait = 10_000; ; wait = Math.min(wait * 2, 120_000)) {
       try {
-        this.approval = await approvalKey();
+        this.approval ??= await approvalKey();
         await this.refresh();
         break;
       } catch (error) {
-        warning("Start-up failed, retrying: " + error.message);
-        if (Date.now() + wait >= deadline) return;
+        this.startFailures++;
+        this.startCause = failure(failedStep(error, "watch list start-up"));
+        warning("Start-up failed (attempt " + this.startFailures + "): " + this.startCause);
+        if (Date.now() + wait >= limit) return;
         await sleep(wait);
       }
     }
+    this.started = Date.now();
     this.connect();
     const reportFrom = Math.max(Date.now(), Date.parse(this.session.open));
     const reports = REPORT_MINUTES.map(minutes => reportFrom + minutes * 60_000);
@@ -628,6 +758,10 @@ export class Watcher {
       await sleep(1000);
       const now = Date.now();
       this.record(now);
+      if (now < Date.parse(this.session.close) && this.silent(now)) {
+        this.stalled = true;
+        break;
+      }
       // Not awaited: a slow send must not stop the minute records.
       if (!updating) {
         updating = true;
@@ -648,9 +782,9 @@ export class Watcher {
       } else if (this.socket.readyState === WebSocket.OPEN) backoff = 5000;
       if (now >= nextRefresh || this.proofDue(now)) {
         nextRefresh = now + REFRESH_MS;
-        await this.refresh().catch(() => {
+        await this.refresh().catch(error => {
           for (const proof of this.proofs.values()) if (now >= proof.due) proof.due = now + 5000;
-          warning("The watch list could not be refreshed; the previous list stays.");
+          warning("The watch list could not be refreshed; the previous list stays. " + failure(error));
         });
       }
       if (now >= nextSave) {
@@ -677,12 +811,17 @@ async function watch(sessionPath) {
   if (started >= close) return notice("The US regular session has already closed.");
   const missing = ["KIS_APP_KEY", "KIS_APP_SECRET", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "RADAR_SITE_URL",
     "RADAR_SITE_SERVICE_TOKEN", "RADAR_INGEST_SECRET"].filter(name => !env[name]);
-  if (missing.length) return warning("Pivot alerts are not running; missing settings: " + missing.join(", "));
+  if (missing.length) {
+    console.log("::error::Pivot alerts are not running; missing settings: " + missing.join(", "));
+    if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, "retry=false\n");   // another runner cannot help
+    process.exitCode = 1;
+    return;
+  }
   const deadline = Math.min(close + 60_000, started + MAX_RUN_MS);
   const call = site();
   const watcher = new Watcher(session, call);
   await watcher.noticeOnce("notice:connected:v1", "[GSR 피벗 알림] 연결 확인: 미국 정규장 피벗 임박 알림이 이 채팅으로 발송됩니다.")
-    .catch(() => warning("The connection message could not be sent yet."));
+    .catch(error => warning("The connection message could not be sent yet. " + failure(error)));
   const preOpen = Date.parse(session.open) - PRE_OPEN_MS;
   if (preOpen >= deadline) {
     await sleep(deadline - Date.now());
@@ -699,6 +838,13 @@ async function watch(sessionPath) {
   notice(`Session ${session.date}: watched ${watched}, over limit ${omitted}, excluded ${excluded}, `
     + `trades ${ticks} (valid ${valid}), alerts ${sent}, reconnects ${reconnects}, `
     + (closed ? "session closed." : "the next run continues."));
+  const { status, reasons } = watcher.outcome();
+  const line = "Watch outcome: " + status + (reasons.length ? " (" + reasons.join(", ") + ")" : "")
+    + (watcher.startCause ? "; last start-up failure " + watcher.startCause : "");
+  if (status === "failed") {
+    console.log("::error::" + line);          // errors keep their own annotation limit, past the warnings
+    process.exitCode = 1;
+  } else notice(line);
   if (!closed) await requestContinuation();
 }
 

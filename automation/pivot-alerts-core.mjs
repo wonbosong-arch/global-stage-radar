@@ -282,6 +282,19 @@ export class TurnoverTracker {
     this.tvol = null;
     this.providerBad = this.base ? this.base.provider_ok === false : false;
     this.gapped = false;
+    this.stragglerLow = null;                   // lowest price among opening records still coded pre-market
+    // Whether such a record traded before or after the open is unknown, so the volume counted here may miss it.
+    this.partial = Boolean(this.base?.partial);
+  }
+
+  // Accepted only before the first regular trade, when it follows the last pre-market volume without a break.
+  straggler(tick) {
+    if (!this.connectedBeforeOpen || this.seenRegular || this.gapped || !this.premarket
+        || !finite(tick.tvol) || tick.tvol !== this.premarket.tvol + tick.evol) return false;
+    this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
+    this.stragglerLow = Math.min(this.stragglerLow ?? tick.last, tick.last);
+    this.partial = true;
+    return true;
   }
 
   update(tick) {
@@ -300,6 +313,7 @@ export class TurnoverTracker {
           this.base = { tamt: this.premarket.tamt, tvol: this.premarket.tvol, provider_ok: null };
         }
         this.sumValid = Boolean(this.base);
+        if (this.base && this.partial) this.base.partial = true;    // kept with the stored day, across restarts
       }
     } else if (this.sumValid && this.lastTvol !== null && tick.tvol !== this.lastTvol + tick.evol) {
       this.sumValid = false;                    // a missed trade: the sum is no longer complete
@@ -335,6 +349,11 @@ export class TurnoverTracker {
   }
 
   current() {
+    const value = this.volume();
+    return value && this.partial ? { ...value, partial: true } : value;
+  }
+
+  volume() {
     if (!this.seenRegular) return this.connectedBeforeOpen && !this.gapped ? { usd: 0, source: "sum" } : null;
     const provider = this.providerValue();
     if (provider !== null && !this.providerBad && (this.base.provider_ok === true || (this.sumValid && this.sum > 0))) {
@@ -377,7 +396,7 @@ export function turnoverComparisons({ current, index, session, history, shares =
   const days = recent.map(day => stored.get(day.date));
   const complete = day => Boolean(day?.complete) && finite(day.minutes?.at(-1)) && day.minutes.at(-1) > 0;
   result.days = days.filter(complete).length;
-  if (!current || !finite(current.usd) || current.usd <= 0) return result;
+  if (!current || !finite(current.usd) || current.usd <= 0 || current.partial) return result;
   const estimate = current.source === "estimate";
   const full = (session.previous ?? []).filter(day => !day.early).slice(0, AVERAGE_DAYS);
   if (index !== null && full.length === AVERAGE_DAYS) {
@@ -434,10 +453,12 @@ function volumeText(turnover, update) {
   const cumulative = turnover?.cumulative;
   if (!cumulative || !finite(cumulative.usd) || cumulative.usd <= 0) return "KIS 부분 시세 거래량 미확인";
   const flow = ["KIS 부분 시세 " + (update ? "개장 " + update + "분 마감 기준 " : "") + "누적 " + (finite(turnover.shares) ? formatShares(turnover.shares) + " · " : "")
-    + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : "")];
+    + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : "")
+    + (cumulative.partial ? "(부분: 개장 첫 체결 미확정)" : "")];
   if (turnover.sameTime) flow.push("50일 같은 시점" + (turnover.sameTime.minutes ? "(개장 " + turnover.sameTime.minutes + "분 마감)" : "") + " 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
   if (turnover.daily) flow.push("50일 하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
-  if (!turnover.sameTime && !turnover.daily) flow.push("50일 비교 미확인(완전 수집 " + (turnover.days ?? 0) + "일)");
+  if (cumulative.partial) flow.push("50일 비교 미확인(부분 데이터)");
+  else if (!turnover.sameTime && !turnover.daily) flow.push("50일 비교 미확인(완전 수집 " + (turnover.days ?? 0) + "일)");
   if (update) {
     const projection = turnover.projection;
     flow.push(projection

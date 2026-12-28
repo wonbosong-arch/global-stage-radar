@@ -99,7 +99,7 @@ jobs:
         run: node automation/us-pivot-alerts.mjs watch "$RUNNER_TEMP/session.json"
       - name: Continue in the next run before the close
         if: >-
-          always() && steps.session.outcome == 'success' &&
+          always() && steps.session.outcome == 'success' && steps.watch.outputs.retry != 'false' &&
           (steps.watch.outputs.continue == 'true' || steps.watch.outcome == 'failure' || steps.watch.outcome == 'cancelled')
         env:
           GH_TOKEN: ${{ github.token }}
