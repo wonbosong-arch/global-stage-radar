@@ -2716,201 +2716,201 @@
   "per_symbol_coverage": [
     {
       "symbol": "000270",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "000660",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "000810",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "005380",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "005490",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "005930",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "006400",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "009150",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "010120",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "010130",
-      "rows": 335,
+      "rows": 336,
       "first_date": "2025-08-12",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "011200",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "012330",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "012450",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "015760",
-      "rows": 332,
+      "rows": 333,
       "first_date": "2025-08-18",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "018260",
-      "rows": 308,
+      "rows": 309,
       "first_date": "2025-09-19",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "028260",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "032830",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "033780",
-      "rows": 335,
+      "rows": 336,
       "first_date": "2025-08-12",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "034020",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "034730",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "035420",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "055550",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "066570",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "068270",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "086790",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "096770",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "105560",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "138040",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "207940",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "316140",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "329180",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "373220",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "402340",
-      "rows": 343,
+      "rows": 344,
       "first_date": "2025-07-31",
-      "latest_date": "2026-12-24"
+      "latest_date": "2026-12-28"
     },
     {
       "symbol": "A",
@@ -60444,5 +60444,47 @@
     "ZYME"
   ],
   "last_completed_scheduled_slot": "2026-12-25T22:00:00+00:00",
-  "snapshot_sha256": "9e70102689aba50c1cca5dfae365dcfd8da05e07d664b3cb65dc53cc5e38f154"
+  "snapshot_sha256": "c05acde0ea92f43ba144fa0178f465a29c39731a19037c8002b8445646b3bdb1",
+  "domestic_close": {
+    "scheduled_slot": "2026-12-28T07:30:00+00:00",
+    "updated_at_utc": "2026-12-28T07:51:34.043314+00:00",
+    "requested_symbols": 33,
+    "completed_symbols": [
+      "000270",
+      "000660",
+      "000810",
+      "005380",
+      "005490",
+      "005930",
+      "006400",
+      "009150",
+      "010120",
+      "010130",
+      "011200",
+      "012330",
+      "012450",
+      "015760",
+      "018260",
+      "028260",
+      "032830",
+      "033780",
+      "034020",
+      "034730",
+      "035420",
+      "055550",
+      "066570",
+      "068270",
+      "086790",
+      "096770",
+      "105560",
+      "138040",
+      "207940",
+      "316140",
+      "329180",
+      "373220",
+      "402340"
+    ],
+    "errors": [],
+    "complete": true
+  }
 }
