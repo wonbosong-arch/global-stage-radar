@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-28T07:50:32.930820+00:00",
-  "updated_at_kst": "2026-12-28T16:50:32.930820+09:00",
+  "updated_at_utc": "2026-12-28T21:39:18.765449+00:00",
+  "updated_at_kst": "2026-12-29T06:39:18.765449+09:00",
   "requested_symbols": 12,
   "fresh_data_symbol_count": 12,
   "fresh_data_symbols": [
@@ -169,7 +169,7 @@
     }
   ],
   "data_note": "Separate KIS price-response snapshot for provisional sector benchmarks; does not prove identity, index fit, mapping approval, or active-universe eligibility.",
-  "snapshot_sha256": "2c9b01648016b5199f6dd5870dcf2bae69e769af771985f90d099fd64841b2c4",
+  "snapshot_sha256": "73ba28245c553ec13c2f8a7ad8bfa2b8a96b96be5344fedb48c67e6dad9b29a3",
   "domestic_close": {
     "scheduled_slot": "2026-12-28T07:30:00+00:00",
     "updated_at_utc": "2026-12-28T07:50:32.930820+00:00",
