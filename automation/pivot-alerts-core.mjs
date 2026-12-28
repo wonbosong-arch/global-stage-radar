@@ -282,6 +282,16 @@ export class TurnoverTracker {
     this.tvol = null;
     this.providerBad = this.base ? this.base.provider_ok === false : false;
     this.gapped = false;
+    this.stragglerLow = null;                   // lowest price among opening records still coded pre-market
+  }
+
+  // Accepted only before the first regular trade, when it follows the last pre-market volume without a break.
+  straggler(tick) {
+    if (!this.connectedBeforeOpen || this.seenRegular || this.gapped || !this.premarket
+        || !finite(tick.tvol) || tick.tvol !== this.premarket.tvol + tick.evol) return false;
+    this.premarket = { tamt: tick.tamt, tvol: tick.tvol };
+    this.stragglerLow = Math.min(this.stragglerLow ?? tick.last, tick.last);
+    return true;
   }
 
   update(tick) {
