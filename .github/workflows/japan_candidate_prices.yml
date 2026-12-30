@@ -40,6 +40,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     environment: radar-sites
+    outputs:
+      topix_retry: ${{ steps.refresh_topix.outputs.retry }}
+      topix_finished: ${{ steps.refresh_topix.outputs.finished }}
+      topix_outcome: ${{ steps.refresh_topix.outcome }}
+      coverage_needed: >-
+        ${{ steps.publish.outputs.changed == 'true' || steps.refresh_topix.outputs.changed == 'true' ||
+        steps.refresh_topix.outcome == 'failure' }}
     steps:
       - name: Check out target branch
         uses: actions/checkout@v4
@@ -126,6 +133,8 @@ jobs:
       - name: Update previously collected TOPIX 500 research histories
         id: refresh_topix
         if: inputs.scheduled_at != '' && github.ref == 'refs/heads/data-validation-mvp'
+        # Fails the step, not the whole job, so the recovery job below can resume.
+        timeout-minutes: 17
         env:
           SCHEDULED_SLOT: ${{ steps.scheduled_collection.outputs.scheduled_slot }}
           JAPAN_STOCK_RESEARCH_SYMBOLS: ${{ vars.JAPAN_STOCK_RESEARCH_SYMBOLS || '9766,7832,6758,9697,3659,7974,9602,9684,8136,4816,6460,3635' }}
@@ -137,17 +146,76 @@ jobs:
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_japan_candidate_prices.py --topix500
 
-      - name: Request coverage report after publishing snapshots
-        if: steps.publish.outputs.changed == 'true' || steps.refresh_topix.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
-
       - name: Report incomplete scheduled close after saving available prices
-        if: steps.refresh_prices.outputs.incomplete == 'true' || steps.refresh_topix.outputs.incomplete == 'true'
+        if: >-
+          steps.refresh_prices.outputs.incomplete == 'true' ||
+          (steps.refresh_topix.outputs.incomplete == 'true' && steps.refresh_topix.outputs.retry != 'true')
         run: |
           echo "::error::The scheduled snapshot is incomplete. Review the failed job and coverage report before retrying the scheduled slot."
           exit 1
+
+  # One bounded continuation of the same slot: only TOPIX histories still short of the
+  # expected session are requested. It runs when the close left retryable symbols or stopped.
+  topix500-recovery:
+    needs: observe
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/data-validation-mvp' && inputs.scheduled_at != '' &&
+      inputs.topix500_import_date == '' && inputs.topix500_action == '' &&
+      (needs.observe.outputs.topix_retry == 'true' ||
+      (needs.observe.result == 'failure' && needs.observe.outputs.topix_outcome != 'skipped' &&
+      needs.observe.outputs.topix_finished != 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    environment: radar-sites
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-validation-mvp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Resolve the scheduled slot
+        id: slot
+        env:
+          SCHEDULED_AT: ${{ inputs.scheduled_at }}
+        run: python -m automation.check_scheduled_daily_prices --japan
+      - name: Recover unfinished TOPIX 500 research histories
+        id: refresh_topix
+        timeout-minutes: 17
+        env:
+          SCHEDULED_SLOT: ${{ steps.slot.outputs.scheduled_slot }}
+          JAPAN_STOCK_RESEARCH_SYMBOLS: ${{ vars.JAPAN_STOCK_RESEARCH_SYMBOLS || '9766,7832,6758,9697,3659,7974,9602,9684,8136,4816,6460,3635' }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+          RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
+          RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
+          RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+        run: python refresh_japan_candidate_prices.py --topix500
+
+      - name: Report incomplete scheduled close after saving available prices
+        if: steps.refresh_topix.outputs.incomplete == 'true'
+        run: |
+          echo "::error::The TOPIX 500 close is still incomplete after the bounded recovery run."
+          exit 1
+
+  # The one coverage request of a run, sent after any recovery has finished saving.
+  coverage-report:
+    needs: [observe, topix500-recovery]
+    if: >-
+      !cancelled() && (needs.observe.outputs.coverage_needed == 'true' ||
+      needs.topix500-recovery.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request coverage report after publishing snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
 
   topix500-backfill:
     if: >-

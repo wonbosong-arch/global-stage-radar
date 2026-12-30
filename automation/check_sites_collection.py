@@ -21,6 +21,9 @@ SAVED_COLLECTIONS = {
         "Collect missing complete sessions and publish privately", "Verify tracked prices were untouched",
     ),
 }
+TOPIX_STEP = "Update previously collected TOPIX 500 research histories"
+RECOVERY_JOB = "topix500-recovery"
+RECOVERY_STEP = "Recover unfinished TOPIX 500 research histories"
 
 
 def only_incomplete_saved_closes(pages, run_attempt):
@@ -37,10 +40,22 @@ def only_incomplete_saved_closes(pages, run_attempt):
     for name, job in latest.items():
         if job["conclusion"] in {"success", "skipped"}:
             continue
+        if name == RECOVERY_JOB:
+            # Private price writes are atomic, so the observe job's saved data stays
+            # publishable; its own entry decides whether that data was saved.
+            if "observe" not in latest:
+                return False
+            failed = True
+            continue
         if job["conclusion"] != "failure" or name not in SAVED_COLLECTIONS:
             return False
         outcomes = {step["name"]: step["conclusion"] for step in job["steps"]}
-        if {step for step, outcome in outcomes.items() if outcome == "failure"} != {INCOMPLETE}:
+        failures = {step for step, outcome in outcomes.items() if outcome == "failure"}
+        # A stopped TOPIX pass is complete once the recovery job has resumed it.
+        recovery = latest.get(RECOVERY_JOB, {}).get("steps", [])
+        recovered = (name == "observe" and failures == {TOPIX_STEP} and any(
+            step["name"] == RECOVERY_STEP and step["conclusion"] == "success" for step in recovery))
+        if failures != {INCOMPLETE} and not recovered:
             return False
         saved = all(outcomes.get(step) == "success" for step in SAVED_COLLECTIONS[name])
         if name == "observe" and not saved:
@@ -48,7 +63,7 @@ def only_incomplete_saved_closes(pages, run_attempt):
             saved = (
                 all(outcomes.get(step) == "skipped" for step in SAVED_COLLECTIONS[name])
                 and outcomes.get("Check whether the scheduled collection is already saved") == "success"
-                and outcomes.get("Update previously collected TOPIX 500 research histories") == "success"
+                and (recovered or outcomes.get(TOPIX_STEP) == "success")
             )
         if not saved:
             return False
