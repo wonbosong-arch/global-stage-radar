@@ -10,7 +10,11 @@ import {
   pivotVersion, previousSessionClose, selectWatch, sessionMinutes, splitSuspect, tickIssues, tickTime, trKey, turnoverComparisons,
   turnoverUse, worseSource,
 } from "./pivot-alerts-core.mjs";
+import { MinuteVolume } from "./pivot-minute-volume.mjs";
+import { minuteBarReader } from "./kis-minute-bars.mjs";
 
+// Minute bars are read ahead of the alert band (pivot × 0.99), so that they are there when a price reaches it.
+const BAR_NEAR = 0.97, BAR_ABOVE = 1.01;
 const KIS_REST = "https://openapi.koreainvestment.com:9443";
 const KIS_WS = "ws://ops.koreainvestment.com:21000/tryitout/HDFSCNT0";
 const MAX_RUN_MS = 345 * 60_000;          // under the 360-minute job limit; the next queued run continues
@@ -251,6 +255,7 @@ export class Watcher {
     for (const [id, state] of this.follow) {
       if (!current.has(id) || pivotVersion(current.get(id)) !== state.version) this.follow.delete(id);
     }
+    this.volume?.track(watch);
     await this.restore(watch);
     Object.assign(this.counts, { watched: watch.length, omitted: omitted.length, excluded: excluded.length });
     this.maxWatched = Math.max(this.maxWatched, watch.length);
@@ -536,6 +541,9 @@ export class Watcher {
       const sameTime = turnover.sameTime && { ...turnover.sameTime, minutes };
       turnover = { ...compare({ current: tracker?.current(), shares: tracker?.shares() }, null), sameTime };
     }
+    // Read from memory only: a message never waits for a minute-bar request.
+    const bars = this.volume?.compare(asset.id, update ? extra.minutes : this.volume.closed(now));
+    if (bars) turnover = { ...turnover, bars };
     return formatAlert({ symbol: asset.symbol, price, pivot: asset.pivot, atr: asset.atr, turnover, at,
       chartUrl: chartLink(env.RADAR_SITE_URL, asset.id), ...extra });
   }
@@ -589,6 +597,18 @@ export class Watcher {
     }
   }
 
+  // Assets whose minute bars can be needed soon: those owed a volume update first, then those near their pivot.
+  barFocus(now = Date.now()) {
+    const open = Date.parse(this.session.open), last = FOLLOW_UP_MINUTES.at(-1);
+    const updating = now < open + last * 60_000 + CHECKPOINT_WINDOW_MS
+      ? [...this.follow].filter(([, state]) => !state.done.has(last)).map(([id]) => id) : [];
+    const near = [...this.assets.values()].filter(asset => {
+      const price = this.latest.get(asset.id)?.price;
+      return !this.done.has(asset.id) && price >= asset.pivot * BAR_NEAR && price <= asset.pivot * BAR_ABOVE;
+    }).sort((left, right) => this.latest.get(right.id).price / right.pivot - this.latest.get(left.id).price / left.pivot);
+    return [...new Set([...updating, ...near.map(asset => asset.id)])];
+  }
+
   // Volume updates 5, 15, 30 and 60 minutes after the open, once the checkpoint minute's sample is complete
   // (SAMPLE_GRACE_MS later). Each is decided once, on a trade no older than
   // 30 seconds, after re-reading the confirmed pivots; a missed or out-of-band one is never sent later.
@@ -628,7 +648,7 @@ export class Watcher {
           skipped = !inFollowBand(latest.price, current.pivot);
           if (skipped) return null;
           const text = this.message(current, latest.price, latest.at, Date.now(), { kind: "update", minutes });
-          history = /50일 (같은 시점|하루 평균)/.test(text);
+          history = /(50일|최근 \d+일) (같은 시점|하루 평균)/.test(text);
           return text;
         };
         if (await this.send(compose, until)) {
@@ -758,6 +778,8 @@ export class Watcher {
       await sleep(1000);
       const now = Date.now();
       this.record(now);
+      this.volume?.focus(this.barFocus(now));
+      this.volume?.pump().catch(() => warning("Minute-bar volume could not be updated."));
       if (now < Date.parse(this.session.close) && this.silent(now)) {
         this.stalled = true;
         break;
@@ -820,6 +842,11 @@ async function watch(sessionPath) {
   const deadline = Math.min(close + 60_000, started + MAX_RUN_MS);
   const call = site();
   const watcher = new Watcher(session, call);
+  // Volume comparisons need the shared token store; without it alerts are sent as before.
+  if (env.KIS_TOKEN_STORE_CONFIG) {
+    watcher.volume = new MinuteVolume({ session, call, warn: warning,
+      fetchPage: minuteBarReader({ appKey: env.KIS_APP_KEY, appSecret: env.KIS_APP_SECRET }) });
+  }
   await watcher.noticeOnce("notice:connected:v1", "[GSR 피벗 알림] 연결 확인: 미국 정규장 피벗 임박 알림이 이 채팅으로 발송됩니다.")
     .catch(error => warning("The connection message could not be sent yet. " + failure(error)));
   const preOpen = Date.parse(session.open) - PRE_OPEN_MS;
@@ -834,6 +861,9 @@ async function watch(sessionPath) {
   const { watched, omitted, excluded, ticks, valid, sent, reconnects } = watcher.counts;
   const closed = Date.now() >= close;
   notice(watcher.report());
+  if (watcher.volume) {
+    notice("Minute-bar requests " + watcher.volume.requests + " (history " + watcher.volume.used.history + ").");
+  }
   if (!watcher.reliable()) warning("US real-time reception is not verified: most regular-session records were rejected or none arrived.");
   notice(`Session ${session.date}: watched ${watched}, over limit ${omitted}, excluded ${excluded}, `
     + `trades ${ticks} (valid ${valid}), alerts ${sent}, reconnects ${reconnects}, `

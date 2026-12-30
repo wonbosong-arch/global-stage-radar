@@ -17,6 +17,9 @@ on:
     paths:
       - "automation/us-pivot-alerts.mjs"
       - "automation/pivot-alerts-core.mjs"
+      - "automation/pivot-minute-volume.mjs"
+      - "automation/kis-minute-bars.mjs"
+      - "kis_rest_token.py"
       - "automation/us_session.py"
       - "sites/worker/levels.js"
       - "tests/us-pivot-alerts.test.mjs"
@@ -85,6 +88,11 @@ jobs:
       - name: Read the US session
         id: session
         run: python automation/us_session.py > "$RUNNER_TEMP/session.json"
+      # For the volume comparisons only: a failure here leaves the alerts as they are.
+      - name: Install the shared KIS token reader
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python -m pip install --quiet requests pandas boto3 "cryptography==50.0.2"
       - name: Watch the regular session
         id: watch
         timeout-minutes: 350
@@ -96,6 +104,7 @@ jobs:
           RADAR_SITE_URL: ${{ vars.RADAR_SITE_URL }}
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
         run: node automation/us-pivot-alerts.mjs watch "$RUNNER_TEMP/session.json"
       - name: Continue in the next run before the close
         if: >-
