@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import json
 import statistics as st
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -89,7 +91,7 @@ def yahoo(symb, interval, period):
     frame = yfinance.Ticker(symb).history(period=period, interval=interval, prepost=False, auto_adjust=False)
     days = defaultdict(dict)
     for at, row in frame.iterrows():
-        days[at.strftime("%Y%m%d")][at.hour * 60 + at.minute - 570 if interval != "1d" else 0] = float(row["Volume"])
+        days[at.strftime("%Y%m%d")][at.hour * 60 + at.minute - 570 if interval != "1d" else 0] = (float(row["Volume"]),)
     return days
 
 
@@ -133,7 +135,7 @@ def check(client, excd, symb):
     try:
         full = yahoo(symb, "1d", "6mo")
         past = [d for d in dates[1:-1] if d in full]
-        out["regular_volume_over_yahoo_daily"] = spread(cum(days[d], 390) / full[d][0] for d in past if full[d][0])
+        out["regular_volume_over_yahoo_daily"] = spread(cum(days[d], 390) / full[d][0][0] for d in past if full[d][0][0])
         five = yahoo(symb, "5m", "60d")
         past = [d for d in dates[1:-1] if d in five]
         out["over_yahoo_5m_cumulative"] = {str(m): spread(cum(days[d], m) / cum(five[d], m) for d in past if cum(five[d], m))
@@ -142,15 +144,15 @@ def check(client, excd, symb):
         shared = [d for d in dates[1:-1] if d in one]
         lags = {}
         for lag in (-1, 0, 1):
-            pairs = [(days[d][i + lag][0], v) for d in shared for i, v in one[d].items() if 1 <= i < 389 and i + lag in days[d]]
+            pairs = [(days[d][i + lag][0], v[0]) for d in shared for i, v in one[d].items() if 1 <= i < 389 and i + lag in days[d]]
             lags[str(lag)] = round(st.correlation(*zip(*pairs)), 4) if len(pairs) > 30 else None
         out["kis_label_minus_yahoo_start_correlation"] = lags
     except Exception as error:  # noqa: BLE001
-        out["yahoo_error"] = type(error).__name__
+        out["yahoo_error"] = f"{type(error).__name__} {str(error)[:60]}"
     # Full regular days: not the oldest page edge, not today, the bar count of a whole session.
     complete = [d for d in dates[1:-1] if sum(0 <= i < 390 for i in days[d]) >= 385]
     out["complete_days"] = len(complete)
-    for window in (20, 50):
+    for window in (10, 15, 20):
         errors = {}
         for m in MARKS:
             found = []
@@ -162,8 +164,27 @@ def check(client, excd, symb):
     return out
 
 
+def latency(client, excd, symb, rounds=3):
+    """How long after a minute closes its bar appears and stops changing."""
+    out = []
+    for _ in range(rounds):
+        boundary = (int(time.time()) // 60 + 1) * 60
+        local = datetime.fromtimestamp(boundary - 60, ZoneInfo("America/New_York")).strftime("%Y%m%d%H%M00")
+        seen = {}
+        for after in (2, 5, 10, 20, 40):
+            time.sleep(max(0, boundary + after - time.time()))
+            payload = get(client, MINUTE, {"AUTH": "", "EXCD": excd, "SYMB": symb, "NMIN": "1", "PINC": "1",
+                                           "NEXT": "", "NREC": "120", "FILL": "", "KEYB": ""})
+            seen[after] = next((float(r["evol"]) for r in payload["output2"] if r["xymd"] + r["xhms"] == local), None)
+        final = seen[40]
+        out.append({str(k): (None if v is None or not final else round(v / final, 4)) for k, v in seen.items()})
+    return out
+
+
 def main():
     client = KISOverseasPrices()
+    for excd, symb in (SYMBOLS[0], SYMBOLS[3]):
+        print("LATENCY", symb, json.dumps(latency(client, excd, symb)), flush=True)
     for excd, symb in SYMBOLS:
         print(symb, json.dumps(check(client, excd, symb)), flush=True)
     for excd, symb in SYMBOLS[:1]:
