@@ -321,7 +321,7 @@ check, with 10 earlier days, the median was about 20–35% at 5 minutes, 10–25
   5 minutes, doubling to 30. A missing or rejected token pauses them for 10.
 - Simulated first run with nothing stored (test `first run: …`): starting 30
   minutes before the open, all of 15 or 41 assets are ready at the open; starting
-  at the open, 6 of 15 are ready at minute 5 and all at 15, 5 of 41 at minute 5
+  at the open, 6 of 15 are ready at minute 5 and all at 15, 4 of 41 at minute 5
   and 14 at 15. The others show `확보 N일` until filled. The simulation assumes
   immediate answers; real latency lowers these numbers.
 - No scheduled collection runs during the US regular session (the daily
