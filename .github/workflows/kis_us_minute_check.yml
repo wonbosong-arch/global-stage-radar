@@ -1,0 +1,29 @@
+name: Temporary read-only KIS US minute check (issue 507)
+on:
+  push:
+    branches: [claude/amazing-ptolemy-y6ctjm]
+    paths: [kis_us_minute_check.py]
+permissions:
+  contents: read
+concurrency:
+  # Share the KIS queue with scheduled collection; never interrupt it.
+  group: daily-closing-price-snapshot
+  queue: max
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --quiet pandas requests yfinance
+      - name: Public samples only, nothing saved
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: python kis_us_minute_check.py
