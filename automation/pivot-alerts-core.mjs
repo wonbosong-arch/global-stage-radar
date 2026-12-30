@@ -460,8 +460,8 @@ function barsText(bars) {
   text.push(days + " 하루 평균의 " + Math.round(bars.daily) + "%");
   if (bars.projection) {
     text.push("당일 예상 거래대금(추정) " + formatUsdKorean(bars.projection.usd) + " · " + days + " 평균 거래대금의 "
-      + Math.round(bars.projection.pct) + "% · 같은 경과분 비중 중앙값, 과거 교차검증 중간 오차 ±"
-      + Math.round(bars.projection.error) + "%");
+      + Math.round(bars.projection.pct) + "% · 같은 경과분 비중 중앙값, 과거→다음 날 검정 중앙 절대상대오차 "
+      + Math.round(bars.projection.error) + "%(" + bars.projection.samples + "회)");
   }
   return text;
 }

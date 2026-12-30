@@ -13,6 +13,8 @@ import {
 import { MinuteVolume } from "./pivot-minute-volume.mjs";
 import { minuteBarReader } from "./kis-minute-bars.mjs";
 
+// Minute bars are read ahead of the alert band (pivot × 0.99), so that they are there when a price reaches it.
+const BAR_NEAR = 0.97, BAR_ABOVE = 1.01;
 const KIS_REST = "https://openapi.koreainvestment.com:9443";
 const KIS_WS = "ws://ops.koreainvestment.com:21000/tryitout/HDFSCNT0";
 const MAX_RUN_MS = 345 * 60_000;          // under the 360-minute job limit; the next queued run continues
@@ -595,6 +597,18 @@ export class Watcher {
     }
   }
 
+  // Assets whose minute bars can be needed soon: those owed a volume update first, then those near their pivot.
+  barFocus(now = Date.now()) {
+    const open = Date.parse(this.session.open), last = FOLLOW_UP_MINUTES.at(-1);
+    const updating = now < open + last * 60_000 + CHECKPOINT_WINDOW_MS
+      ? [...this.follow].filter(([, state]) => !state.done.has(last)).map(([id]) => id) : [];
+    const near = [...this.assets.values()].filter(asset => {
+      const price = this.latest.get(asset.id)?.price;
+      return !this.done.has(asset.id) && price >= asset.pivot * BAR_NEAR && price <= asset.pivot * BAR_ABOVE;
+    }).sort((left, right) => this.latest.get(right.id).price / right.pivot - this.latest.get(left.id).price / left.pivot);
+    return [...new Set([...updating, ...near.map(asset => asset.id)])];
+  }
+
   // Volume updates 5, 15, 30 and 60 minutes after the open, once the checkpoint minute's sample is complete
   // (SAMPLE_GRACE_MS later). Each is decided once, on a trade no older than
   // 30 seconds, after re-reading the confirmed pivots; a missed or out-of-band one is never sent later.
@@ -764,6 +778,7 @@ export class Watcher {
       await sleep(1000);
       const now = Date.now();
       this.record(now);
+      this.volume?.focus(this.barFocus(now));
       this.volume?.pump().catch(() => warning("Minute-bar volume could not be updated."));
       if (now < Date.parse(this.session.close) && this.silent(now)) {
         this.stalled = true;
@@ -846,7 +861,9 @@ async function watch(sessionPath) {
   const { watched, omitted, excluded, ticks, valid, sent, reconnects } = watcher.counts;
   const closed = Date.now() >= close;
   notice(watcher.report());
-  if (watcher.volume) notice("Minute-bar requests " + watcher.volume.requests + ".");
+  if (watcher.volume) {
+    notice("Minute-bar requests " + watcher.volume.requests + " (history " + watcher.volume.used.history + ").");
+  }
   if (!watcher.reliable()) warning("US real-time reception is not verified: most regular-session records were rejected or none arrived.");
   notice(`Session ${session.date}: watched ${watched}, over limit ${omitted}, excluded ${excluded}, `
     + `trades ${ticks} (valid ${valid}), alerts ${sent}, reconnects ${reconnects}, `

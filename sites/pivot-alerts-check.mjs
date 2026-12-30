@@ -131,4 +131,36 @@ assert.equal((await call("turnover?ids=" + encodeURIComponent(us) + "&from=2026-
 assert.equal((await call("turnover", "PUT", { asset_id: us, us_date: "2026-12-18", source: "guess", minutes })).status, 400);
 assert.equal((await call("turnover", "PUT", { asset_id: us, us_date: "2026-12-18", source: "sum", minutes: [-1] })).status, 400);
 assert.equal((await call("turnover?ids=bad&from=2026-10-01")).status, 400);
+// Minute-bar history (#507, #509): the real module against the built Worker and D1, saved and read back.
+const { MinuteVolume, cacheId } = await import(pathToFileURL(resolve("automation/pivot-minute-volume.mjs")));
+const session = { date: "2026-12-21", open: "2026-12-21T14:30:00Z", close: "2026-12-21T21:00:00Z",
+  previous: [{ date: "2026-12-18", early: false }, { date: "2026-12-17", early: false }] };
+const bar = (xymd, index) => ({ xymd, eamt: "1000", evol: "10", last: "100",
+  xhms: String(Math.floor((570 + index) / 60)).padStart(2, "0") + String((570 + index) % 60).padStart(2, "0") + "00" });
+const source = ["20261218", "20261217"].flatMap(xymd => Array.from({ length: xymd === "20261217" ? 380 : 390 },
+  (_, index) => bar(xymd, index)).concat(bar(xymd, -1))).sort((a, b) => (b.xymd + b.xhms).localeCompare(a.xymd + a.xhms));
+const viaWorker = async (method, path, body) => {
+  const response = await call(path, method, body);
+  assert.equal(response.status, 200, path);
+  return response.body;
+};
+const fill = async () => {
+  let requests = 0;
+  const volume = new MinuteVolume({ session, call: viaWorker, limits: { today: 0 },
+    fetchPage: async ({ key }) => (requests++, source.filter(row => row.xymd + row.xhms <= key).slice(0, 120)) });
+  volume.track([{ id: us, exchange: "NAS", symbol: "RBRK" }]);
+  while (await volume.step()) { /* until nothing is due */ }
+  return { requests, days: volume.states.get(us).history.days };
+};
+const liveRow = () => call("turnover?ids=" + encodeURIComponent(us) + "&from=2026-10-01").then(result => result.body);
+const liveBefore = await liveRow();
+assert.equal((await fill()).days.size, 1);
+const cached = (await call("turnover?ids=" + encodeURIComponent(cacheId(us)) + "&from=2026-10-01")).body;
+assert.deepEqual(cached.map(day => [day.us_date, day.complete, day.minutes.length, day.base.tries ?? null]),
+  [["2026-12-17", false, 1, 1], ["2026-12-18", true, 390, null]]);
+assert.equal(cached[1].minutes.at(-1), 390_000);
+const again = await fill();
+assert.deepEqual([again.days.size, again.days.get("2026-12-18").at(-1)], [1, 390_000]);
+assert.ok(again.requests > 0 && again.requests < 6, "only the incomplete session is read again");
+assert.deepEqual(await liveRow(), liveBefore, "live-feed rows are untouched");
 console.log("Pivot alert Worker checks passed.");

@@ -12,7 +12,8 @@ import {
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
 import { SAMPLE_KEYS, SAMPLE_RULE, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
-import { MinuteVolume } from "../automation/pivot-minute-volume.mjs";
+import { MinuteVolume, parseBars } from "../automation/pivot-minute-volume.mjs";
+import { minuteBarReader } from "../automation/kis-minute-bars.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -1299,13 +1300,19 @@ test("missing settings fail the watch and ask for no new run", () => {
 
 // Issue #507: comparisons from KIS 1-minute bars, today and history alike.
 // Every earlier session trades 1,000 USD a minute (390,000 a day); today trades 2,000 a minute.
+// One bar as KIS sends it: amount, shares and last price of that minute (price 100).
+const bar = (xymd, index, usd) => {
+  const at = 570 + index;
+  return { xymd, xhms: String(Math.floor(at / 60)).padStart(2, "0") + String(at % 60).padStart(2, "0") + "00",
+    eamt: String(usd), evol: String(Number(usd) / 100), last: "100" };
+};
+
 function barSource({ days = 21, fail = false, todayValue = 2000 } = {}) {
   const dates = previous.filter(day => !day.early).slice(0, days).map(day => day.date.replaceAll("-", ""));
-  const local = index => String(Math.floor((570 + index) / 60)).padStart(2, "0") + String((570 + index) % 60).padStart(2, "0") + "00";
   const old = [];
   for (const xymd of dates) {
-    old.push({ xymd, xhms: "090000", eamt: "5" });                    // pre-market: proves the open is covered
-    for (let index = 0; index < 390; index++) old.push({ xymd, xhms: local(index), eamt: "1000" });
+    old.push(bar(xymd, -30, 500));                                     // pre-market: left out
+    for (let index = 0; index < 390; index++) old.push(bar(xymd, index, 1000));
   }
   const requests = [];
   const fetchPage = async ({ key }) => {
@@ -1313,7 +1320,7 @@ function barSource({ days = 21, fail = false, todayValue = 2000 } = {}) {
     if (fail) throw new Error("down");
     const today = [];
     for (let index = -1; index < Math.floor((Date.now() - open) / 60_000) && index < 390; index++) {
-      today.push({ xymd: "20261221", xhms: local(index), eamt: index < 0 ? "7" : String(todayValue) });
+      today.push(bar("20261221", index, index < 0 ? 700 : todayValue));
     }
     return [...old, ...today].filter(row => !key || row.xymd + row.xhms <= key)
       .sort((left, right) => (right.xymd + right.xhms).localeCompare(left.xymd + left.xhms)).slice(0, 120);
@@ -1351,12 +1358,13 @@ test("alerts compare minute bars with the sessions really stored and project the
   const update = run.sent.find(text => text.startsWith("[거래량 업데이트]"));
   assert.match(update, /KIS 1분봉\(부분 시세\) 개장 [45]분 마감 누적 \$[\d,]+만?/);
   assert.match(update, /최근 21일 같은 시점 평균 2\.00배 · 최근 21일 하루 평균의 [23]%/);
-  assert.match(update, /당일 예상 거래대금\(추정\) \$78만 · 최근 21일 평균 거래대금의 200% · .*중간 오차 ±0%/);
+  assert.match(update, /당일 예상 거래대금\(추정\) \$78만 · 최근 21일 평균 거래대금의 200% · .*과거→다음 날 검정 중앙 절대상대오차 0%\(11회\)/);
   assert.doesNotMatch(update, /50일|당일 예상 미확인/);
 });
 
 test("fewer than 20 stored sessions are named as they are and compared with nothing", async t => {
   const run = await withBars(t, { days: 7 });
+  await run.feed(minute(5), 98, next(500));                     // near the pivot: today's bars are read ahead
   await run.feed(minute(10), 99.5, next(1000));
   assert.match(run.sent[0], /분봉 비교 미확인\(확보 7일\)/);
   assert.doesNotMatch(run.sent[0], /최근 7일 (같은|하루)|당일 예상 거래대금/);
@@ -1386,14 +1394,296 @@ test("stored sessions are not fetched again, and live-feed rows keep their own i
   assert.ok(firstRead >= 21 * 3);
   assert.ok([...site.rows.values()].every(row => row.asset_id === "us-research/NAS:RBRK/R1M" && row.minutes.at(-1) === 390_000));
   await read();
-  assert.equal(source.requests.length, firstRead);
+  assert.equal(source.requests.length, firstRead + 1, "one look beyond the depth, no stored session again");
 });
 
 test("today's bars are not used when they lag more than two minutes", t => {
   const volume = new MinuteVolume({ session, call: async () => [], fetchPage: async () => [] });
   volume.track([asset("RBRK", 100)]);
   const state = volume.states.get("us-research/NAS:RBRK");
-  state.today = { bars: new Map([[0, 5000]]), through: 10 };
+  state.today = { bars: new Map(Array.from({ length: 10 }, (_, index) => [index, 500])), through: 10 };
   assert.equal(volume.compare("us-research/NAS:RBRK", 12).minutes, 10);
   assert.equal(volume.compare("us-research/NAS:RBRK", 13), null);
+});
+
+// Issue #509: what was not really received is never counted.
+const RBRK_ID = "us-research/NAS:RBRK";
+const newestFirst = rows => [...rows].sort((left, right) => (right.xymd + right.xhms).localeCompare(left.xymd + left.xhms));
+const span = (xymd, from, to, usd = 2000) => Array.from({ length: to - from }, (_, index) => bar(xymd, from + index, usd));
+
+// Today's reader on its own, at `minute` minutes after the open, with a source that answers `pages(key)`.
+async function todayReader(t, atMinute, pages, limits) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: minute(atMinute) + 4000 });
+  const keys = [];
+  const volume = new MinuteVolume({ session, call: async () => [], limits: { history: 0, ...limits },
+    fetchPage: async ({ key }) => (keys.push(key), pages(key, keys.length)) });
+  volume.track([asset("RBRK", 100)]);
+  const read = async () => { while (await volume.step()) { /* until nothing is due */ } };
+  await read();
+  return { volume, keys, read, state: volume.states.get(RBRK_ID) };
+}
+
+const paged = rows => key => newestFirst(rows).filter(row => !key || row.xymd + row.xhms <= key).slice(0, 120);
+
+test("one past minute with pre-market bars confirms one minute, never the minute asked for", async t => {
+  const run = await todayReader(t, 5, paged([bar("20261221", -2, 900), bar("20261221", -1, 900), bar("20261221", 0, 700)]));
+  assert.equal(run.state.today.through, 1);
+  assert.equal(run.volume.compare(RBRK_ID, 5), null);
+  assert.deepEqual([run.volume.compare(RBRK_ID, 1).usd, run.volume.compare(RBRK_ID, 1).minutes], [700, 1]);
+});
+
+test("an empty or old answer confirms nothing and is not asked again at once", async t => {
+  for (const rows of [[], span("20261218", 0, 390)]) {
+    const run = await todayReader(t, 5, paged(rows));
+    assert.equal(run.state.today.through, 0);
+    assert.equal(run.volume.compare(RBRK_ID, 5), null);
+    assert.equal(run.keys.length, 1);
+    t.mock.timers.reset();
+  }
+});
+
+test("a delayed feed is named by its real minute, and three minutes behind is not used", async t => {
+  const late = await todayReader(t, 5, paged(span("20261221", 0, 4)));
+  assert.equal(late.volume.compare(RBRK_ID, 5).minutes, 4);
+  assert.equal(late.volume.compare(RBRK_ID, 5).usd, 8000);
+  t.mock.timers.reset();
+  const later = await todayReader(t, 5, paged(span("20261221", 0, 2)));
+  assert.equal(later.volume.compare(RBRK_ID, 5), null);
+});
+
+test("a follow-up with bars up to minute 4 says 4 minutes", async t => {
+  const source = barSource(), site = barSite([asset("RBRK", 100)]);
+  const run = await live(t, { site });
+  run.watcher.volume = new MinuteVolume({ session, call: site.call, fetchPage: async request =>
+    (await source.fetchPage(request)).filter(row => row.xymd !== "20261221" || row.xhms <= "093300") });
+  run.watcher.volume.track(run.assets);
+  await run.feed(open + 2000, 101.5, first);
+  await run.feed(minute(5) + 6000, 101, next(200));
+  await run.to(minute(5) + 20_000);
+  const update = run.sent.find(text => text.startsWith("[거래량 업데이트]"));
+  assert.match(update, /KIS 1분봉\(부분 시세\) 개장 4분 마감 누적/);
+  assert.doesNotMatch(update, /1분봉\(부분 시세\) 개장 5분|당일 예상 거래대금\(추정\)/);
+});
+
+test("a missing minute is not zero, an explicit trade-less minute is", async t => {
+  const hole = await todayReader(t, 10, paged([...span("20261221", 0, 3), ...span("20261221", 4, 10)]));
+  assert.equal(hole.state.today.through, 3);
+  assert.equal(hole.volume.compare(RBRK_ID, 10), null);
+  t.mock.timers.reset();
+  const quiet = await todayReader(t, 10, paged([...span("20261221", 0, 3), ...span("20261221", 3, 6, 0), ...span("20261221", 6, 10)]));
+  assert.deepEqual([quiet.state.today.through, quiet.volume.compare(RBRK_ID, 10).usd], [10, 14_000]);
+});
+
+test("missing, non-numeric, negative or wrong-unit amounts leave their minute unconfirmed", () => {
+  const good = bar("20261221", 0, 1000);
+  assert.equal(parseBars([good])[0].usd, 1000);
+  for (const change of [{ eamt: "" }, { eamt: "abc" }, { eamt: "-5" }, { eamt: "NaN" }, { eamt: undefined },
+    { evol: "" }, { last: "0" }, { eamt: "1" }, { eamt: "0" }, { evol: "0" }]) {
+    assert.equal(parseBars([{ ...good, ...change }])[0].usd, null, JSON.stringify(change));
+  }
+  for (const rows of [[good, good], [bar("20261221", 0, 1), bar("20261221", 1, 1)], [{ ...good, xhms: "0930" }],
+    [{ ...good, xhms: "093030" }], [{ ...good, xymd: "" }]]) assert.throws(() => parseBars(rows), /minute bars/);
+});
+
+test("pages are followed to the open; a repeated or lost page confirms only what is contiguous", async t => {
+  const rows = span("20261221", 0, 300);
+  const full = await todayReader(t, 300, paged(rows));
+  assert.deepEqual([full.state.today.through, full.keys.length], [300, 3]);
+  t.mock.timers.reset();
+  // The source ignores the cursor and sends the newest page again: the reader gives up instead of looping.
+  const repeated = await todayReader(t, 300, () => newestFirst(rows).slice(0, 120));
+  assert.equal(repeated.state.today.through, 0);
+  assert.equal(repeated.keys.length, 2);
+  t.mock.timers.reset();
+  // The second page is lost: minutes 60 to 179 never arrive.
+  const lost = await todayReader(t, 300, paged(rows.filter((_, index) => index < 60 || index >= 180)));
+  assert.equal(lost.state.today.through, 60);
+  assert.equal(lost.volume.compare(RBRK_ID, 300), null);
+});
+
+test("a later correction of a bar replaces what was held", async t => {
+  let value = 2000;
+  const run = await todayReader(t, 5, key => paged(span("20261221", 0, 6, value))(key));
+  assert.equal(run.volume.compare(RBRK_ID, 5).usd, 10_000);
+  value = 3000;
+  t.mock.timers.tick(60_000);
+  await run.read();
+  assert.equal(run.volume.compare(RBRK_ID, 6).usd, 18_000);
+});
+
+// Earlier sessions: `edit(date index, rows)` changes what the source holds for one of them.
+function historySource({ days = 21, edit = (_, rows) => rows } = {}) {
+  const dates = previous.filter(day => !day.early).slice(0, days).map(day => day.date.replaceAll("-", ""));
+  const all = newestFirst(dates.flatMap((xymd, i) => edit(i, [bar(xymd, -30, 500), ...span(xymd, 0, 390, 1000)])));
+  const keys = [];
+  return { keys, dates, fetchPage: async ({ key }) => (keys.push(key), all.filter(row => row.xymd + row.xhms <= key).slice(0, 120)) };
+}
+
+async function fill(site, source, options = {}) {
+  const volume = new MinuteVolume({ session, call: site.call, fetchPage: source.fetchPage, limits: { today: 0 }, ...options });
+  volume.track([asset("RBRK", 100)]);
+  for (let guard = 0; guard < 2000 && await volume.step(); guard++) { /* until nothing is due */ }
+  return { volume, history: volume.states.get(RBRK_ID).history };
+}
+
+const isoDate = xymd => xymd.slice(0, 4) + "-" + xymd.slice(4, 6) + "-" + xymd.slice(6);
+const rowOf = (site, xymd) => site.rows.get(RBRK_ID + "/R1M" + isoDate(xymd));
+
+test("a session with a gap, a late start or an early end is not complete, and is retried three times at most", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const cut = { 1: index => index !== 200, 3: index => index >= 10, 5: index => index < 380 };
+  const edit = (i, rows) => cut[i] ? rows.filter(row => {
+    const index = Number(row.xhms.slice(0, 2)) * 60 + Number(row.xhms.slice(2, 4)) - 570;
+    return index < 0 || cut[i](index);
+  }) : rows;
+  const site = barSite([]), source = historySource({ edit });
+  const { history } = await fill(site, source);
+  assert.equal(history.days.size, 18);
+  for (const i of [1, 3, 5]) {
+    assert.equal(rowOf(site, source.dates[i]).complete, false);
+    assert.equal(rowOf(site, source.dates[i]).base.tries, 1);
+  }
+  assert.equal(rowOf(site, source.dates[1]).base.missing, 1);
+  await fill(site, source);
+  await fill(site, source);
+  assert.equal(rowOf(site, source.dates[1]).base.tries, 3);
+  const before = source.keys.length;
+  const last = await fill(site, source);
+  assert.equal(last.history.days.size, 18, "never filled with zeros");
+  assert.ok(source.keys.length - before <= 2, "only the depth end is looked at again");
+});
+
+test("a failed save and a hole older than newer stored sessions are read again; nothing stored is", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const site = barSite([]), source = historySource();
+  const failing = { rows: site.rows, call: async (method, path, body) => {
+    if (method === "PUT" && body.us_date === isoDate(source.dates[7])) throw new Error("save failed");
+    return site.call(method, path, body);
+  } };
+  await fill(failing, source);
+  assert.equal(site.rows.size, 20, "newer and older sessions are still saved");
+  const before = source.keys.length;
+  const { history } = await fill(site, source);
+  assert.equal(history.days.size, 21);
+  assert.equal(site.rows.size, 21);
+  assert.equal(source.keys[before], source.dates[7] + "155900");
+  assert.ok(source.keys.length - before <= 6, "only the hole and the depth end");
+});
+
+test("malformed or partial cache rows are not used, and a failed page is asked again", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const site = barSite([]), source = historySource();
+  const minutes = Array.from({ length: 390 }, (_, index) => (index + 1) * 1000);
+  const put = (i, changes) => site.call("PUT", "turnover", { asset_id: RBRK_ID + "/R1M",
+    us_date: isoDate(source.dates[i]), complete: true, minutes, base: { sample: "rest1m" }, ...changes });
+  await put(0, { minutes: minutes.slice(0, 200) });
+  await put(1, { minutes: minutes.map(() => null) });
+  await put(2, { minutes: [...minutes].reverse() });
+  await put(3, { base: { sample: "close+5s" } });
+  let calls = 0;
+  const flaky = { dates: source.dates, fetchPage: async request => {
+    if (++calls === 3) throw new Error("page failed");
+    return source.fetchPage(request);
+  } };
+  const volume = new MinuteVolume({ session, call: site.call, fetchPage: flaky.fetchPage, limits: { today: 0 } });
+  volume.track([asset("RBRK", 100)]);
+  for (let guard = 0; guard < 2000; guard++) if (!await volume.step()) t.mock.timers.tick(61_000);
+  const days = volume.states.get(RBRK_ID).history.days;
+  assert.equal(days.size, 21);
+  assert.ok([...days.values()].every(day => day.length === 390 && day.at(-1) === 390_000));
+});
+
+test("a run stops at its request limits, and a rate limit or a missing token pauses everything", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const limited = await fill(barSite([]), historySource(), { limits: { history: 5, today: 0 } });
+  assert.equal(limited.volume.requests, 5);
+  // Stored sessions are loaded even when no history request is left.
+  const stored = barSite([]);
+  await fill(stored, historySource());
+  const spent = await fill(stored, historySource(), { limits: { history: 0, today: 0 } });
+  assert.deepEqual([spent.history.days.size, spent.volume.requests], [21, 0]);
+  for (const [error, pause] of [[{ rateLimited: true }, 5 * 60_000], [{ unavailable: true }, 10 * 60_000]]) {
+    const run = await fill(barSite([]), { fetchPage: async () => { throw Object.assign(new Error("x"), error); } });
+    assert.equal(run.volume.requests, 1);
+    assert.equal(run.volume.resume - Date.now(), pause);
+  }
+});
+
+test("the reader names rate limits, and reads the token again only after a rejection", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  t.mock.timers.enable({ apis: ["Date"], now: open });
+  let reads = 0, reply;
+  globalThis.fetch = async () => reply;
+  const read = minuteBarReader({ appKey: "k", appSecret: "s", token: async () => (reads++, "t") });
+  const request = () => read({ exchange: "NAS", symbol: "RBRK", key: "" });
+  reply = new Response("{}", { status: 429 });
+  await assert.rejects(request, error => error.rateLimited === true);
+  reply = new Response('{"rt_cd":"1","msg_cd":"EGW00201"}', { status: 500 });
+  await assert.rejects(request, error => error.rateLimited === true);
+  assert.equal(reads, 1);
+  reply = new Response('{"rt_cd":"1","msg_cd":"EGW00123"}', { status: 500 });
+  await assert.rejects(request);
+  await assert.rejects(request, error => error.unavailable === true, "not at once");
+  t.mock.timers.tick(10 * 60_000);
+  reply = new Response('{"rt_cd":"0","output2":[]}');
+  assert.deepEqual(await request(), []);
+  assert.equal(reads, 2);
+});
+
+test("today's bars are read for follow-up and near assets only", async () => {
+  const watcher = new Watcher(session, fakeSite([]).call, async () => true);
+  for (const [symbol, price] of [["FAR", 90], ["NEAR", 98], ["HELD", 99.5], ["DONE", 99.5], ["OVER", 103], ["UPD", 104]]) {
+    const item = asset(symbol, 100);
+    watcher.assets.set("DNAS" + symbol, item);
+    watcher.latest.set(item.id, { price, at: open });
+  }
+  watcher.done.add("us-research/NAS:DONE");
+  watcher.done.add("us-research/NAS:UPD");
+  watcher.follow.set("us-research/NAS:UPD", { done: new Set([5]) });
+  const names = () => watcher.barFocus(open + 600_000).map(id => id.split(":")[1]);
+  assert.deepEqual(names(), ["UPD", "HELD", "NEAR"]);
+  watcher.follow.get("us-research/NAS:UPD").done.add(60);
+  assert.deepEqual(names(), ["HELD", "NEAR"]);
+});
+
+// First run with nothing stored: one asset needs about ten pages a session (04:00-20:00 bars), 21 sessions.
+async function firstRun(t, count, lead = 30) {
+  const dates = previous.filter(day => !day.early).slice(0, 21).map(day => day.date.replaceAll("-", ""));
+  const all = newestFirst(dates.flatMap(xymd => span(xymd, -330, 630, 1000)));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - lead * 60_000 });
+  const volume = new MinuteVolume({ session, call: async (method) => method === "GET" ? [] : {},
+    fetchPage: async ({ key }) => {
+      const stamp = row => row.xymd + row.xhms;
+      if (!key) return newestFirst(span("20261221", 0, Math.max(0, Math.floor((Date.now() - open) / 60_000)))).slice(0, 120);
+      if (key.startsWith("20261221")) return newestFirst(span("20261221", 0, 390)).filter(row => stamp(row) <= key).slice(0, 120);
+      let low = 0, high = all.length;
+      while (low < high) { const middle = (low + high) >> 1; if (stamp(all[middle]) > key) low = middle + 1; else high = middle; }
+      return all.slice(low, low + 120);
+    } });
+  const assets = Array.from({ length: count }, (_, index) => asset("S" + index, 100));
+  volume.track(assets);
+  volume.focus(assets.map(item => item.id));                          // the worst case: all of them alert at the open
+  const ready = () => assets.filter(item => volume.states.get(item.id).history.days.size >= 20).length;
+  const found = {};
+  for (let second = -lead * 60; second <= 900; second++) {
+    volume.pump();
+    for (let wait = 0; wait < 2; wait++) { await flush(); t.mock.timers.tick(500); }
+    if (second === 0 || second === 300 || second === 900) found[second / 60] = ready();
+  }
+  return { found, used: volume.used };
+}
+
+test("first run: how many of 15 and 41 assets are ready at the open and 5 and 15 minutes later", async t => {
+  const results = {};
+  for (const [count, lead] of [[15, 30], [41, 30], [15, 0], [41, 0]]) {
+    results[count + " assets, " + lead + " minutes early"] = await firstRun(t, count, lead);
+    t.mock.timers.reset();
+  }
+  t.diagnostic(JSON.stringify(results));
+  assert.equal(results["15 assets, 30 minutes early"].found[0], 15);
+  assert.equal(results["41 assets, 30 minutes early"].found[0], 41);
+  const late = results["41 assets, 0 minutes early"];
+  assert.ok(late.found[5] < 41, "a run that starts at the open cannot have them all by minute 5");
+  for (const { used } of Object.values(results)) assert.ok(used.history <= 4000 && used.today <= 6000);
 });

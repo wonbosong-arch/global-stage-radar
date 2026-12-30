@@ -265,33 +265,76 @@ The bars are a part of the market, like the live feed, and are labelled
 `KIS 1분봉(부분 시세)`. Nothing is scaled up or mixed with consolidated or daily
 figures. Turnover in USD is unaffected by splits.
 
-- A stored session is a full-length session of the latest 50 whose bars were read
-  from before its open, start in its first 15 minutes and end in its last 15.
-  Minutes without a trade add nothing. Early closes are left out. It is kept in
-  `pivot_turnover` under `<asset id>/R1M` with `base.sample = "rest1m"`, so no
-  schema or Worker change is needed and no live-feed row is touched. Only
-  sessions newer than the newest stored one are read again.
-- With fewer than 20 stored sessions nothing is compared and the message names
-  the number held. Otherwise it says `최근 N일` with the real N: same elapsed
-  time against their mean, and today against their mean full day. N is about 21
-  at first and grows by one per session, reaching 50 around mid-February 2027.
-- `당일 예상 거래대금` (full-length day, from minute 5): today's turnover ÷ the
-  median share of the day reached at that minute. The stated error is the median
-  absolute error of projecting each stored session from the others. It is
-  typically large early: in the check, with 10 earlier days, the median error was
-  about 20–35% at 5 minutes, 10–25% at 15–30 and 7–12% at 60, with single days
-  far outside (several times at 5 minutes).
-- Requests run in the background, one at a time and at most two a second:
-  today's bars first (about one request per asset per minute), then missing
-  history. In the check the first fill took 831 requests and 11 minutes for 4
-  assets: about 210 per asset, so roughly 40 minutes for 15 assets and under two
-  hours for 41. A later session adds about 8 per asset. A second run with the
-  history stored made 4 requests. A message only
-  reads what is already in memory, at most two minutes behind, so an alert never
-  waits. If the bars are unavailable the message is as before.
-- The REST token is the collections' shared one, read through the encrypted store
-  (`KIS_TOKEN_STORE_CONFIG`, `kis_rest_token.py`). Without that setting nothing
-  is requested.
+**What counts as received** (#509). Nothing that no bar confirms is counted:
+
+- A page with malformed, unordered or repeated stamps is refused as a whole. A
+  bar whose `eamt` is missing, not a number, negative, or not within 0.5–2 times
+  `evol × last` leaves its minute unconfirmed. An explicit zero with zero volume
+  is a minute without a trade.
+- Today's turnover reaches only the last minute confirmed without a gap from the
+  open. Whether KIS omits or zero-fills a trade-less minute is not established,
+  so an absent minute is never read as zero; a thinly traded asset with gaps is
+  shown no comparison. In the check, the four sample symbols had 390 regular bars
+  on their full sessions.
+- A message names the minute really reached (`개장 4분 마감`), at most two
+  behind the one asked for; further behind, the bars are not used.
+- A stored session needs all 390 minutes. Otherwise a marker row (`complete:
+  false`, `base.tries`, `base.missing`) is kept and the session is asked for
+  again in a later run, three runs at most. Every missing date of the latest 50
+  full-length sessions before today is asked for, holes behind newer stored
+  dates included; a failed save is read again. Cached rows are used only if
+  complete, of this sample rule, 390 long and non-decreasing.
+- There is no independent same-source daily total to verify a session against
+  (the KIS daily volume is the consolidated market), so completeness rests on the
+  390 bars alone.
+
+Rows are kept in `pivot_turnover` under `<asset id>/R1M` with
+`base.sample = "rest1m"`; no schema or Worker change is needed and no live-feed
+row is touched.
+
+**What is shown.** With fewer than 20 stored sessions nothing is compared and the
+message names the number held. Otherwise it says `최근 N일` with the real N: same
+elapsed time against their mean, and today against their mean full day. About 21
+sessions were available on 2026-12-30; if the provider's depth does not grow and
+no session is missed, 50 would be reached around mid-February 2027. That is an
+estimate, not a date.
+
+`당일 예상 거래대금` (full-length day, from minute 5) is today's turnover ÷ the
+median share of the day reached at that minute. The stated error is a past-to-next
+test, not a confidence interval: each stored session after the first 10 is
+projected from the sessions before it only, and the median absolute relative
+error is shown with the number of such tests. It is typically large early: in the
+check, with 10 earlier days, the median was about 20–35% at 5 minutes, 10–25% at
+15–30 and 7–12% at 60, with single days far outside (several times at 5 minutes).
+
+**Requests.** One at a time, at most two a second, in the background:
+
+- Today's bars are read only for assets owed a volume update and assets priced
+  0.97–1.01 × pivot, about once a minute each. An asset that jumps into the band
+  from below 0.97 can get its first alert without bars.
+- Missing history follows: those assets first, then the rest, nearest first. The
+  pages skip from each session's open to the previous session's 15:59, so a
+  first fill is about 4 requests a session, about 85 per asset for 21 sessions.
+- One run makes at most 4,000 history and 6,000 today requests. A session
+  usually takes two runs. Restarts begin a new allowance.
+- A rate-limit answer (HTTP 429, `EGW00201`) pauses all minute-bar requests for
+  5 minutes, doubling to 30. A missing or rejected token pauses them for 10.
+- Simulated first run with nothing stored (test `first run: …`): starting 30
+  minutes before the open, all of 15 or 41 assets are ready at the open; starting
+  at the open, 6 of 15 are ready at minute 5 and all at 15, 5 of 41 at minute 5
+  and 14 at 15. The others show `확보 N일` until filled. The simulation assumes
+  immediate answers; real latency lowers these numbers.
+- No scheduled collection runs during the US regular session (the daily
+  collection starts 30 minutes after the close). Manual KIS runs can overlap; the
+  rate-limit pause is the only coordination with them.
+
+A message only reads what is already in memory, so an alert never waits. If the
+bars are unavailable the message is as before.
+
+**Token.** `kis_rest_token.py` only reads the collections' token from the
+encrypted store (`KIS_TOKEN_STORE_CONFIG`) and uses it while it is valid. It
+never issues, refreshes, reserves or writes one. Without a valid token there are
+no minute bars until a collection has stored a new one.
 
 ## Run outcome and recovery
 
