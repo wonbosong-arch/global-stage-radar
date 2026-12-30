@@ -12,6 +12,7 @@ import {
   selectWatch, splitSuspect, tickIssues, turnoverComparisons, turnoverUse, validTick, Diagnostics,
 } from "../automation/pivot-alerts-core.mjs";
 import { SAMPLE_KEYS, SAMPLE_RULE, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
+import { MinuteVolume } from "../automation/pivot-minute-volume.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -1294,4 +1295,105 @@ test("missing settings fail the watch and ask for no new run", () => {
   assert.match(result.stdout, /::error::Pivot alerts are not running; missing settings/);
   assert.equal(readFileSync(output, "utf8"), "retry=false\n");
   rmSync(dir, { recursive: true });
+});
+
+// Issue #507: comparisons from KIS 1-minute bars, today and history alike.
+// Every earlier session trades 1,000 USD a minute (390,000 a day); today trades 2,000 a minute.
+function barSource({ days = 21, fail = false, todayValue = 2000 } = {}) {
+  const dates = previous.filter(day => !day.early).slice(0, days).map(day => day.date.replaceAll("-", ""));
+  const local = index => String(Math.floor((570 + index) / 60)).padStart(2, "0") + String((570 + index) % 60).padStart(2, "0") + "00";
+  const old = [];
+  for (const xymd of dates) {
+    old.push({ xymd, xhms: "090000", eamt: "5" });                    // pre-market: proves the open is covered
+    for (let index = 0; index < 390; index++) old.push({ xymd, xhms: local(index), eamt: "1000" });
+  }
+  const requests = [];
+  const fetchPage = async ({ key }) => {
+    requests.push(key);
+    if (fail) throw new Error("down");
+    const today = [];
+    for (let index = -1; index < Math.floor((Date.now() - open) / 60_000) && index < 390; index++) {
+      today.push({ xymd: "20261221", xhms: local(index), eamt: index < 0 ? "7" : String(todayValue) });
+    }
+    return [...old, ...today].filter(row => !key || row.xymd + row.xhms <= key)
+      .sort((left, right) => (right.xymd + right.xhms).localeCompare(left.xymd + left.xhms)).slice(0, 120);
+  };
+  return { fetchPage, requests };
+}
+
+function barSite(assets) {
+  const site = fakeSite(assets), rows = new Map();
+  const call = async (method, path, body) => {
+    if (path.startsWith("turnover?") && path.includes("R1M")) {
+      const id = new URLSearchParams(path.split("?")[1]).get("ids");
+      return [...rows.values()].filter(row => row.asset_id === id);
+    }
+    if (path === "turnover" && body.asset_id.endsWith("/R1M")) rows.set(body.asset_id + body.us_date, structuredClone(body));
+    return site.call(method, path, body);
+  };
+  return { call, log: site.log, rows };
+}
+
+async function withBars(t, options = {}) {
+  const source = barSource(options), site = barSite([asset("RBRK", 100)]);
+  const run = await live(t, { site });
+  run.watcher.volume = new MinuteVolume({ session, call: site.call, fetchPage: source.fetchPage });
+  run.watcher.volume.track(run.assets);
+  return { ...run, source, store: site };
+}
+
+test("alerts compare minute bars with the sessions really stored and project the day", async t => {
+  const run = await withBars(t);
+  await run.feed(open + 2000, 101.5, first);
+  await run.feed(minute(5) + 6000, 101, next(200));
+  await run.to(minute(5) + 20_000);
+  assert.equal(run.store.rows.size, 21);
+  const update = run.sent.find(text => text.startsWith("[거래량 업데이트]"));
+  assert.match(update, /KIS 1분봉\(부분 시세\) 개장 [45]분 마감 누적 \$[\d,]+만?/);
+  assert.match(update, /최근 21일 같은 시점 평균 2\.00배 · 최근 21일 하루 평균의 [23]%/);
+  assert.match(update, /당일 예상 거래대금\(추정\) \$78만 · 최근 21일 평균 거래대금의 200% · .*중간 오차 ±0%/);
+  assert.doesNotMatch(update, /50일|당일 예상 미확인/);
+});
+
+test("fewer than 20 stored sessions are named as they are and compared with nothing", async t => {
+  const run = await withBars(t, { days: 7 });
+  await run.feed(minute(10), 99.5, next(1000));
+  assert.match(run.sent[0], /분봉 비교 미확인\(확보 7일\)/);
+  assert.doesNotMatch(run.sent[0], /최근 7일 (같은|하루)|당일 예상 거래대금/);
+});
+
+test("a failing minute-bar source changes neither the alert nor its timing", async t => {
+  const run = await withBars(t, { fail: true });
+  await run.feed(minute(10), 99.5, next(1000));
+  assert.equal(run.sent.length, 1);
+  // Word for word what is sent without the minute bars.
+  assert.equal(run.sent[0].replace(/ \| <a href.*/, ""),
+    "[피벗 임박] RBRK | $99.50 / 피벗 $100.00 (0.50% 남음) | 전일 ATR (20) % 2.2% | KIS 부분 시세 거래량 미확인 | 23:40 KST");
+  assert.ok(run.source.requests.length < 30, "failures back off");
+});
+
+test("stored sessions are not fetched again, and live-feed rows keep their own ids", async t => {
+  const source = barSource(), site = barSite([]);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const read = async () => {
+    const volume = new MinuteVolume({ session, call: site.call, fetchPage: source.fetchPage });
+    volume.track([asset("RBRK", 100)]);
+    while (await volume.step()) { /* until nothing is due */ }
+    return volume;
+  };
+  await read();
+  const firstRead = source.requests.length;
+  assert.ok(firstRead >= 21 * 3);
+  assert.ok([...site.rows.values()].every(row => row.asset_id === "us-research/NAS:RBRK/R1M" && row.minutes.at(-1) === 390_000));
+  await read();
+  assert.equal(source.requests.length, firstRead);
+});
+
+test("today's bars are not used when they lag more than two minutes", t => {
+  const volume = new MinuteVolume({ session, call: async () => [], fetchPage: async () => [] });
+  volume.track([asset("RBRK", 100)]);
+  const state = volume.states.get("us-research/NAS:RBRK");
+  state.today = { bars: new Map([[0, 5000]]), through: 10 };
+  assert.equal(volume.compare("us-research/NAS:RBRK", 12).minutes, 10);
+  assert.equal(volume.compare("us-research/NAS:RBRK", 13), null);
 });

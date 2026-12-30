@@ -448,18 +448,44 @@ const escapeHtml = text => String(text).replace(/[&<>"']/g, char => ({ "&": "&am
 
 const formatShares = value => Math.round(value).toLocaleString("en-US") + "주";
 
+// Comparisons from KIS 1-minute bars: today and the earlier sessions come from the same source, and the number
+// of sessions behind them is always the real one.
+function barsText(bars) {
+  if (!bars) return [];
+  const head = "KIS 1분봉(부분 시세) 개장 " + bars.minutes + "분 마감 누적 " + formatUsdKorean(bars.usd);
+  if (!bars.daily) return [head + " · 분봉 비교 미확인(확보 " + bars.days + "일)"];
+  const days = "최근 " + bars.days + "일";
+  const text = [head];
+  if (bars.sameTime !== null) text.push(days + " 같은 시점 평균 " + bars.sameTime.toFixed(2) + "배");
+  text.push(days + " 하루 평균의 " + Math.round(bars.daily) + "%");
+  if (bars.projection) {
+    text.push("당일 예상 거래대금(추정) " + formatUsdKorean(bars.projection.usd) + " · " + days + " 평균 거래대금의 "
+      + Math.round(bars.projection.pct) + "% · 같은 경과분 비중 중앙값, 과거 교차검증 중간 오차 ±"
+      + Math.round(bars.projection.error) + "%");
+  }
+  return text;
+}
+
 // Volume text. Every number is what the free KIS feed delivered, never the consolidated market total.
 function volumeText(turnover, update) {
-  const cumulative = turnover?.cumulative;
-  if (!cumulative || !finite(cumulative.usd) || cumulative.usd <= 0) return "KIS 부분 시세 거래량 미확인";
+  const cumulative = turnover?.cumulative, bars = turnover?.bars, compared = barsText(bars);
+  if (!cumulative || !finite(cumulative.usd) || cumulative.usd <= 0) {
+    return ["KIS 부분 시세 거래량 미확인", ...compared].join(" · ");
+  }
   const flow = ["KIS 부분 시세 " + (update ? "개장 " + update + "분 마감 기준 " : "") + "누적 " + (finite(turnover.shares) ? formatShares(turnover.shares) + " · " : "")
     + formatUsdKorean(cumulative.usd) + (cumulative.source === "estimate" ? "(추정)" : "")
     + (cumulative.partial ? "(부분: 개장 첫 체결 미확정)" : "")];
-  if (turnover.sameTime) flow.push("50일 같은 시점" + (turnover.sameTime.minutes ? "(개장 " + turnover.sameTime.minutes + "분 마감)" : "") + " 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
-  if (turnover.daily) flow.push("50일 하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
-  if (cumulative.partial) flow.push("50일 비교 미확인(부분 데이터)");
+  // Minute-bar comparisons, when there are enough stored sessions, stand in for the live feed's own history.
+  const replaced = Boolean(bars?.daily);
+  if (replaced) flow.push(...compared);
+  else if (turnover.sameTime) flow.push("50일 같은 시점" + (turnover.sameTime.minutes ? "(개장 " + turnover.sameTime.minutes + "분 마감)" : "") + " 평균 " + turnover.sameTime.ratio.toFixed(2) + "배" + (turnover.sameTime.estimated ? "(추정)" : ""));
+  if (!replaced && turnover.daily) flow.push("50일 하루 평균의 " + Math.round(turnover.daily.pct) + "%" + (turnover.daily.estimated ? "(추정)" : ""));
+  if (replaced) { /* compared above */ }
+  else if (cumulative.partial) flow.push("50일 비교 미확인(부분 데이터)");
   else if (!turnover.sameTime && !turnover.daily) flow.push("50일 비교 미확인(완전 수집 " + (turnover.days ?? 0) + "일)");
-  if (update) {
+  if (!replaced) flow.push(...compared);
+  if (update && replaced) flow.push("통합 시장 거래량·배수 미확인");
+  else if (update) {
     const projection = turnover.projection;
     flow.push(projection
       ? "당일 예상 거래대금(추정, KIS 부분 시세) " + formatUsdKorean(projection.usd)
