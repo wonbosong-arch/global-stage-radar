@@ -154,13 +154,14 @@ class TopixRecoveryTests(TestCase):
 
     def test_workflow_bounds_one_recovery_of_the_same_slot(self):
         workflow = (ROOT / ".github/workflows/japan_candidate_prices.yml").read_text(encoding="utf-8")
-        recovery = workflow.split(f"  {RECOVERY_JOB}:\n", 1)[1].split("  topix500-backfill:", 1)[0]
+        recovery = workflow.split(f"  {RECOVERY_JOB}:\n", 1)[1].split("  # The one coverage", 1)[0]
+        coverage = workflow.split("  coverage-report:\n", 1)[1].split("  topix500-backfill:", 1)[0]
         for text in ("needs: observe", "needs.observe.outputs.topix_retry == 'true'",
                      "needs.observe.outputs.topix_finished != 'true'", "timeout-minutes: 22",
                      "timeout-minutes: 17", "SCHEDULED_AT: ${{ inputs.scheduled_at }}",
                      f"- name: {RECOVERY_STEP}", f"- name: {INCOMPLETE}", "--topix500"):
             self.assertIn(text, recovery)
-        for text in ("--private", "git push"):
+        for text in ("--private", "git push", "gh workflow run"):
             self.assertNotIn(text, recovery)
         # An observe failure which never reached the TOPIX step is not a TOPIX interruption.
         self.assertIn("needs.observe.outputs.topix_outcome != 'skipped'", recovery)
@@ -168,9 +169,10 @@ class TopixRecoveryTests(TestCase):
         # A cancelled run is never resumed.
         self.assertIn("!cancelled() &&", recovery)
         # Coverage is requested from the recovered data, before the job reports what remains.
-        order = [recovery.index(text) for text in (
-            RECOVERY_STEP, "gh workflow run candidate_coverage_report.yml", INCOMPLETE)]
-        self.assertEqual(order, sorted(order))
+        for text in (f"needs: [observe, {RECOVERY_JOB}]", f"needs.{RECOVERY_JOB}.result != 'skipped'",
+                     "needs.observe.outputs.coverage_needed == 'true'", "!cancelled() &&",
+                     "gh workflow run candidate_coverage_report.yml"):
+            self.assertIn(text, coverage)
         # Sites publishes and re-reads when the whole run, recovery included, completes.
         publisher = (ROOT / ".github/workflows/sites_snapshot.yml").read_text(encoding="utf-8")
         self.assertIn(f"- {workflow.splitlines()[0].removeprefix('name: ')}\n", publisher)
