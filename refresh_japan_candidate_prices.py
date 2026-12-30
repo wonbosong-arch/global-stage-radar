@@ -56,6 +56,13 @@ BENCHMARKS = {"1306": "Japan TOPIX market benchmark"}
 HISTORY_PAGES = 3
 TOPIX_FIRST_PASS_SECONDS = 500
 TOPIX_RESUME_SECONDS = 350
+# A scheduled close saves after this many new histories, so a stopped runner keeps its progress.
+TOPIX_CHECKPOINT = 50
+# Outcomes another bounded run of the same slot can resolve. Everything else is a hold.
+TOPIX_RETRYABLE = frozenset({
+    "time_budget_deferred", "not_attempted", "rate_limited", "temporary_server_error",
+    "empty_response", "missing_completed_session",
+})
 COLUMNS = ["date", "symbol", "open", "high", "low", "close", "volume"]
 
 
@@ -118,7 +125,28 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
     results = {}
     updates = {}
     client = None
+
+    def commit():
+        nonlocal saved
+        combined = pd.concat([saved.loc[~saved.symbol.isin(updates)], *updates.values()], ignore_index=True)
+        output = combined.loc[:, COLUMNS].to_csv(index=False).encode()
+        if topix:
+            output = compress(output, mtime=0)
+            saved = read_topix_prices(output, now.date(), cutoff)
+        else:
+            read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
+        store.put(key, output, previous=previous)
+        if audit is not None:
+            audit["histories_written"] += len(updates)
+        updates.clear()
+        return output
+
     for index, symbol in enumerate(pending):
+        if topix and len(updates) >= TOPIX_CHECKPOINT:
+            written = commit()
+            stored, previous = store.get(key)
+            if stored != written:
+                raise RuntimeError("Private TOPIX prices changed during collection")
         if deadline is not None and monotonic() >= deadline:
             results.update(dict.fromkeys(pending[index:], "time_budget_deferred"))
             break
@@ -188,16 +216,7 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         if len(combined) > len(old) and (not old.empty or evidence["status"] == "history_ready"):
             updates[symbol] = combined
     if updates:
-        combined = pd.concat([saved.loc[~saved.symbol.isin(updates)], *updates.values()], ignore_index=True)
-        output = combined.loc[:, COLUMNS].to_csv(index=False).encode()
-        if topix:
-            output = compress(output, mtime=0)
-            read_topix_prices(output, now.date(), cutoff)
-        else:
-            read_private_japan_prices(output, now.date(), cutoff, symbols=JAPAN_STOCKS)
-        store.put(key, output, previous=previous)
-        if audit is not None:
-            audit["histories_written"] += len(updates)
+        commit()
     return results
 
 
@@ -335,17 +354,21 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         outcome.update(followup)
     counts = Counter(outcome.values())
     histories_written = audit.pop("histories_written", 0)
+    retryable = sum(number for status, number in counts.items() if status in TOPIX_RETRYABLE)
     print(json.dumps({
         "jpx_as_of": roster["as_of"], "session": target, "batch": batch,
         "selected": len(members), "master_unverified": len(members) - len(eligible),
         "reused_legacy": len(reused), "continuation_selected": resumed,
-        "histories_written": histories_written, "outcomes": counts,
+        "histories_written": histories_written, "outcomes": counts, "retryable": retryable,
         "adjustment_conflict_patterns": audit,
         "restatement_refused": refusals,
     }))
     if not batch:
         if histories_written:
             write_step_outputs(changed="true")
+        # Authentication failures would repeat, so they never ask for another run.
+        if retryable and "authentication_failed" not in counts:
+            write_step_outputs(retry="true")
         # Retained adjustment conflicts are known holds: the saved history is protected and
         # reported, but they alone do not make the scheduled close incomplete.
         held = counts.get("retained_adjustment_conflict", 0)
@@ -384,6 +407,8 @@ def main_topix():
             raise ValueError("Invalid TOPIX action")
         batch = int(action or 0)
         refresh_topix(store, now, cutoff, target, batch, started + (660 if batch else TOPIX_FIRST_PASS_SECONDS))
+        if not batch:
+            write_step_outputs(finished="true")
     except RosterError as error:
         print(f"::error::{error}")
         return 1

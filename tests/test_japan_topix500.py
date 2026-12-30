@@ -173,7 +173,7 @@ class JapanTopixResearchTests(TestCase):
             self.assertIs(refresh.call_args_list[0].kwargs["client_factory"],
                           refresh.call_args_list[1].kwargs["client_factory"])
         self.assertEqual([c.kwargs for c in outputs.call_args_list],
-                         [{"changed": "true"}, {"incomplete": "true"}])
+                         [{"changed": "true"}, {"retry": "true"}, {"incomplete": "true"}])
 
     def test_adjustment_conflicts_alone_do_not_mark_scheduled_close_incomplete(self):
         store = Mock()
