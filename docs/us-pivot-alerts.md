@@ -239,6 +239,60 @@ Rule boundary: each row saved under this rule carries `sample: "close+5s"` in
 no comparison, so the 20- and 50-day counts start again. A current day already
 saved without it is left unchanged and not collected under the new rule.
 
+### Minute-bar comparisons (#507)
+
+The live-feed history above can hardly fill. A day counts only with all 390
+minutes: one run is limited to 345 minutes and starts up to 30 minutes before
+the open, so every full session needs a hand-off that leaves minutes missing; a
+reconnect or two quiet minutes of a thinly traded asset do the same; and an
+opening record still coded pre-market makes the day partial (9 of 15 openings on
+2026-12-29, 3 more `pre_market_code`). On that session none of the 12 stored days
+was complete.
+
+Comparisons therefore use KIS 1-minute bars (`HHDFS76950200`,
+`automation/pivot-minute-volume.mjs`), for today and earlier sessions alike:
+
+| Checked read-only on 2026-12-30 (AAPL, MSFT, NVDA, JPM) | Result |
+| --- | --- |
+| Label and unit | New York start of the minute; `eamt` USD (median `eamt ÷ evol × last` = 1.0), `evol` shares |
+| Depth, 1- and 5-minute bars | back to 2026-11-26/27 only: 20–21 full sessions |
+| Against the live feed, 2026-12-29 (three NAS symbols) | cumulative volume at 1/3/5/15/30/60 minutes 0.998–1.008 |
+| Against consolidated 5-minute bars (Yahoo) | median 0.21–0.55 at 5 minutes, 0.52–0.64 at 60, 0.59–0.68 at the close |
+| Against KIS daily volume (`HHDFS76240000`) | median 0.44–0.71 (regular session) |
+| Just-closed bar (AAPL, JPM) | final 2 seconds after the minute |
+
+The bars are a part of the market, like the live feed, and are labelled
+`KIS 1분봉(부분 시세)`. Nothing is scaled up or mixed with consolidated or daily
+figures. Turnover in USD is unaffected by splits.
+
+- A stored session is a full-length session of the latest 50 whose bars were read
+  from before its open, start in its first 15 minutes and end in its last 15.
+  Minutes without a trade add nothing. Early closes are left out. It is kept in
+  `pivot_turnover` under `<asset id>/R1M` with `base.sample = "rest1m"`, so no
+  schema or Worker change is needed and no live-feed row is touched. Only
+  sessions newer than the newest stored one are read again.
+- With fewer than 20 stored sessions nothing is compared and the message names
+  the number held. Otherwise it says `최근 N일` with the real N: same elapsed
+  time against their mean, and today against their mean full day. N is about 21
+  at first and grows by one per session, reaching 50 around mid-February 2027.
+- `당일 예상 거래대금` (full-length day, from minute 5): today's turnover ÷ the
+  median share of the day reached at that minute. The stated error is the median
+  absolute error of projecting each stored session from the others. It is
+  typically large early: in the check, with 10 earlier days, the median error was
+  about 20–35% at 5 minutes, 10–25% at 15–30 and 7–12% at 60, with single days
+  far outside (several times at 5 minutes).
+- Requests run in the background, one at a time and at most two a second:
+  today's bars first (about one request per asset per minute), then missing
+  history. In the check the first fill took 831 requests and 11 minutes for 4
+  assets: about 210 per asset, so roughly 40 minutes for 15 assets and under two
+  hours for 41. A later session adds about 8 per asset. A second run with the
+  history stored made 4 requests. A message only
+  reads what is already in memory, at most two minutes behind, so an alert never
+  waits. If the bars are unavailable the message is as before.
+- The REST token is the collections' shared one, read through the encrypted store
+  (`KIS_TOKEN_STORE_CONFIG`, `kis_rest_token.py`). Without that setting nothing
+  is requested.
+
 ## Run outcome and recovery
 
 Each watching run ends with `Watch outcome:`.

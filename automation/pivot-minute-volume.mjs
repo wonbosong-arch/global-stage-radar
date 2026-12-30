@@ -170,6 +170,7 @@ export class MinuteVolume {
       if (!byDate.has(row.xymd)) byDate.set(row.xymd, new Map());
       byDate.get(row.xymd).set(index, value);
     }
+    let saving = true;
     for (const date of [...history.want].reverse()) {
       const bars = byDate.get(compact(date));
       if (!bars || !(oldest < compact(date) + "093000")) continue;
@@ -178,9 +179,11 @@ export class MinuteVolume {
       const minutes = cumulative(bars, 390);
       if (!(minutes.at(-1) > 0)) continue;
       history.days.set(date, minutes);
+      if (!saving) continue;
+      // After a failed save nothing newer is written, so the next run reads from here again.
       await this.call("PUT", "turnover", { asset_id: cacheId(state.id), us_date: date, source: "provider",
         complete: true, minutes, base: { sample: BAR_SAMPLE } })
-        .catch(() => this.warn("A minute-bar history day could not be saved."));
+        .catch(() => { saving = false; this.warn("A minute-bar history day could not be saved."); });
     }
     history.rows.clear();
     history.done = true;
