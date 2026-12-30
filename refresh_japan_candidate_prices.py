@@ -36,6 +36,7 @@ from japan_topix500 import (
     read_topix_prices, sector_mapping, stored_roster,
 )
 from market_data import completed_bar_cutoff_date, scheduled_session_date
+from kis_auth import TokenStoreError
 from kis_provider import KISError, KISOverseasPrices
 from sites.china_store import SiteInputStore
 
@@ -63,6 +64,22 @@ TOPIX_RETRYABLE = frozenset({
     "time_budget_deferred", "not_attempted", "rate_limited", "temporary_server_error",
     "empty_response", "missing_completed_session",
 })
+# Outcomes a same-slot continuation must not request again. The next slot re-evaluates them.
+TOPIX_HOLDS = frozenset({
+    "retained_adjustment_conflict", "retained_no_price_overlap", "invalid_history", "validation_error",
+    "unsupported_symbol", "insufficient_completed_weeks", "insufficient_one_year_history", "master_unverified",
+})
+
+
+def topix_failure(error):
+    """`classify_failure`, keeping transport and token-store trouble apart from rejected credentials."""
+    text = str(error).lower()
+    token = "token request failed" in text
+    if (isinstance(error, TokenStoreError) or "invalid json" in text
+            or (token and any(word in text for word in ("network error", "deferred", "cooldown",
+                                                        "http 500", "http 502", "http 503", "http 504")))):
+        return "temporary_server_error"
+    return classify_failure(error)
 COLUMNS = ["date", "symbol", "open", "high", "low", "close", "volume"]
 
 
@@ -103,7 +120,8 @@ def refresh_private(store, now, cutoff, target, existing, *, client_factory=KISO
 
 def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                            client_factory=KISOverseasPrices, master_loader=fetch_master_symbols,
-                           topix=False, legacy=None, deadline=None, admitted_only=False, audit=None, refusals=None):
+                           topix=False, legacy=None, deadline=None, admitted_only=False, audit=None, refusals=None,
+                           on_hold=None):
     key = TOPIX_PRICES if topix else JAPAN_STOCK_INPUT
     payload, previous = store.get(key, missing_ok=True)
     if topix:
@@ -141,7 +159,21 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         updates.clear()
         return output
 
+    def record(symbol):
+        if on_hold is not None and results.get(symbol) in TOPIX_HOLDS:
+            on_hold(symbol, results[symbol])
+
+    def failed(index, symbol, error):
+        """Record a TOPIX request failure; True when no further request may be sent."""
+        results[symbol] = category = topix_failure(error)
+        if category not in {"authentication_failed", "rate_limited"}:
+            return False
+        results.update(dict.fromkeys(pending[index + 1:], "not_attempted"))
+        return True
+
     for index, symbol in enumerate(pending):
+        if index:
+            record(pending[index - 1])
         if topix and len(updates) >= TOPIX_CHECKPOINT:
             written = commit()
             stored, previous = store.get(key)
@@ -155,15 +187,26 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
             results[symbol] = "master_unverified"
             continue
         if client is None:
-            client = client_factory()
+            try:
+                client = client_factory()
+            except (KISError, ValueError):
+                if not topix:
+                    raise
+                # Missing or unusable credentials: no request can succeed.
+                results.update(dict.fromkeys(pending[index:], "authentication_failed"))
+                break
         try:
             fresh = client.daily_bars(
                 symbol, exchange="TSE", end_date=target.replace("-", ""),
                 max_pages=japan_price_pages(latest[symbol], target) if symbol in latest else BACKFILL_PAGES,
             )
         except KISError as error:
+            if topix:
+                if failed(index, symbol, error):
+                    break
+                continue
             category = classify_failure(error)
-            if not topix and category in {"authentication_failed", "validation_error"}:
+            if category in {"authentication_failed", "validation_error"}:
                 raise
             results[symbol] = category
             if category in {"authentication_failed", "rate_limited"}:
@@ -203,6 +246,13 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
                     audit[pattern] += 1
                 continue
             combined = append_japan_prices(old, fresh, symbol, now.date(), target)
+        except KISError as error:
+            # The full-window re-collection of a restated history.
+            if not topix:
+                raise
+            if failed(index, symbol, error):
+                break
+            continue
         except (ValueError, KeyError, AttributeError, TypeError):
             if not topix:
                 raise
@@ -215,6 +265,8 @@ def refresh_private_stocks(store, now, cutoff, target, symbols, *,
         # Keep valid incremental progress. Initial admissions need full history.
         if len(combined) > len(old) and (not old.empty or evidence["status"] == "history_ready"):
             updates[symbol] = combined
+    for symbol in results:
+        record(symbol)
     if updates:
         commit()
     return results
@@ -337,9 +389,25 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
             client = KISOverseasPrices()
         return client
 
+    # A scheduled close remembers this slot's holds, so a continuation does not request them again.
+    slot = os.environ.get("SCHEDULED_SLOT", "") or target
+    state = roster.get("close_state", {})
+    holds = dict(state.get("holds", {})) if not batch and state.get("slot") == slot else {}
+    carried = {symbol: status for symbol, status in holds.items() if symbol in eligible}
+
+    def save_hold(symbol, status):
+        if holds.get(symbol) == status:
+            return
+        holds[symbol] = status
+        payload, previous = store.get(TOPIX_ROSTER)
+        saved = read_roster(payload, now.date())
+        saved["close_state"] = {"slot": slot, "holds": holds}
+        store.put(TOPIX_ROSTER, json.dumps(saved).encode(), previous=previous)
+
     options = dict(topix=True, legacy=legacy, master_loader=lambda: eligible,
-                   admitted_only=not batch, client_factory=get_client, audit=audit, refusals=refusals)
-    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused),
+                   admitted_only=not batch, client_factory=get_client, audit=audit, refusals=refusals,
+                   on_hold=None if batch else save_hold)
+    outcome = refresh_private_stocks(store, now, cutoff, target, sorted(eligible - reused - set(carried)),
                                      deadline=deadline, **options)
     deferred = [symbol for symbol, status in outcome.items() if status == "time_budget_deferred"]
     resumed = 0
@@ -352,6 +420,7 @@ def refresh_topix(store, now, cutoff, target, batch, deadline):
         for symbol in deferred:
             del outcome[symbol]
         outcome.update(followup)
+    outcome.update(carried)
     counts = Counter(outcome.values())
     histories_written = audit.pop("histories_written", 0)
     retryable = sum(number for status, number in counts.items() if status in TOPIX_RETRYABLE)

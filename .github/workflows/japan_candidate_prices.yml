@@ -41,6 +41,9 @@ jobs:
     timeout-minutes: 22
     environment: radar-sites
     outputs:
+      published: ${{ steps.publish.outputs.changed }}
+      topix_changed: ${{ steps.refresh_topix.outputs.changed }}
+      topix_outcome: ${{ steps.refresh_topix.outcome }}
       topix_retry: ${{ steps.refresh_topix.outputs.retry }}
       topix_finished: ${{ steps.refresh_topix.outputs.finished }}
     steps:
@@ -142,14 +145,6 @@ jobs:
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_japan_candidate_prices.py --topix500
 
-      - name: Request coverage report after publishing snapshots
-        if: >-
-          !cancelled() && (steps.publish.outputs.changed == 'true' ||
-          steps.refresh_topix.outputs.changed == 'true' || steps.refresh_topix.outcome == 'failure')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
-
       - name: Report incomplete scheduled close after saving available prices
         if: >-
           steps.refresh_prices.outputs.incomplete == 'true' ||
@@ -166,7 +161,8 @@ jobs:
       !cancelled() && github.ref == 'refs/heads/data-validation-mvp' && inputs.scheduled_at != '' &&
       inputs.topix500_import_date == '' && inputs.topix500_action == '' &&
       (needs.observe.outputs.topix_retry == 'true' ||
-      (needs.observe.result == 'failure' && needs.observe.outputs.topix_finished != 'true'))
+      (needs.observe.result == 'failure' && needs.observe.outputs.topix_outcome != 'skipped' &&
+      needs.observe.outputs.topix_finished != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 22
     environment: radar-sites
@@ -204,6 +200,22 @@ jobs:
         run: |
           echo "::error::The TOPIX 500 close is still incomplete after the bounded recovery run."
           exit 1
+
+  # After any recovery, so the report follows the final saved data. A cancelled run stays cancelled.
+  coverage-report:
+    needs: [observe, topix500-recovery]
+    if: >-
+      !cancelled() && (needs.observe.outputs.published == 'true' ||
+      needs.observe.outputs.topix_changed == 'true' || needs.observe.outputs.topix_outcome == 'failure' ||
+      needs.topix500-recovery.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request coverage report after publishing snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
 
   topix500-backfill:
     if: >-

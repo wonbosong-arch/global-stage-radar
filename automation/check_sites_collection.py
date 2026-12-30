@@ -40,7 +40,7 @@ def only_incomplete_saved_closes(pages, run_attempt):
     for name, job in latest.items():
         if job["conclusion"] in {"success", "skipped"}:
             continue
-        if name == RECOVERY_JOB:
+        if name == RECOVERY_JOB and job["conclusion"] == "failure":
             # Private price writes are atomic, so the observe job's saved data stays
             # publishable; its own entry decides whether that data was saved.
             if "observe" not in latest:

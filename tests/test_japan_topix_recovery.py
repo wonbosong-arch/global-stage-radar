@@ -12,7 +12,8 @@ from automation.check_sites_collection import (
     INCOMPLETE, RECOVERY_JOB, RECOVERY_STEP, SAVED_COLLECTIONS, TOPIX_STEP, only_incomplete_saved_closes,
 )
 from japan_topix500 import JPX_FILE, TOPIX_PRICES, TOPIX_ROSTER, build_roster, read_topix_prices
-from refresh_japan_candidate_prices import TOPIX_CHECKPOINT, refresh_topix
+from kis_provider import KISError
+from refresh_japan_candidate_prices import TOPIX_CHECKPOINT, refresh_topix, topix_failure
 from test_japan_sector_research import make_prices
 from test_japan_stock_research import NOW, START, TARGET
 from test_japan_topix500 import workbook
@@ -69,10 +70,10 @@ class Client:
 
 
 class TopixRecoveryTests(TestCase):
-    def run_close(self, store, client):
+    def run_close(self, store, client, slot="2026-11-27T08:30:00+00:00"):
         """One job's `--topix500` collection for the slot; returns its step outputs."""
         outputs = {}
-        with patch.dict("os.environ", {"JAPAN_STOCK_RESEARCH_SYMBOLS": "disabled"}), \
+        with patch.dict("os.environ", {"JAPAN_STOCK_RESEARCH_SYMBOLS": "disabled", "SCHEDULED_SLOT": slot}), \
              patch("refresh_japan_candidate_prices.monotonic", side_effect=lambda: client.now), \
              patch("refresh_japan_candidate_prices.KISOverseasPrices", return_value=client), \
              patch("refresh_japan_candidate_prices.write_step_outputs", side_effect=outputs.update):
@@ -139,8 +140,6 @@ class TopixRecoveryTests(TestCase):
         self.assertEqual(store.latest()["1001"], STALE)
 
     def test_transient_errors_retry_but_authentication_failure_does_not(self):
-        from kis_provider import KISError
-
         for message, retry in (("KIS network request failed", True), ("(HTTP 429)", True),
                                ("(HTTP 401)", False)):
             store = Store(stored_prices({**dict.fromkeys(SYMBOLS, TARGET), "1001": STALE}))
@@ -149,9 +148,83 @@ class TopixRecoveryTests(TestCase):
                 self.assertEqual("retry" in outputs, retry)
                 self.assertEqual(outputs["incomplete"], "true")
 
+    def test_recovery_skips_holds_and_completed_members_after_a_stopped_runner(self):
+        store = Store(stored_prices(dict.fromkeys(SYMBOLS, STALE)))
+
+        class Mixed(Client):
+            def daily_bars(self, symbol, **options):
+                frame = super().daily_bars(symbol, **options)
+                # 1001 is restated without a full year: a lasting adjustment hold.
+                return frame.tail(40).assign(close=frame.close * .5, open=frame.open * .5,
+                                             high=frame.high * .5, low=frame.low * .5) \
+                    if symbol == "1001" else frame
+
+        stopped = Mixed(stop_after=TOPIX_CHECKPOINT + 10, errors={"1002": KISError("(HTTP 503)")})
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_close(store, stopped)
+        done = {symbol for symbol, day in store.latest().items() if day == TARGET}
+        resumed = Mixed()
+        outputs = self.run_close(store, resumed)
+        self.assertEqual(set(resumed.requested), set(SYMBOLS) - done - {"1001"})
+        self.assertIn("1002", resumed.requested)
+        self.assertNotIn("retry", outputs)
+
+        # The next regular slot evaluates the held member again.
+        later = Mixed()
+        self.run_close(store, later, slot="2026-11-30T08:30:00+00:00")
+        self.assertEqual(later.requested.count("1001"), 2)  # incremental and full window
+
+    def test_full_window_and_token_failures_are_classified_like_the_first_request(self):
+        for message, expected, retry in (
+            ("KIS token request failed (HTTP 401, no error code).", "authentication_failed", False),
+            ("KIS price request failed for 1001: (no error code)", "validation_error", False),
+            ("KIS token request failed: network error (dns).", "temporary_server_error", True),
+            ("KIS network request failed for 1001 after retries", "temporary_server_error", True),
+        ):
+            for failing_call in (1, 2):  # first request, then the restatement's full window
+                store = Store(stored_prices({**dict.fromkeys(SYMBOLS, TARGET), "1001": "2026-11-20"}))
+
+                class Failing(Client):
+                    def daily_bars(self, symbol, **options):
+                        frame = super().daily_bars(symbol, **options)
+                        if len(self.requested) == failing_call:
+                            raise KISError(message)
+                        return frame
+
+                with self.subTest(message=message, call=failing_call), \
+                     patch("refresh_japan_candidate_prices.japan_price_pages", return_value=1):
+                    client = Failing(restated=["1001"])
+                    outputs = self.run_close(store, client)
+                    self.assertEqual(len(client.requested), failing_call)
+                    self.assertEqual("retry" in outputs, retry)
+                    self.assertEqual(outputs["incomplete"], "true")
+                    self.assertEqual(topix_failure(KISError(message)), expected)
+
+    def test_unusable_credentials_finish_without_a_retry(self):
+        store = Store(stored_prices({**dict.fromkeys(SYMBOLS, TARGET), "1001": STALE}))
+        outputs = {}
+        with patch.dict("os.environ", {"JAPAN_STOCK_RESEARCH_SYMBOLS": "disabled"}), \
+             patch("refresh_japan_candidate_prices.KISOverseasPrices", side_effect=KISError("missing")), \
+             patch("refresh_japan_candidate_prices.write_step_outputs", side_effect=outputs.update):
+            refresh_topix(store, NOW, TARGET, TARGET, 0, float("inf"))
+        self.assertEqual(outputs, {"incomplete": "true"})
+
+    def test_coverage_and_publication_follow_the_recovery(self):
+        workflows = ROOT / ".github/workflows"
+        workflow = (workflows / "japan_candidate_prices.yml").read_text(encoding="utf-8")
+        report = workflow.split("  coverage-report:\n", 1)[1].split("  topix500-backfill:", 1)[0]
+        self.assertIn(f"needs: [observe, {RECOVERY_JOB}]", report)
+        self.assertIn("!cancelled()", report)
+        self.assertIn("gh workflow run candidate_coverage_report.yml", report)
+        self.assertIn("needs.observe.outputs.topix_outcome != 'skipped'", workflow)
+        # Sites publishes only once the whole run, recovery included, has completed.
+        snapshot = (workflows / "sites_snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn(f"- {workflow.splitlines()[0].removeprefix('name: ')}\n", snapshot)
+        self.assertIn("types: [completed]", snapshot)
+
     def test_workflow_bounds_one_recovery_of_the_same_slot(self):
         workflow = (ROOT / ".github/workflows/japan_candidate_prices.yml").read_text(encoding="utf-8")
-        recovery = workflow.split(f"  {RECOVERY_JOB}:\n", 1)[1].split("  topix500-backfill:", 1)[0]
+        recovery = workflow.split(f"  {RECOVERY_JOB}:\n", 1)[1].split("  coverage-report:", 1)[0]
         for text in ("needs: observe", "needs.observe.outputs.topix_retry == 'true'",
                      "needs.observe.outputs.topix_finished != 'true'", "timeout-minutes: 22",
                      "timeout-minutes: 17", "SCHEDULED_AT: ${{ inputs.scheduled_at }}",
@@ -183,6 +256,8 @@ class TopixRecoveryTests(TestCase):
             ([succeeded, broken], True),
             ([broken], False),
             ([job("observe", "failure", {fetch: "success", save: "failure"}), recovered], False),
+            ([succeeded, job(RECOVERY_JOB, "cancelled", {})], False),
+            ([job("observe", "cancelled", {}), recovered], False),
         ):
             with self.subTest(jobs=jobs):
                 self.assertEqual(only_incomplete_saved_closes([{"jobs": jobs}], 1), allowed)
