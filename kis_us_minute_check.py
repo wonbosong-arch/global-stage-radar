@@ -22,7 +22,7 @@ PRICE = ("/uapi/overseas-price/v1/quotations/price", "HHDFS00000300")
 # Live-feed tape of 2026-12-29, 09:30-15:00 ET (public watcher log, lastTvol - firstTvol).
 TAPE = {"NVDA": 74429374 - 4001567, "AAPL": 8276793 - 153094, "MSFT": 4745280 - 81061}
 MARKS = (5, 15, 30, 60)
-MAX_PAGES = 320
+MAX_PAGES = 22
 
 
 def get(client, api, params, next_page=False):
@@ -181,16 +181,18 @@ def latency(client, excd, symb, rounds=3):
     return out
 
 
+# Summed volume of the live feed on 2026-12-29 at 1/3/5/15/30/60 minutes after the open (public watcher log, no break).
+LIVE = {"NVDA": [2008316, 3748772, 4981663, 9889457, 15142484, 24548726],
+        "AAPL": [394202, 500150, 560016, 875699, 1383979, 2167464],
+        "MSFT": [273983, 342654, 393188, 622906, 920661, 1484213]}
+
+
 def main():
     client = KISOverseasPrices()
-    for excd, symb in (SYMBOLS[0], SYMBOLS[3]):
-        print("LATENCY", symb, json.dumps(latency(client, excd, symb)), flush=True)
-    for excd, symb in SYMBOLS:
-        print(symb, json.dumps(check(client, excd, symb)), flush=True)
-    for excd, symb in SYMBOLS[:1]:
-        rows, paging = minute_bars(client, excd, symb, 5)
-        print("NMIN5", symb, json.dumps({"rows": len(rows), "dates": len({k[:8] for k in rows}), "first": min(rows)[:8] if rows else None,
-                                         "pages": paging["pages"], "stop": paging["stop"]}))
+    for symb, live in LIVE.items():
+        rows, _ = minute_bars(client, "NAS", symb, 1)
+        day = by_day(rows)["20261229"]
+        print(symb, "rest_over_live", json.dumps({str(m): round(cum(day, m) / v, 4) for m, v in zip((1, 3, 5, 15, 30, 60), live)}), flush=True)
 
 
 if __name__ == "__main__":
