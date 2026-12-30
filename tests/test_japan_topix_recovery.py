@@ -20,6 +20,7 @@ from test_japan_topix500 import workbook
 SYMBOLS = [str(code) for code in range(1001, 1151)]
 # Two sessions behind: the day before the target was also missed.
 STALE = "2026-11-25"
+SLOT = "2026-11-27T08:30:00+00:00"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -69,12 +70,14 @@ class Client:
 
 
 class TopixRecoveryTests(TestCase):
-    def run_close(self, store, client):
+    def run_close(self, store, client, slot=SLOT, factory_error=None):
         """One job's `--topix500` collection for the slot; returns its step outputs."""
         outputs = {}
-        with patch.dict("os.environ", {"JAPAN_STOCK_RESEARCH_SYMBOLS": "disabled"}), \
+        environment = {"JAPAN_STOCK_RESEARCH_SYMBOLS": "disabled", "SCHEDULED_SLOT": slot}
+        with patch.dict("os.environ", environment), \
              patch("refresh_japan_candidate_prices.monotonic", side_effect=lambda: client.now), \
-             patch("refresh_japan_candidate_prices.KISOverseasPrices", return_value=client), \
+             patch("refresh_japan_candidate_prices.KISOverseasPrices", return_value=client,
+                   side_effect=factory_error), \
              patch("refresh_japan_candidate_prices.write_step_outputs", side_effect=outputs.update):
             refresh_topix(store, NOW, TARGET, TARGET, 0, client.now + 500)
         return outputs
@@ -157,8 +160,20 @@ class TopixRecoveryTests(TestCase):
                      "timeout-minutes: 17", "SCHEDULED_AT: ${{ inputs.scheduled_at }}",
                      f"- name: {RECOVERY_STEP}", f"- name: {INCOMPLETE}", "--topix500"):
             self.assertIn(text, recovery)
-        for text in ("--private", "git push", "gh workflow run"):
+        for text in ("--private", "git push"):
             self.assertNotIn(text, recovery)
+        # An observe failure which never reached the TOPIX step is not a TOPIX interruption.
+        self.assertIn("needs.observe.outputs.topix_outcome != 'skipped'", recovery)
+        self.assertIn("topix_outcome: ${{ steps.refresh_topix.outcome }}", workflow)
+        # A cancelled run is never resumed.
+        self.assertIn("!cancelled() &&", recovery)
+        # Coverage is requested from the recovered data, before the job reports what remains.
+        order = [recovery.index(text) for text in (
+            RECOVERY_STEP, "gh workflow run candidate_coverage_report.yml", INCOMPLETE)]
+        self.assertEqual(order, sorted(order))
+        # Sites publishes and re-reads when the whole run, recovery included, completes.
+        publisher = (ROOT / ".github/workflows/sites_snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn(f"- {workflow.splitlines()[0].removeprefix('name: ')}\n", publisher)
         self.assertIn(f"- name: {TOPIX_STEP}", workflow)
 
     def test_sites_publication_follows_the_recovery_result(self):
@@ -174,11 +189,17 @@ class TopixRecoveryTests(TestCase):
         recovered = job(RECOVERY_JOB, "success", {RECOVERY_STEP: "success"})
         partial = job(RECOVERY_JOB, "failure", {RECOVERY_STEP: "success", INCOMPLETE: "failure"})
         broken = job(RECOVERY_JOB, "failure", {RECOVERY_STEP: "failure"})
+        cancelled = job(RECOVERY_JOB, "cancelled", {RECOVERY_STEP: "cancelled"})
+        unrelated = job("observe", "failure", {fetch: "failure", TOPIX_STEP: "skipped"})
+        skipped = job(RECOVERY_JOB, "skipped", {})
         for jobs, allowed in (
             ([stopped, recovered], True),
             ([stopped, partial], True),
             ([stopped, broken], False),
             ([stopped], False),
+            ([stopped, cancelled], False),
+            ([stopped, skipped], False),
+            ([unrelated, recovered], False),
             ([succeeded, partial], True),
             ([succeeded, broken], True),
             ([broken], False),
@@ -186,3 +207,109 @@ class TopixRecoveryTests(TestCase):
         ):
             with self.subTest(jobs=jobs):
                 self.assertEqual(only_incomplete_saved_closes([{"jobs": jobs}], 1), allowed)
+
+    def mixed_errors(self):
+        """One transient failure, one adjustment hold and one invalid history."""
+        from kis_provider import KISError
+
+        store = Store(stored_prices({**dict.fromkeys(SYMBOLS, TARGET),
+                                     "1001": STALE, "1002": STALE, "1003": STALE}))
+
+        class Mixed(Client):
+            def daily_bars(self, symbol, **options):
+                fresh = super().daily_bars(symbol, **options)
+                if symbol == "1002":
+                    return fresh.tail(40)  # restated without a full year
+                if symbol == "1003":
+                    return fresh.drop(columns="close")
+                return fresh
+
+        return store, Mixed(restated=["1002"], errors={"1001": KISError("KIS network request failed")})
+
+    def test_recovery_requests_only_the_transient_failure_of_a_mixed_run(self):
+        store, first = self.mixed_errors()
+        self.assertEqual(self.run_close(store, first), {"retry": "true", "incomplete": "true"})
+        self.assertEqual(json.loads(store.objects[TOPIX_ROSTER][0])["slot_holds"], {
+            "slot": SLOT, "holds": {"1002": "retained_adjustment_conflict", "1003": "invalid_history"}})
+
+        second = Client()
+        # The permanent hold is still reported, so the close is not called complete.
+        self.assertEqual(self.run_close(store, second), {"changed": "true", "incomplete": "true"})
+        self.assertEqual(second.requested, ["1001"])
+
+        # The next scheduled slot judges the held listings again.
+        later = Client()
+        self.run_close(store, later, slot="2026-11-30T08:30:00+00:00")
+        self.assertEqual(sorted(later.requested), ["1002", "1003"])
+
+    def test_a_hold_found_before_an_interruption_is_not_requested_again(self):
+        store = Store(stored_prices(dict.fromkeys(SYMBOLS, STALE)))
+
+        class Short(Client):
+            def daily_bars(self, symbol, **options):
+                fresh = super().daily_bars(symbol, **options)
+                return fresh.tail(40) if symbol == "1001" else fresh
+
+        stopped = Short(restated=["1001"], stop_after=TOPIX_CHECKPOINT + 8)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_close(store, stopped)
+        done = {symbol for symbol, day in store.latest().items() if day == TARGET}
+        self.assertEqual(len(done), TOPIX_CHECKPOINT)
+
+        resumed = Client()
+        # An adjustment hold alone does not make the close incomplete (existing rule).
+        self.assertEqual(self.run_close(store, resumed), {"changed": "true"})
+        self.assertEqual(set(resumed.requested), set(SYMBOLS) - done - {"1001"})
+        self.assertEqual(store.latest()["1001"], STALE)
+
+    def test_failures_of_either_request_and_of_the_token_are_classified_alike(self):
+        from kis_provider import KISError
+
+        rejected = "KIS token request failed (HTTP 401, no error code)."
+        cases = (
+            ("KIS price request failed for 1002 (HTTP 401) (no error code)", False),
+            (rejected, False),
+            ("KIS token request failed: replacement token rejected (EGW00123).", False),
+            ("KIS price request failed for 1002 (HTTP 400) (no error code)", False),
+            ("KIS token request failed: network error (read_timeout).", True),
+            ("KIS token request failed (HTTP 503, no error code).", True),
+            ("KIS token request failed: shared refresh is in cooldown.", True),
+            ("KIS network request failed for 1002 after retries: ConnectionError", True),
+            ("KIS price request failed for 1002 (HTTP 429) (no error code)", True),
+        )
+        for message, retry in cases:
+            for request in (1, 2):
+                with self.subTest(message=message, request=request):
+                    store = Store(stored_prices({"1001": STALE, "1002": STALE}))
+
+                    class Failing(Client):
+                        def daily_bars(self, symbol, **options):
+                            # Request 2 is the full window fetched for restated prices.
+                            seen = self.requested.count(symbol) + 1
+                            if symbol == "1002" and seen == request:
+                                self.requested.append(symbol)
+                                raise KISError(message)
+                            return super().daily_bars(symbol, **options)
+
+                    client = Failing(restated=["1002"])
+                    outputs = self.run_close(store, client)
+                    self.assertEqual("retry" in outputs, retry)
+                    self.assertEqual(outputs["incomplete"], "true")
+                    # Progress before the failure is saved, and the failed history is untouched.
+                    self.assertEqual(store.latest()["1001"], TARGET)
+                    self.assertEqual(store.latest()["1002"], STALE)
+                    self.assertEqual(client.requested.count("1002"), request)
+
+        store = Store(stored_prices({"1001": STALE}))
+        outputs = self.run_close(store, Client(), factory_error=KISError("KIS_APP_KEY is missing."))
+        self.assertEqual(outputs, {"incomplete": "true"})
+
+    def test_a_storage_failure_is_raised_and_never_reported_as_complete(self):
+        class Full(Store):
+            def put(self, key, payload, *, previous=None):
+                raise RuntimeError("Private Sites input write failed")
+
+        store = Full(stored_prices({"1001": STALE}))
+        with self.assertRaisesRegex(RuntimeError, "write failed"):
+            self.run_close(store, Client())
+        self.assertEqual(store.latest()["1001"], STALE)

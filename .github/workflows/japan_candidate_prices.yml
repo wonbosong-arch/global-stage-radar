@@ -43,6 +43,7 @@ jobs:
     outputs:
       topix_retry: ${{ steps.refresh_topix.outputs.retry }}
       topix_finished: ${{ steps.refresh_topix.outputs.finished }}
+      topix_outcome: ${{ steps.refresh_topix.outcome }}
     steps:
       - name: Check out target branch
         uses: actions/checkout@v4
@@ -166,7 +167,8 @@ jobs:
       !cancelled() && github.ref == 'refs/heads/data-validation-mvp' && inputs.scheduled_at != '' &&
       inputs.topix500_import_date == '' && inputs.topix500_action == '' &&
       (needs.observe.outputs.topix_retry == 'true' ||
-      (needs.observe.result == 'failure' && needs.observe.outputs.topix_finished != 'true'))
+      (needs.observe.result == 'failure' && needs.observe.outputs.topix_outcome != 'skipped' &&
+      needs.observe.outputs.topix_finished != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 22
     environment: radar-sites
@@ -198,6 +200,12 @@ jobs:
           RADAR_SITE_SERVICE_TOKEN: ${{ secrets.RADAR_SITE_SERVICE_TOKEN }}
           RADAR_INGEST_SECRET: ${{ secrets.RADAR_INGEST_SECRET }}
         run: python refresh_japan_candidate_prices.py --topix500
+
+      - name: Request coverage report after recovery
+        if: ${{ !cancelled() && steps.refresh_topix.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run candidate_coverage_report.yml --ref data-validation-mvp
 
       - name: Report incomplete scheduled close after saving available prices
         if: steps.refresh_topix.outputs.incomplete == 'true'
