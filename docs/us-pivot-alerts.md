@@ -336,6 +336,26 @@ encrypted store (`KIS_TOKEN_STORE_CONFIG`) and uses it while it is valid. It
 never issues, refreshes, reserves or writes one. Without a valid token there are
 no minute bars until a collection has stored a new one.
 
+**Not running yet (2026-12-31).** `KIS_TOKEN_STORE_CONFIG` reached no job: the
+watcher logs (#58–#60) and the Korea, Japan, China and market-cap collection logs
+of that week show it blank, and R2 is not enabled on the connected Cloudflare
+account. So there is no shared token to read, and nothing was backfilled. Turning
+it on needs the owner's approval for the [setup in
+KIS_SETUP.md](../KIS_SETUP.md#정기-수집의-kis-토큰-공유): R2 enabled within its
+free allowance, one private bucket, a key limited to it and the **repository**
+secret (collection jobs outside `radar-sites` need it too). The collections then
+share that token among themselves, and the watcher can read it once one of them
+has stored it. The watcher must not issue its own.
+
+**Counts in the log.** Every `Reception` line carries `minuteBars`; without the
+secret it is `{"enabled":false,"reason":…}`. When enabled: `token` (`ok`,
+`not_read`, `not_configured`, `invalid_config`, `store_unavailable`, `no_token`,
+`expired`, `rejected`, `rejected_by_kis`, `reader_failed`), request attempts
+(including those stopped for lack of a token), answered, failed and rate-limited
+requests, cache reads and saves, stored full days per asset (`fullDays`,
+`assetsWith20Days`, `assetsWith50Days`), today's confirmed minutes and how many
+assets could be compared now (`eligible`). No asset, price or amount.
+
 ## Run outcome and recovery
 
 Each watching run ends with `Watch outcome:`.
@@ -363,6 +383,15 @@ subscribed: the feed does not tell which) and make the run `partial`; they never
 restart it on their own. The report's `coverage` gives both counts. A list made
 only of halted or very thinly traded assets cannot be told apart from a lost
 feed, so it fails and is restarted.
+
+**How long a hand-off can take.** On 2026-12-31 (UTC) a run reached its
+345-minute limit at 19:03:52. The next one could not connect to KIS for the
+approval key from 19:04:50 to 19:14:34 (8 attempts, `UND_ERR_CONNECT_TIMEOUT`),
+waited the five minutes, and the third had data by 19:21:09: about 17 minutes
+without coverage, about 11 of them unable to reach KIS. Whether KIS was reachable
+again during the five-minute wait is unknown. The wait and the retry limits are
+unchanged, because shortening them raises the approval request rate during an
+outage, and a key cannot be carried to another runner without storing it.
 
 ## Operation
 

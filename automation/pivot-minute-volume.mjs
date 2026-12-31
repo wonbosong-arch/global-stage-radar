@@ -86,6 +86,10 @@ export class MinuteVolume {
     this.states = new Map();
     this.focused = null;
     this.used = { history: 0, today: 0 };
+    // Counts for the public log only (summary).
+    this.token = "not_read";
+    this.tally = { answered: 0, failed: 0, rateLimited: 0, tokenUnavailable: 0,
+      cacheRead: 0, cacheReadFailed: 0, daysSaved: 0, checkpointsSaved: 0, saveFailed: 0 };
     this.failures = 0;
     this.resume = 0;
     this.ratePause = RATE_PAUSE_MS;
@@ -152,7 +156,12 @@ export class MinuteVolume {
     } catch (error) {
       // Counts only: the public log never names the asset.
       state.after = now + RETRY_MS;
+      if (error?.unavailable) {
+        this.tally.tokenUnavailable++;
+        this.token = error.reason ?? "unavailable";
+      }
       if (error?.rateLimited) {
+        this.tally.rateLimited++;
         this.resume = now + this.ratePause;
         this.ratePause = Math.min(this.ratePause * 2, RATE_PAUSE_MAX_MS);
       } else if (error?.unavailable) this.resume = now + TOKEN_PAUSE_MS;
@@ -164,7 +173,15 @@ export class MinuteVolume {
 
   async request(state, key, kind) {
     this.used[kind]++;
-    const rows = parseBars(await this.fetchPage({ exchange: state.exchange, symbol: state.symbol, key }));
+    let rows;
+    try {
+      rows = parseBars(await this.fetchPage({ exchange: state.exchange, symbol: state.symbol, key }));
+    } catch (error) {
+      if (!error?.unavailable) this.tally.failed++;
+      throw error;
+    }
+    this.tally.answered++;
+    this.token = "ok";
     this.ratePause = RATE_PAUSE_MS;
     return rows;
   }
@@ -221,7 +238,12 @@ export class MinuteVolume {
   async load(state) {
     const history = state.history;
     const from = this.sessions.at(-1) ?? this.session.date;
-    const days = await this.call("GET", "turnover?ids=" + encodeURIComponent(cacheId(state.id)) + "&from=" + from);
+    const days = await this.call("GET", "turnover?ids=" + encodeURIComponent(cacheId(state.id)) + "&from=" + from)
+      .catch(error => {
+        this.tally.cacheReadFailed++;
+        throw error;
+      });
+    this.tally.cacheRead++;
     for (const day of days) {
       if (day.base?.sample !== BAR_SAMPLE || !this.sessions.includes(day.us_date)) continue;
       if (day.complete && validDay(day.minutes)) history.days.set(day.us_date, day.minutes);
@@ -247,7 +269,28 @@ export class MinuteVolume {
       minutes: complete ? minutes : [null],
       base: complete ? { sample: BAR_SAMPLE }
         : { sample: BAR_SAMPLE, tries: (history.tries.get(date) ?? 0) + 1, missing: 390 - present } })
-      .catch(() => this.warn("A minute-bar history day could not be saved."));
+      .then(() => { this.tally[complete ? "daysSaved" : "checkpointsSaved"]++; }, () => {
+        this.tally.saveFailed++;
+        this.warn("A minute-bar history day could not be saved.");
+      });
+  }
+
+  // Aggregates of this run for the public log: no asset, price or amount. `eligible` counts the assets by what a
+  // message sent now could say.
+  summary(now = Date.now()) {
+    const states = [...this.states.values()], closed = this.closed(now);
+    const range = values => values.length ? { min: Math.min(...values), max: Math.max(...values) } : null;
+    const days = states.map(state => state.history.days.size);
+    const eligible = { compared: 0, shortHistory: 0, todayNotConfirmed: 0 };
+    for (const state of states) {
+      const bars = this.compare(state.id, closed);
+      eligible[!bars ? "todayNotConfirmed" : bars.days < BAR_MIN_DAYS ? "shortHistory" : "compared"]++;
+    }
+    return { enabled: true, token: this.token, attempts: { ...this.used }, ...this.tally, assets: states.length,
+      historyLoaded: states.filter(state => state.history.loaded).length, fullDays: range(days),
+      assetsWith20Days: days.filter(count => count >= BAR_MIN_DAYS).length,
+      assetsWith50Days: days.filter(count => count >= BAR_DAYS).length,
+      sessionMinutes: closed, todayMinutes: range(states.map(state => state.today.through)), eligible };
   }
 
   // Today's turnover up to minute `minutes`, or up to the latest confirmed one if that is at most two behind,

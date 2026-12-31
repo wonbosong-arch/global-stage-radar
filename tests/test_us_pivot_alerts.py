@@ -52,15 +52,17 @@ class SharedTokenReadTest(unittest.TestCase):
         store = mock.Mock()
         store.read.return_value = (state, "v1")
         out = io.StringIO()
+        self.code = 0
         with mock.patch.dict("os.environ", {"KIS_TOKEN_STORE_CONFIG": "{}", "KIS_APP_KEY": "key"}), \
                 mock.patch.object(kis_rest_token, "configured_token_store", return_value=store), \
                 mock.patch("requests.Session.post", side_effect=AssertionError("issued a token")), \
-                mock.patch("sys.stdout", out):
+                mock.patch("sys.stderr", io.StringIO()), mock.patch("sys.stdout", out):
             try:
                 kis_rest_token.main()
                 failed = False
-            except SystemExit:
+            except SystemExit as error:
                 failed = True
+                self.code = error.code
         store.write.assert_not_called()
         return failed, out.getvalue()
 
@@ -68,9 +70,24 @@ class SharedTokenReadTest(unittest.TestCase):
         self.assertEqual(self.run_with(TokenState(token="shared", expires_at=time.time() + 3600)), (False, "shared"))
 
     def test_nothing_usable_fails_closed(self):
-        for state in (TokenState(), TokenState(token="old", expires_at=time.time() - 1),
-                      TokenState(token="bad", expires_at=time.time() + 3600, rejected=True)):
+        for state, code in ((TokenState(), kis_rest_token.NO_TOKEN),
+                            (TokenState(token="old", expires_at=time.time() - 1), kis_rest_token.EXPIRED),
+                            (TokenState(token="bad", expires_at=time.time() + 3600, rejected=True),
+                             kis_rest_token.REJECTED)):
             self.assertEqual(self.run_with(state), (True, ""))
+            self.assertEqual(self.code, code)
+
+    def test_the_exit_code_names_why_the_store_gave_nothing(self):
+        cases = (({"KIS_TOKEN_STORE_CONFIG": ""}, None, kis_rest_token.NOT_CONFIGURED),
+                 ({"KIS_TOKEN_STORE_CONFIG": "{}"}, kis_rest_token.KISError("x"), kis_rest_token.INVALID_CONFIG),
+                 ({"KIS_TOKEN_STORE_CONFIG": "{}"}, kis_rest_token.TokenStoreError("x"),
+                  kis_rest_token.STORE_UNAVAILABLE))
+        for environment, error, code in cases:
+            with mock.patch.dict("os.environ", {**environment, "KIS_APP_KEY": "key"}), \
+                    mock.patch.object(kis_rest_token, "configured_token_store", side_effect=error), \
+                    mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as caught:
+                kis_rest_token.main()
+            self.assertEqual(caught.exception.code, code)
 
 
 class PivotAlertWorkflowTest(unittest.TestCase):
