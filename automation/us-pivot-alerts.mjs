@@ -748,6 +748,7 @@ export class Watcher {
 
   report() {
     return "Reception " + JSON.stringify({ kst: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 19),
+      minuteBars: this.volume?.summary() ?? { enabled: false, reason: "KIS_TOKEN_STORE_CONFIG not set" },
       ...this.feed, openings: this.openings, coverage: this.coverageSummary(), alerts: this.alertSummary(), watched: this.stats.summary(), sample: this.sample.summary(),
       tape: Object.fromEntries(Object.entries(this.tape).map(([name, tape]) => [name, tapeReport(tape, this.session)])) });
   }
@@ -847,6 +848,8 @@ async function watch(sessionPath) {
     watcher.volume = new MinuteVolume({ session, call, warn: warning,
       fetchPage: minuteBarReader({ appKey: env.KIS_APP_KEY, appSecret: env.KIS_APP_SECRET }) });
   }
+  console.log("Minute-bar comparisons: " + (watcher.volume ? "enabled (KIS_TOKEN_STORE_CONFIG set)"
+    : "disabled (KIS_TOKEN_STORE_CONFIG not set)"));
   await watcher.noticeOnce("notice:connected:v1", "[GSR 피벗 알림] 연결 확인: 미국 정규장 피벗 임박 알림이 이 채팅으로 발송됩니다.")
     .catch(error => warning("The connection message could not be sent yet. " + failure(error)));
   const preOpen = Date.parse(session.open) - PRE_OPEN_MS;
@@ -861,9 +864,6 @@ async function watch(sessionPath) {
   const { watched, omitted, excluded, ticks, valid, sent, reconnects } = watcher.counts;
   const closed = Date.now() >= close;
   notice(watcher.report());
-  if (watcher.volume) {
-    notice("Minute-bar requests " + watcher.volume.requests + " (history " + watcher.volume.used.history + ").");
-  }
   if (!watcher.reliable()) warning("US real-time reception is not verified: most regular-session records were rejected or none arrived.");
   notice(`Session ${session.date}: watched ${watched}, over limit ${omitted}, excluded ${excluded}, `
     + `trades ${ticks} (valid ${valid}), alerts ${sent}, reconnects ${reconnects}, `

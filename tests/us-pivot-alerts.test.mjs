@@ -13,7 +13,7 @@ import {
 } from "../automation/pivot-alerts-core.mjs";
 import { SAMPLE_KEYS, SAMPLE_RULE, TURNOVER_SINCE, Watcher, probeAllowed, sendText } from "../automation/us-pivot-alerts.mjs";
 import { MinuteVolume, parseBars } from "../automation/pivot-minute-volume.mjs";
-import { minuteBarReader } from "../automation/kis-minute-bars.mjs";
+import { minuteBarReader, sharedToken } from "../automation/kis-minute-bars.mjs";
 
 const levels = createRequire(import.meta.url)("../sites/worker/levels.js");
 
@@ -1687,3 +1687,66 @@ test("first run: how many of 15 and 41 assets are ready at the open and 5 and 15
   assert.ok(late.found[5] < 41, "a run that starts at the open cannot have them all by minute 5");
   for (const { used } of Object.values(results)) assert.ok(used.history <= 4000 && used.today <= 6000);
 });
+
+// Issue #510: the log says why nothing is compared, also when the feature is off.
+const reported = watcher => JSON.parse(watcher.report().slice("Reception ".length)).minuteBars;
+
+test("the report says that minute bars are off without the shared token store", () => {
+  const watcher = new Watcher(session, fakeSite([]).call, async () => true);
+  assert.deepEqual(reported(watcher), { enabled: false, reason: "KIS_TOKEN_STORE_CONFIG not set" });
+});
+
+for (const [days, eligible] of [[21, "compared"], [19, "shortHistory"]]) {
+  test("the report counts requests, cache reads and writes, and " + days + " stored days as " + eligible, async t => {
+    const run = await withBars(t, { days });
+    await run.feed(minute(5), 98, next(500));
+    await run.to(minute(10));
+    const counts = reported(run.watcher);
+    assert.deepEqual([counts.token, counts.cacheRead, counts.daysSaved, counts.fullDays.max, counts.assetsWith20Days],
+      ["ok", 1, days, days, days >= 20 ? 1 : 0]);
+    assert.equal(counts.eligible[eligible], 1);
+    assert.equal(counts.answered, counts.attempts.history + counts.attempts.today);
+    assert.doesNotMatch(JSON.stringify(counts), /RBRK/);
+  });
+}
+
+test("an unreadable token is named, costs no request and is not read again at once", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => assert.fail("KIS was called without a token");
+  for (const reason of ["store_unavailable", "expired", "no_token"]) {
+    let reads = 0;
+    const fetchPage = minuteBarReader({ appKey: "k", appSecret: "s",
+      token: async () => { reads++; throw Object.assign(new Error("x"), { unavailable: true, reason }); } });
+    const volume = new MinuteVolume({ session, call: async () => [], fetchPage });
+    volume.track([asset("RBRK", 100)]);
+    await volume.step();
+    await volume.step();
+    await assert.rejects(fetchPage({ exchange: "NAS", symbol: "RBRK", key: "" }), error => error.reason === reason);
+    const counts = volume.summary();
+    // An attempt without a token never reaches KIS: nothing is answered or failed, and the token is read once.
+    assert.deepEqual([counts.token, counts.attempts.history, counts.answered, counts.failed, reads], [reason, 1, 0, 0, 1]);
+  }
+});
+
+test("a failed cache read or save is counted", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: open - 60_000 });
+  const run = await fill(barSite([]), historySource(), { limits: { today: 0 } });
+  assert.equal(run.volume.summary().daysSaved, 21);
+  const volume = new MinuteVolume({ session, call: async () => { throw new Error("x"); }, fetchPage: async () => [] });
+  volume.track([asset("RBRK", 100)]);
+  await volume.step();
+  assert.equal(volume.summary().cacheReadFailed, 1);
+});
+
+test("the real token reader names a missing store", { skip: !hasReader() }, async t => {
+  const held = process.env.KIS_TOKEN_STORE_CONFIG;
+  delete process.env.KIS_TOKEN_STORE_CONFIG;
+  t.after(() => { if (held !== undefined) process.env.KIS_TOKEN_STORE_CONFIG = held; });
+  await assert.rejects(sharedToken(), error => error.reason === "not_configured");
+});
+
+function hasReader() {
+  return spawnSync("python3", ["-c", "import requests, pandas"]).status === 0;
+}
