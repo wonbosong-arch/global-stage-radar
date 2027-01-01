@@ -19,6 +19,8 @@ FRAMES = ("screen.feather", "weekly.feather")
 CALENDARS = {
     "NYS": "XNYS", "NAS": "XNYS", "AMS": "XNYS",
     "KRX": "XKRX", "KOSDAQ": "XKRX", "KOSPI": "XKRX", "CRYPTO": "CRYPTO",
+    # Without a calendar a holiday-shortened week ending before Friday never completes.
+    "TSE": "XTKS", "SHS": "XSHG", "SZS": "XSHG", "HKS": "XHKG",
 }
 
 

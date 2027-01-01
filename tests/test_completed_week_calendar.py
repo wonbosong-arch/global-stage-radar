@@ -8,6 +8,7 @@ from china_stock_research import china_research_stocks
 from china_market_explorer import _history, mainland_session
 from hong_kong_etf_research import completed_session
 from market_data import completed_bar_cutoff_date, scheduled_session_date
+from operating_stage_snapshot import operating_stage
 from sites.snapshot import completed_week_coverage, completed_week_ends
 from sites.study_bases import week_calendar
 from stage_engine import weekly_bars
@@ -61,6 +62,31 @@ def test_holiday_week_missing_its_last_session_stays_incomplete():
         frame = bars(calendar, last, drop=[last])
         for as_of in ("2027-01-02", "2027-01-05"):
             assert last_week(frame, as_of, calendar) == "2026-12-25", (calendar, as_of)
+
+
+def operating_weeks(frames, as_of):
+    universe = pd.DataFrame(
+        [(symbol, exchange, "sector_etf", bench, symbol) for symbol, exchange, bench, _ in frames],
+        columns=["symbol", "exchange", "asset_type", "market_benchmark", "sector_benchmark"])
+    prices = pd.concat([frame for *_, frame in frames], ignore_index=True)
+    screen, _, _ = operating_stage(universe, prices, as_of)
+    return {row.symbol: str(row.last_date.date()) for row in screen.itertuples()}
+
+
+def test_operating_benchmarks_complete_a_shortened_week_like_their_stocks():
+    listings = (("1306", "TSE", "XTKS"), ("1617", "TSE", "XTKS"), ("510300", "SHS", "XSHG"),
+                ("159915", "SZS", "XSHG"), ("02800", "HKS", "XHKG"), ("SPY", "AMS", "XNYS"))
+    for week, sessions, as_of_days in HOLIDAY_WEEKS:
+        frames = [(symbol, exchange, "1306", bars(calendar, sessions[calendar], symbol=symbol))
+                  for symbol, exchange, calendar in listings]
+        for as_of in as_of_days:  # across the new year the label stays in the same week
+            assert set(operating_weeks(frames, as_of).values()) == {week}, as_of
+    late = [("1306", "TSE", "1306", bars("XTKS", "2026-12-29", symbol="1306")),
+            ("1617", "TSE", "1306", bars("XTKS", "2026-12-30", symbol="1617"))]
+    assert operating_weeks(late, "2027-01-02") == {"1306": "2026-12-25", "1617": "2027-01-01"}
+    normal = [("1306", "TSE", "1306", bars("XTKS", "2026-12-18", symbol="1306"))]
+    assert operating_weeks(normal, "2026-12-18") == {"1306": "2026-12-11"}
+    assert operating_weeks(normal, "2026-12-19") == {"1306": "2026-12-18"}
 
 
 def test_normal_week_stays_incomplete_until_its_friday_close():
