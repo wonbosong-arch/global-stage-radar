@@ -1,0 +1,33 @@
+name: Temporary R2 shared-token store check
+
+# Temporary (#517): runs once when WonBot-reviewed code is merged into the
+# integration branch, never on pull requests or feature branches. Uses a
+# synthetic object only; no KIS credentials reach this job. Remove afterwards.
+on:
+  push:
+    branches: [data-validation-mvp]
+    paths:
+      - .github/workflows/r2_token_store_check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'wonbosong-arch/global-stage-radar' && github.ref == 'refs/heads/data-validation-mvp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install hash-locked dependencies
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary=:all: -r automation/r2-check-requirements.txt
+      - name: Synthetic R2 object check (no KIS calls)
+        env:
+          KIS_TOKEN_STORE_CONFIG: ${{ secrets.KIS_TOKEN_STORE_CONFIG }}
+        run: python automation/r2_token_store_check.py
